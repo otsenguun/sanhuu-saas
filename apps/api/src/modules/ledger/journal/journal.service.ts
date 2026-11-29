@@ -10,15 +10,56 @@ import type {
 } from '@sanhuu/shared';
 import { and, asc, count, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { DbService, type Tx } from '../../../db/db.service';
-import { accounts, fiscalPeriods, journalEntries, journalLines, journalNumberSequences } from '../../../db/schema';
+import {
+  accounts,
+  fiscalPeriods,
+  journalEntries,
+  journalLines,
+  journalNumberSequences,
+  partners,
+} from '../../../db/schema';
 import { checkBalance, dec, fmt, swapSides, ZERO } from '../domain/money';
 import { formatEntryNumber, yearOfDate } from '../domain/numbering';
-import { assertDate, type PeriodRow } from '../ledger.common';
+import { assertDate, type EntrySource, type PeriodRow } from '../ledger.common';
 
 type EntryRow = typeof journalEntries.$inferSelect;
-type LineInput = { accountId: string; debit: string; credit: string; description?: string | null };
+
+/** Журналын мөр (HTTP болон модуль хоорондын API-д нийтлэг) */
+export interface LedgerLineInput {
+  accountId: string;
+  debit: string;
+  credit: string;
+  description?: string | null;
+  partnerId?: string | null;
+}
+
+/** Бусад модуль (treasury г.м.) өөрийн transaction дотроос батлагдсан бичилт үүсгэх оролт */
+export interface PostedEntryInput {
+  companyId: string;
+  userId: string;
+  date: string;
+  description: string;
+  reference?: string | null;
+  source: EntrySource;
+  lines: LedgerLineInput[];
+}
+
+/** Бусад модулийн бичилтийг сторнодох оролт. `source` нь эх бичилтийн эх үүсвэртэй таарах ёстой (өөр бол 409). */
+export interface ReverseEntryInput {
+  companyId: string;
+  userId: string;
+  entryId: string;
+  date: string;
+  description?: string | null;
+  source: EntrySource;
+}
 
 const DESCRIPTION_MAX = 500;
+
+/** manual-аас бусад эх үүсвэртэй бичилтийг журналаас өөрчлөх үеийн тайлбар */
+const SOURCE_GUARD_MESSAGE: Record<Exclude<EntrySource, 'manual'>, string> = {
+  treasury: 'Энэ бичилт мөнгөн баримтаас үүссэн тул журналаас өөрчлөх боломжгүй — мөнгөн баримтаар засна/цуцална',
+};
 
 @Injectable()
 export class JournalService {
@@ -70,13 +111,14 @@ export class JournalService {
     return this.dbs.withTenant(companyId, (tx) => this.loadEntry(tx, companyId, id));
   }
 
-  // ---------------------------------------------------------------- drafts
+  // ---------------------------------------------------------------- drafts (зөвхөн manual)
 
   createDraft(companyId: string, userId: string, input: JournalEntryInput): Promise<JournalEntry> {
     assertDate(input.date);
     this.assertBalanced(input.lines);
     return this.dbs.withTenant(companyId, async (tx) => {
       await this.assertPostableAccounts(tx, companyId, input.lines);
+      await this.assertActivePartners(tx, companyId, input.lines);
       const [entry] = await tx
         .insert(journalEntries)
         .values({
@@ -85,6 +127,7 @@ export class JournalService {
           description: input.description.trim(),
           reference: input.reference?.trim() || null,
           status: 'draft',
+          source: 'manual',
           createdBy: userId,
         })
         .returning({ id: journalEntries.id });
@@ -98,8 +141,10 @@ export class JournalService {
     this.assertBalanced(input.lines);
     return this.dbs.withTenant(companyId, async (tx) => {
       const entry = await this.lockEntry(tx, companyId, id);
+      this.assertManual(entry);
       if (entry.status !== 'draft') throw new ConflictException('Батлагдсан бичилтийг засах боломжгүй');
       await this.assertPostableAccounts(tx, companyId, input.lines);
+      await this.assertActivePartners(tx, companyId, input.lines);
       await tx
         .update(journalEntries)
         .set({
@@ -118,30 +163,35 @@ export class JournalService {
   deleteDraft(companyId: string, id: string): Promise<void> {
     return this.dbs.withTenant(companyId, async (tx) => {
       const entry = await this.lockEntry(tx, companyId, id);
+      this.assertManual(entry);
       if (entry.status !== 'draft') throw new ConflictException('Батлагдсан бичилтийг устгах боломжгүй, сторно хийнэ үү');
       await tx.delete(journalEntries).where(and(eq(journalEntries.companyId, companyId), eq(journalEntries.id, id)));
     });
   }
 
-  // ---------------------------------------------------------------- post / reverse
+  // ---------------------------------------------------------------- post / reverse (HTTP, manual)
 
   /**
-   * Батлах: Дт=Кт-г decimal.js-ээр дахин шалгана, данс бүр leaf + идэвхтэй + энэ компанийнх,
+   * Батлах: Дт=Кт-г decimal.js-ээр дахин шалгана, данс бүр leaf + идэвхтэй + энэ компанийнх, харилцагч идэвхтэй,
    * огноо нь нээлттэй тайлант үед байх ёстой, компани × он тутамд завсаргүй дугаар олгоно.
    */
   post(companyId: string, id: string, userId: string): Promise<JournalEntry> {
     return this.dbs.withTenant(companyId, async (tx) => {
       const entry = await this.lockEntry(tx, companyId, id);
+      this.assertManual(entry);
       if (entry.status !== 'draft') throw new ConflictException('Зөвхөн ноорог бичилтийг батлах боломжтой');
 
       const lines = await tx
-        .select({ accountId: journalLines.accountId, debit: journalLines.debit, credit: journalLines.credit })
+        .select({
+          accountId: journalLines.accountId,
+          debit: journalLines.debit,
+          credit: journalLines.credit,
+          partnerId: journalLines.partnerId,
+        })
         .from(journalLines)
         .where(and(eq(journalLines.companyId, companyId), eq(journalLines.entryId, id)))
         .orderBy(asc(journalLines.lineNo));
-      this.assertBalanced(lines);
-      await this.assertPostableAccounts(tx, companyId, lines);
-      const period = await this.lockOpenPeriod(tx, companyId, entry.date);
+      const period = await this.validateForPosting(tx, companyId, entry.date, lines);
       const number = await this.nextNumber(tx, companyId, yearOfDate(entry.date));
 
       await tx
@@ -153,71 +203,156 @@ export class JournalService {
   }
 
   /**
-   * Сторно: зөвхөн батлагдсан, буцаагдаагүй бичилт. Өгсөн огноонд (нээлттэй үе) Дт/Кт-ийг сольсон
-   * шинэ батлагдсан бичилт үүсгэж, хоёуланг нь холбоно; эх бичилтийн төлөв → reversed.
+   * Сторно: зөвхөн батлагдсан, буцаагдаагүй, гараар оруулсан (manual) бичилт. Өгсөн огноонд (нээлттэй үе)
+   * Дт/Кт-ийг сольсон шинэ батлагдсан бичилт үүсгэж, хоёуланг нь холбоно; эх бичилтийн төлөв → reversed.
    */
   reverse(companyId: string, id: string, userId: string, input: ReverseInput): Promise<JournalEntry> {
     assertDate(input.date);
     return this.dbs.withTenant(companyId, async (tx) => {
       const original = await this.lockEntry(tx, companyId, id);
-      if (original.status === 'draft') {
-        throw new ConflictException('Ноорог бичилтийг буцаах боломжгүй — засах эсвэл устгана уу');
-      }
-      if (original.status === 'reversed' || original.reversedById) {
-        throw new ConflictException('Энэ бичилт аль хэдийн буцаагдсан байна');
-      }
-      if (input.date < original.date) {
-        throw new BadRequestException(`Сторногийн огноо эх бичилтийн огнооноос (${original.date}) өмнө байж болохгүй`);
-      }
-
-      const lines = await tx
-        .select({
-          accountId: journalLines.accountId,
-          debit: journalLines.debit,
-          credit: journalLines.credit,
-          description: journalLines.description,
-        })
-        .from(journalLines)
-        .where(and(eq(journalLines.companyId, companyId), eq(journalLines.entryId, id)))
-        .orderBy(asc(journalLines.lineNo));
-      const reversedLines = lines.map(swapSides);
-      this.assertBalanced(reversedLines);
-
-      const period = await this.lockOpenPeriod(tx, companyId, input.date);
-      const number = await this.nextNumber(tx, companyId, yearOfDate(input.date));
-      const now = new Date();
-      const description = (input.description?.trim() || `Сторно: ${original.number} ${original.description}`).slice(
-        0,
-        DESCRIPTION_MAX,
-      );
-
-      const [reversal] = await tx
-        .insert(journalEntries)
-        .values({
-          companyId,
-          number,
-          date: input.date,
-          description,
-          reference: original.number,
-          status: 'posted',
-          periodId: period.id,
-          reversalOfId: original.id,
-          createdBy: userId,
-          postedBy: userId,
-          postedAt: now,
-        })
-        .returning({ id: journalEntries.id });
-      await this.insertLines(tx, companyId, reversal.id, reversedLines);
-      await tx
-        .update(journalEntries)
-        .set({ status: 'reversed', reversedById: reversal.id, updatedAt: now })
-        .where(and(eq(journalEntries.companyId, companyId), eq(journalEntries.id, original.id)));
-
-      return this.loadEntry(tx, companyId, reversal.id);
+      this.assertManual(original);
+      return this.reverseLocked(tx, companyId, original, userId, input.date, input.description);
     });
   }
 
+  // ---------------------------------------------------------------- модуль хоорондын API (caller-ийн transaction дотор)
+
+  /**
+   * Батлагдсан бичилтийг шууд үүсгэнэ — HTTP-ийн батлахтай яг ижил шалгалт (Дт=Кт, данс, харилцагч,
+   * нээлттэй үе) ба дугаарлалт. `tx` нь `DbService.withTenant(companyId, ...)`-ийн transaction байх ёстой:
+   * алдаа гарвал caller-ийн бүх өөрчлөлт (баримт, дугаар) хамт буцна.
+   */
+  async createPostedEntry(tx: Tx, input: PostedEntryInput): Promise<JournalEntry> {
+    const { companyId, userId } = input;
+    assertDate(input.date);
+    const description = input.description.trim();
+    if (!description) throw new BadRequestException('Бичилтийн тайлбар хоосон байна');
+    if (description.length > DESCRIPTION_MAX) {
+      throw new BadRequestException(`Бичилтийн тайлбар ${DESCRIPTION_MAX} тэмдэгтээс хэтэрсэн байна`);
+    }
+
+    const period = await this.validateForPosting(tx, companyId, input.date, input.lines);
+    const number = await this.nextNumber(tx, companyId, yearOfDate(input.date));
+    const now = new Date();
+    const [entry] = await tx
+      .insert(journalEntries)
+      .values({
+        companyId,
+        number,
+        date: input.date,
+        description,
+        reference: input.reference?.trim() || null,
+        status: 'posted',
+        source: input.source,
+        periodId: period.id,
+        createdBy: userId,
+        postedBy: userId,
+        postedAt: now,
+      })
+      .returning({ id: journalEntries.id });
+    await this.insertLines(tx, companyId, entry.id, input.lines);
+    return this.loadEntry(tx, companyId, entry.id);
+  }
+
+  /** Өөр модулийн үүсгэсэн бичилтийг сторнодоно (caller-ийн transaction дотор). Эх үүсвэр таарахгүй бол 409. */
+  async reverseEntry(tx: Tx, input: ReverseEntryInput): Promise<JournalEntry> {
+    assertDate(input.date);
+    const original = await this.lockEntry(tx, input.companyId, input.entryId);
+    if (original.source !== input.source) {
+      throw new ConflictException('Бичилтийн эх үүсвэр таарахгүй байна');
+    }
+    return this.reverseLocked(tx, input.companyId, original, input.userId, input.date, input.description);
+  }
+
+  /** Бичилтийг caller-ийн transaction дотор уншина (өөр компанийнх бол 404) */
+  getInTx(tx: Tx, companyId: string, id: string): Promise<JournalEntry> {
+    return this.loadEntry(tx, companyId, id);
+  }
+
   // ---------------------------------------------------------------- helpers
+
+  private assertManual(entry: EntryRow): void {
+    if (entry.source !== 'manual') throw new ConflictException(SOURCE_GUARD_MESSAGE[entry.source]);
+  }
+
+  private async reverseLocked(
+    tx: Tx,
+    companyId: string,
+    original: EntryRow,
+    userId: string,
+    date: string,
+    descriptionInput?: string | null,
+  ): Promise<JournalEntry> {
+    if (original.status === 'draft') {
+      throw new ConflictException('Ноорог бичилтийг буцаах боломжгүй — засах эсвэл устгана уу');
+    }
+    if (original.status === 'reversed' || original.reversedById) {
+      throw new ConflictException('Энэ бичилт аль хэдийн буцаагдсан байна');
+    }
+    if (date < original.date) {
+      throw new BadRequestException(`Сторногийн огноо эх бичилтийн огнооноос (${original.date}) өмнө байж болохгүй`);
+    }
+
+    const lines = await tx
+      .select({
+        accountId: journalLines.accountId,
+        debit: journalLines.debit,
+        credit: journalLines.credit,
+        description: journalLines.description,
+        partnerId: journalLines.partnerId,
+      })
+      .from(journalLines)
+      .where(and(eq(journalLines.companyId, companyId), eq(journalLines.entryId, original.id)))
+      .orderBy(asc(journalLines.lineNo));
+    const reversedLines = lines.map(swapSides);
+    this.assertBalanced(reversedLines);
+
+    const period = await this.lockOpenPeriod(tx, companyId, date);
+    const number = await this.nextNumber(tx, companyId, yearOfDate(date));
+    const now = new Date();
+    const description = (descriptionInput?.trim() || `Сторно: ${original.number} ${original.description}`).slice(
+      0,
+      DESCRIPTION_MAX,
+    );
+
+    const [reversal] = await tx
+      .insert(journalEntries)
+      .values({
+        companyId,
+        number,
+        date,
+        description,
+        reference: original.number,
+        status: 'posted',
+        source: original.source,
+        periodId: period.id,
+        reversalOfId: original.id,
+        createdBy: userId,
+        postedBy: userId,
+        postedAt: now,
+      })
+      .returning({ id: journalEntries.id });
+    await this.insertLines(tx, companyId, reversal.id, reversedLines);
+    await tx
+      .update(journalEntries)
+      .set({ status: 'reversed', reversedById: reversal.id, updatedAt: now })
+      .where(and(eq(journalEntries.companyId, companyId), eq(journalEntries.id, original.id)));
+
+    return this.loadEntry(tx, companyId, reversal.id);
+  }
+
+  /** Батлахын өмнөх нийтлэг шалгалт; огнооны нээлттэй үеийг (FOR SHARE түгжсэн) буцаана */
+  private async validateForPosting(
+    tx: Tx,
+    companyId: string,
+    date: string,
+    lines: { accountId: string; debit: string; credit: string; partnerId?: string | null }[],
+  ): Promise<PeriodRow> {
+    this.assertBalanced(lines);
+    await this.assertPostableAccounts(tx, companyId, lines);
+    await this.assertActivePartners(tx, companyId, lines);
+    return this.lockOpenPeriod(tx, companyId, date);
+  }
 
   private assertBalanced(lines: { debit: string; credit: string }[]): void {
     const r = checkBalance(lines);
@@ -238,6 +373,7 @@ export class JournalService {
   /** Бүх данс энэ компанийнх, бүлэг биш, идэвхтэй эсэх */
   private async assertPostableAccounts(tx: Tx, companyId: string, lines: { accountId: string }[]): Promise<void> {
     const ids = [...new Set(lines.map((l) => l.accountId))];
+    if (!ids.length) return;
     const rows = await tx
       .select({ id: accounts.id, code: accounts.code, name: accounts.name, isGroup: accounts.isGroup, isActive: accounts.isActive })
       .from(accounts)
@@ -249,6 +385,24 @@ export class JournalService {
       if (!a) errors.push(`Данс олдсонгүй: ${accountId}`);
       else if (a.isGroup) errors.push(`${a.code} ${a.name} нь бүлэг данс тул гүйлгээ бичих боломжгүй`);
       else if (!a.isActive) errors.push(`${a.code} ${a.name} данс идэвхгүй байна`);
+    }
+    if (errors.length) throw new BadRequestException(errors);
+  }
+
+  /** Мөрөнд заасан харилцагч энэ компанийнх, идэвхтэй эсэх */
+  private async assertActivePartners(tx: Tx, companyId: string, lines: { partnerId?: string | null }[]): Promise<void> {
+    const ids = [...new Set(lines.map((l) => l.partnerId).filter((p): p is string => !!p))];
+    if (!ids.length) return;
+    const rows = await tx
+      .select({ id: partners.id, name: partners.name, isActive: partners.isActive })
+      .from(partners)
+      .where(and(eq(partners.companyId, companyId), inArray(partners.id, ids)));
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const errors: string[] = [];
+    for (const partnerId of ids) {
+      const p = byId.get(partnerId);
+      if (!p) errors.push(`Харилцагч олдсонгүй: ${partnerId}`);
+      else if (!p.isActive) errors.push(`${p.name} харилцагч идэвхгүй байна`);
     }
     if (errors.length) throw new BadRequestException(errors);
   }
@@ -285,7 +439,7 @@ export class JournalService {
     return formatEntryNumber(year, next);
   }
 
-  private async insertLines(tx: Tx, companyId: string, entryId: string, lines: LineInput[]): Promise<void> {
+  private async insertLines(tx: Tx, companyId: string, entryId: string, lines: LedgerLineInput[]): Promise<void> {
     await tx.insert(journalLines).values(
       lines.map((l, i) => ({
         companyId,
@@ -295,6 +449,7 @@ export class JournalService {
         debit: fmt(dec(l.debit)),
         credit: fmt(dec(l.credit)),
         description: l.description?.trim() || null,
+        partnerId: l.partnerId ?? null,
       })),
     );
   }
@@ -316,13 +471,21 @@ export class JournalService {
         debit: journalLines.debit,
         credit: journalLines.credit,
         description: journalLines.description,
+        partnerId: journalLines.partnerId,
+        partnerName: partners.name,
       })
       .from(journalLines)
       .innerJoin(accounts, and(eq(accounts.id, journalLines.accountId), eq(accounts.companyId, companyId)))
+      .leftJoin(partners, and(eq(partners.id, journalLines.partnerId), eq(partners.companyId, companyId)))
       .where(and(eq(journalLines.companyId, companyId), eq(journalLines.entryId, id)))
       .orderBy(asc(journalLines.lineNo));
 
-    const lines: JournalLine[] = rows.map((r) => ({ ...r, debit: fmt(dec(r.debit)), credit: fmt(dec(r.credit)) }));
+    const lines: JournalLine[] = rows.map((r) => ({
+      ...r,
+      debit: fmt(dec(r.debit)),
+      credit: fmt(dec(r.credit)),
+      partnerName: r.partnerName ?? null,
+    }));
     const totalDebit = lines.reduce((a, l) => a.plus(l.debit), ZERO);
     const totalCredit = lines.reduce((a, l) => a.plus(l.credit), ZERO);
     return {

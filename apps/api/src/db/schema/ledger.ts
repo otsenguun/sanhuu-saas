@@ -14,6 +14,7 @@ import {
   unique,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { partners } from './partners';
 import { companies, users } from './platform';
 
 /**
@@ -30,6 +31,8 @@ export const accountType = ledger.enum('account_type', ['asset', 'liability', 'e
 export const normalBalance = ledger.enum('normal_balance', ['debit', 'credit']);
 export const periodStatus = ledger.enum('period_status', ['open', 'closed']);
 export const entryStatus = ledger.enum('entry_status', ['draft', 'posted', 'reversed']);
+/** Бичилтийн эх үүсвэр: manual — журналаар гараар; treasury — мөнгөн баримт/шилжүүлгээс автоматаар */
+export const entrySource = ledger.enum('entry_source', ['manual', 'treasury']);
 
 const money = (name: string) => numeric(name, { precision: 19, scale: 2 });
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
@@ -107,6 +110,8 @@ export const journalEntries = ledger.table(
     description: text('description').notNull(),
     reference: text('reference'),
     status: entryStatus('status').notNull().default('draft'),
+    /** manual-аас бусад бичилтийг журналаар засах/устгах/батлах/сторнодохгүй — эх модулиараа */
+    source: entrySource('source').notNull().default('manual'),
     periodId: uuid('period_id'),
     reversalOfId: uuid('reversal_of_id'),
     reversedById: uuid('reversed_by_id'),
@@ -162,6 +167,8 @@ export const journalLines = ledger.table(
     debit: money('debit').notNull().default('0'),
     credit: money('credit').notNull().default('0'),
     description: text('description'),
+    /** Авлага/өглөгийн мөрөнд харилцагч (Iteration 2) */
+    partnerId: uuid('partner_id'),
   },
   (t) => [
     unique('journal_lines_entry_line_uq').on(t.entryId, t.lineNo),
@@ -175,7 +182,13 @@ export const journalLines = ledger.table(
       columns: [t.companyId, t.accountId],
       foreignColumns: [accounts.companyId, accounts.id],
     }),
+    foreignKey({
+      name: 'journal_lines_partner_fk',
+      columns: [t.companyId, t.partnerId],
+      foreignColumns: [partners.companyId, partners.id],
+    }),
     index('journal_lines_company_account_idx').on(t.companyId, t.accountId),
+    index('journal_lines_company_partner_idx').on(t.companyId, t.partnerId),
     check('journal_lines_debit_nonneg_chk', sql`debit >= 0`),
     check('journal_lines_credit_nonneg_chk', sql`credit >= 0`),
     check('journal_lines_one_side_chk', sql`(debit = 0) <> (credit = 0)`),

@@ -1,10 +1,11 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import type { GeneralLedger, TrialBalance } from '@sanhuu/shared';
-import { and, asc, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
+import type { GeneralLedger, PartnerBalanceQuery, PartnerBalanceReport, TrialBalance } from '@sanhuu/shared';
+import { and, asc, eq, gte, inArray, isNotNull, lt, lte, sql } from 'drizzle-orm';
 import { DbService, type Tx } from '../../../db/db.service';
-import { accounts, journalEntries, journalLines } from '../../../db/schema';
+import { accounts, journalEntries, journalLines, partners } from '../../../db/schema';
 import { withRunningBalance } from '../domain/general-ledger';
 import { signedBalance } from '../domain/money';
+import { buildPartnerBalances } from '../domain/partner-balances';
 import { buildTrialBalance, type RawSums } from '../domain/trial-balance';
 import { assertDateRange, BOOKED_STATUSES, toAccountDto } from '../ledger.common';
 
@@ -114,6 +115,58 @@ export class ReportsService {
         lines,
         closingBalance,
       };
+    });
+  }
+
+  /**
+   * Авлага/өглөгийн товчоо: partnerId-тай posted/reversed мөрүүд, данс × харилцагчаар.
+   * accountId бүлэг данс бол доорх бүх дансыг хамруулна.
+   */
+  partnerBalances(companyId: string, q: PartnerBalanceQuery): Promise<PartnerBalanceReport> {
+    const { from, to } = q;
+    assertDateRange(from, to);
+    return this.dbs.withTenant(companyId, async (tx) => {
+      let accountIds: string[] | undefined;
+      if (q.accountId) {
+        const [account] = await tx
+          .select({ id: accounts.id, isGroup: accounts.isGroup })
+          .from(accounts)
+          .where(and(eq(accounts.companyId, companyId), eq(accounts.id, q.accountId)));
+        if (!account) throw new NotFoundException('Данс олдсонгүй');
+        accountIds = account.isGroup ? await this.subtreeIds(tx, companyId, account.id) : [account.id];
+      }
+
+      const sums = await tx
+        .select({
+          partnerId: partners.id,
+          partnerName: partners.name,
+          registrationNumber: partners.registrationNumber,
+          accountId: accounts.id,
+          accountCode: accounts.code,
+          accountName: accounts.name,
+          openingDebit: sql<string>`coalesce(sum(${journalLines.debit}) filter (where ${journalEntries.date} < ${from}), 0)`,
+          openingCredit: sql<string>`coalesce(sum(${journalLines.credit}) filter (where ${journalEntries.date} < ${from}), 0)`,
+          periodDebit: sql<string>`coalesce(sum(${journalLines.debit}) filter (where ${journalEntries.date} >= ${from}), 0)`,
+          periodCredit: sql<string>`coalesce(sum(${journalLines.credit}) filter (where ${journalEntries.date} >= ${from}), 0)`,
+        })
+        .from(journalLines)
+        .innerJoin(journalEntries, and(eq(journalEntries.id, journalLines.entryId), eq(journalEntries.companyId, companyId)))
+        .innerJoin(accounts, and(eq(accounts.id, journalLines.accountId), eq(accounts.companyId, companyId)))
+        .innerJoin(partners, and(eq(partners.id, journalLines.partnerId), eq(partners.companyId, companyId)))
+        .where(
+          and(
+            eq(journalLines.companyId, companyId),
+            isNotNull(journalLines.partnerId),
+            inArray(journalEntries.status, [...BOOKED_STATUSES]),
+            lte(journalEntries.date, to),
+            accountIds ? inArray(journalLines.accountId, accountIds) : undefined,
+            q.partnerId ? eq(journalLines.partnerId, q.partnerId) : undefined,
+          ),
+        )
+        .groupBy(partners.id, partners.name, partners.registrationNumber, accounts.id, accounts.code, accounts.name);
+
+      const { rows, totals } = buildPartnerBalances(sums);
+      return { from, to, rows, totals };
     });
   }
 

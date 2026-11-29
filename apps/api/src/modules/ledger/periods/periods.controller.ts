@@ -1,5 +1,5 @@
-import { Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
-import type { FiscalPeriod } from '@sanhuu/shared';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
+import { CreateFiscalYearInput, type FiscalPeriod } from '@sanhuu/shared';
 import { z } from 'zod';
 import { ZodPipe } from '../../../common/zod.pipe';
 import { type AuthUser, type CompanyContext, CurrentCompany, CurrentUser, TenantScoped } from '../../../platform/auth/tenant';
@@ -18,6 +18,16 @@ export class PeriodsController {
   @TenantScoped()
   list(@CurrentCompany() company: CompanyContext, @Query(new ZodPipe(PeriodsQuery)) q: PeriodsQuery): Promise<FiscalPeriod[]> {
     return this.periods.list(company.id, q.year);
+  }
+
+  /** Шинэ тайлант жилийн 12 үе (owner, chief_accountant) */
+  @Post('years')
+  @TenantScoped(...PERIOD_CLOSE_ROLES)
+  createYear(
+    @CurrentCompany() company: CompanyContext,
+    @Body(new ZodPipe(CreateFiscalYearInput)) body: CreateFiscalYearInput,
+  ): Promise<FiscalPeriod[]> {
+    return this.periods.createYear(company.id, body.year);
   }
 
   @Post(':id/close')

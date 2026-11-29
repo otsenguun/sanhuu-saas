@@ -1,8 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
-import { OnEvent } from '@nestjs/event-emitter';
+import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { count, eq, sql } from 'drizzle-orm';
-import { COMPANY_CREATED, type CompanyCreatedEvent } from '../../../common/events';
+import {
+  COMPANY_CREATED,
+  type CompanyCreatedEvent,
+  LEDGER_INITIALIZED,
+  type LedgerInitializedEvent,
+} from '../../../common/events';
 import { DbService } from '../../../db/db.service';
 import { accounts, fiscalPeriods } from '../../../db/schema';
 import { resolveChart, type ResolvedSeedAccount } from '../domain/chart';
@@ -30,12 +35,17 @@ export interface LedgerSetupResult {
 export class LedgerSetupService {
   private readonly logger = new Logger(LedgerSetupService.name);
 
-  constructor(private readonly dbs: DbService) {}
+  constructor(
+    private readonly dbs: DbService,
+    private readonly events: EventEmitter2,
+  ) {}
 
   /**
    * Platform `await emitAsync(COMPANY_CREATED, ...)` — компанийн мөр COMMIT хийгдсэний ДАРАА emit хийнэ
    * (энэ listener тусдаа transaction/холболтоор ажилладаг тул commit хийгдээгүй мөр харагдахгүй).
    * Алдааг нуухгүй (suppressErrors: false) — emitAsync reject болж platform 500 буцаана; дахин дуудахад idempotent.
+   * Дууссаны дараа (ledger-ийн transaction COMMIT болсон) LEDGER_INITIALIZED-ийг await emitAsync — treasury г.м.
+   * сонсогчид стандарт өгөгдлөө үүсгэнэ; тэдний алдаа ч мөн дээш дамжина.
    */
   @OnEvent(COMPANY_CREATED, { promisify: true, suppressErrors: false })
   async handleCompanyCreated(event: CompanyCreatedEvent): Promise<LedgerSetupResult> {
@@ -43,6 +53,8 @@ export class LedgerSetupService {
     this.logger.log(
       `Ledger setup for company ${event.companyId}: ${result.accountsCreated} accounts, ${result.periodsCreated} periods`,
     );
+    const initialized: LedgerInitializedEvent = { companyId: event.companyId, createdByUserId: event.createdByUserId };
+    await this.events.emitAsync(LEDGER_INITIALIZED, initialized);
     return result;
   }
 

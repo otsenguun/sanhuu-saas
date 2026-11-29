@@ -46,10 +46,19 @@ Initial migration үүсгэх, RLS скрипт ажиллуулах, web-ий�
 npm install
 npm run build:shared
 # apps/api/.env-ийг .env.example-аас хуулна
+cd apps/api
+npm run db:migrate   # drizzle/ migration-уудыг хэрэглэнэ (admin холболтоор)
+npm run db:setup     # sanhuu_app role, эрх, RLS (migration бүрийн дараа заавал)
+cd ../..
 npm run dev:api      # http://localhost:3000/api/health
 npm run dev:web      # http://localhost:5173
 ```
 PostgreSQL: `localhost:5432`, superuser `postgres` / `sanhuu_dev_2026` (зөвхөн локал хөгжүүлэлтэд).
+
+**Schema өөрчлөх:** `src/db/schema/*.ts` засаад `npm run db:generate` → `db:migrate` → `db:setup`.
+`drizzle-kit push`-ийг өгөгдөлтэй DB дээр ашиглахгүй (composite FK-тай үед constraint-уудыг буруу дарааллаар устгаж унадаг).
+
+**Тест (apps/api):** `npx jest` (unit), `npm run test:e2e` (platform, ledger, partners, treasury — тус бүр өөрийн `*_test` DB-тэй).
 
 ## Дараагийн ээлжүүд
 | # | Агуулга |

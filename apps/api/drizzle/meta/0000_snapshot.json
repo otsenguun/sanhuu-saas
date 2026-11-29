@@ -1,5 +1,5 @@
 {
-  "id": "60bb610d-7ac3-4628-b305-15ffe5b49c2f",
+  "id": "b352a0df-477f-40e4-a5cb-7b4990503a64",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -670,6 +670,14 @@
           "notNull": true,
           "default": "'draft'"
         },
+        "source": {
+          "name": "source",
+          "type": "entry_source",
+          "typeSchema": "ledger",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'manual'"
+        },
         "period_id": {
           "name": "period_id",
           "type": "uuid",
@@ -953,6 +961,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "partner_id": {
+          "name": "partner_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -967,6 +981,27 @@
             },
             {
               "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "journal_lines_company_partner_idx": {
+          "name": "journal_lines_company_partner_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "partner_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -1017,6 +1052,22 @@
           "columnsFrom": [
             "company_id",
             "account_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "journal_lines_partner_fk": {
+          "name": "journal_lines_partner_fk",
+          "tableFrom": "journal_lines",
+          "tableTo": "partners",
+          "schemaTo": "partners",
+          "columnsFrom": [
+            "company_id",
+            "partner_id"
           ],
           "columnsTo": [
             "company_id",
@@ -1108,6 +1159,983 @@
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
+    },
+    "partners.partner_code_sequences": {
+      "name": "partner_code_sequences",
+      "schema": "partners",
+      "columns": {
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_number": {
+          "name": "last_number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "partner_code_sequences_company_id_companies_id_fk": {
+          "name": "partner_code_sequences_company_id_companies_id_fk",
+          "tableFrom": "partner_code_sequences",
+          "tableTo": "companies",
+          "schemaTo": "platform",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "partner_code_sequences_pk": {
+          "name": "partner_code_sequences_pk",
+          "columns": [
+            "company_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "partners.partners": {
+      "name": "partners",
+      "schema": "partners",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "code": {
+          "name": "code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "type": {
+          "name": "type",
+          "type": "partner_type",
+          "typeSchema": "partners",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "registration_number": {
+          "name": "registration_number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_vat_payer": {
+          "name": "is_vat_payer",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "is_customer": {
+          "name": "is_customer",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "is_supplier": {
+          "name": "is_supplier",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "phone": {
+          "name": "phone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "address": {
+          "name": "address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_active": {
+          "name": "is_active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "partners_company_name_idx": {
+          "name": "partners_company_name_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(\"name\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "partners_company_id_companies_id_fk": {
+          "name": "partners_company_id_companies_id_fk",
+          "tableFrom": "partners",
+          "tableTo": "companies",
+          "schemaTo": "platform",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "partners_company_id_uq": {
+          "name": "partners_company_id_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "company_id",
+            "id"
+          ]
+        },
+        "partners_company_code_uq": {
+          "name": "partners_company_code_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "company_id",
+            "code"
+          ]
+        },
+        "partners_company_regno_uq": {
+          "name": "partners_company_regno_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "company_id",
+            "registration_number"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "treasury.cash_bank_accounts": {
+      "name": "cash_bank_accounts",
+      "schema": "treasury",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "cash_bank_kind",
+          "typeSchema": "treasury",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bank_name": {
+          "name": "bank_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "bank_account_number": {
+          "name": "bank_account_number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "is_active": {
+          "name": "is_active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "cash_bank_accounts_company_id_companies_id_fk": {
+          "name": "cash_bank_accounts_company_id_companies_id_fk",
+          "tableFrom": "cash_bank_accounts",
+          "tableTo": "companies",
+          "schemaTo": "platform",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "cash_bank_accounts_account_fk": {
+          "name": "cash_bank_accounts_account_fk",
+          "tableFrom": "cash_bank_accounts",
+          "tableTo": "accounts",
+          "schemaTo": "ledger",
+          "columnsFrom": [
+            "company_id",
+            "account_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "cash_bank_accounts_company_account_uq": {
+          "name": "cash_bank_accounts_company_account_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "company_id",
+            "account_id"
+          ]
+        },
+        "cash_bank_accounts_company_id_uq": {
+          "name": "cash_bank_accounts_company_id_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "company_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "treasury.cash_document_sequences": {
+      "name": "cash_document_sequences",
+      "schema": "treasury",
+      "columns": {
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "series": {
+          "name": "series",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "year": {
+          "name": "year",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_number": {
+          "name": "last_number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "cash_document_sequences_company_id_companies_id_fk": {
+          "name": "cash_document_sequences_company_id_companies_id_fk",
+          "tableFrom": "cash_document_sequences",
+          "tableTo": "companies",
+          "schemaTo": "platform",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "cash_document_sequences_pk": {
+          "name": "cash_document_sequences_pk",
+          "columns": [
+            "company_id",
+            "series",
+            "year"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "treasury.cash_documents": {
+      "name": "cash_documents",
+      "schema": "treasury",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "number": {
+          "name": "number",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "type": {
+          "name": "type",
+          "type": "cash_doc_type",
+          "typeSchema": "treasury",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "cash_bank_account_id": {
+          "name": "cash_bank_account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "date": {
+          "name": "date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "template_id": {
+          "name": "template_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "counter_account_id": {
+          "name": "counter_account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "partner_id": {
+          "name": "partner_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "amount": {
+          "name": "amount",
+          "type": "numeric(19, 2)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "person_name": {
+          "name": "person_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "cash_doc_status",
+          "typeSchema": "treasury",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'draft'"
+        },
+        "journal_entry_id": {
+          "name": "journal_entry_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reversal_entry_id": {
+          "name": "reversal_entry_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cancel_reason": {
+          "name": "cancel_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "posted_by": {
+          "name": "posted_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "posted_at": {
+          "name": "posted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cancelled_by": {
+          "name": "cancelled_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "cancelled_at": {
+          "name": "cancelled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "cash_documents_company_date_idx": {
+          "name": "cash_documents_company_date_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "cash_documents_company_account_date_idx": {
+          "name": "cash_documents_company_account_date_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "cash_bank_account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "cash_documents_company_entry_idx": {
+          "name": "cash_documents_company_entry_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "journal_entry_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "cash_documents_company_reversal_idx": {
+          "name": "cash_documents_company_reversal_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "reversal_entry_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "cash_documents_company_id_companies_id_fk": {
+          "name": "cash_documents_company_id_companies_id_fk",
+          "tableFrom": "cash_documents",
+          "tableTo": "companies",
+          "schemaTo": "platform",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "cash_documents_created_by_users_id_fk": {
+          "name": "cash_documents_created_by_users_id_fk",
+          "tableFrom": "cash_documents",
+          "tableTo": "users",
+          "schemaTo": "platform",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "cash_documents_posted_by_users_id_fk": {
+          "name": "cash_documents_posted_by_users_id_fk",
+          "tableFrom": "cash_documents",
+          "tableTo": "users",
+          "schemaTo": "platform",
+          "columnsFrom": [
+            "posted_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "cash_documents_cancelled_by_users_id_fk": {
+          "name": "cash_documents_cancelled_by_users_id_fk",
+          "tableFrom": "cash_documents",
+          "tableTo": "users",
+          "schemaTo": "platform",
+          "columnsFrom": [
+            "cancelled_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "cash_documents_cash_bank_account_fk": {
+          "name": "cash_documents_cash_bank_account_fk",
+          "tableFrom": "cash_documents",
+          "tableTo": "cash_bank_accounts",
+          "schemaTo": "treasury",
+          "columnsFrom": [
+            "company_id",
+            "cash_bank_account_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "cash_documents_template_fk": {
+          "name": "cash_documents_template_fk",
+          "tableFrom": "cash_documents",
+          "tableTo": "transaction_templates",
+          "schemaTo": "treasury",
+          "columnsFrom": [
+            "company_id",
+            "template_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "cash_documents_counter_account_fk": {
+          "name": "cash_documents_counter_account_fk",
+          "tableFrom": "cash_documents",
+          "tableTo": "accounts",
+          "schemaTo": "ledger",
+          "columnsFrom": [
+            "company_id",
+            "counter_account_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "cash_documents_partner_fk": {
+          "name": "cash_documents_partner_fk",
+          "tableFrom": "cash_documents",
+          "tableTo": "partners",
+          "schemaTo": "partners",
+          "columnsFrom": [
+            "company_id",
+            "partner_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "cash_documents_journal_entry_fk": {
+          "name": "cash_documents_journal_entry_fk",
+          "tableFrom": "cash_documents",
+          "tableTo": "journal_entries",
+          "schemaTo": "ledger",
+          "columnsFrom": [
+            "company_id",
+            "journal_entry_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "cash_documents_reversal_entry_fk": {
+          "name": "cash_documents_reversal_entry_fk",
+          "tableFrom": "cash_documents",
+          "tableTo": "journal_entries",
+          "schemaTo": "ledger",
+          "columnsFrom": [
+            "company_id",
+            "reversal_entry_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "cash_documents_company_number_uq": {
+          "name": "cash_documents_company_number_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "company_id",
+            "number"
+          ]
+        },
+        "cash_documents_company_id_uq": {
+          "name": "cash_documents_company_id_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "company_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "cash_documents_amount_pos_chk": {
+          "name": "cash_documents_amount_pos_chk",
+          "value": "amount > 0"
+        },
+        "cash_documents_number_status_chk": {
+          "name": "cash_documents_number_status_chk",
+          "value": "(status = 'draft') = (number is null)"
+        },
+        "cash_documents_entry_status_chk": {
+          "name": "cash_documents_entry_status_chk",
+          "value": "(status = 'draft') = (journal_entry_id is null)"
+        },
+        "cash_documents_reversal_status_chk": {
+          "name": "cash_documents_reversal_status_chk",
+          "value": "(status = 'cancelled') = (reversal_entry_id is not null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "treasury.transaction_templates": {
+      "name": "transaction_templates",
+      "schema": "treasury",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "code": {
+          "name": "code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "direction": {
+          "name": "direction",
+          "type": "cash_doc_type",
+          "typeSchema": "treasury",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "counter_account_id": {
+          "name": "counter_account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "requires_partner": {
+          "name": "requires_partner",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "is_active": {
+          "name": "is_active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "transaction_templates_company_id_companies_id_fk": {
+          "name": "transaction_templates_company_id_companies_id_fk",
+          "tableFrom": "transaction_templates",
+          "tableTo": "companies",
+          "schemaTo": "platform",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "transaction_templates_counter_account_fk": {
+          "name": "transaction_templates_counter_account_fk",
+          "tableFrom": "transaction_templates",
+          "tableTo": "accounts",
+          "schemaTo": "ledger",
+          "columnsFrom": [
+            "company_id",
+            "counter_account_id"
+          ],
+          "columnsTo": [
+            "company_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "transaction_templates_company_code_uq": {
+          "name": "transaction_templates_company_code_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "company_id",
+            "code"
+          ]
+        },
+        "transaction_templates_company_id_uq": {
+          "name": "transaction_templates_company_id_uq",
+          "nullsNotDistinct": false,
+          "columns": [
+            "company_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
     }
   },
   "enums": {
@@ -1131,6 +2159,14 @@
         "equity",
         "revenue",
         "expense"
+      ]
+    },
+    "ledger.entry_source": {
+      "name": "entry_source",
+      "schema": "ledger",
+      "values": [
+        "manual",
+        "treasury"
       ]
     },
     "ledger.entry_status": {
@@ -1157,11 +2193,46 @@
         "open",
         "closed"
       ]
+    },
+    "partners.partner_type": {
+      "name": "partner_type",
+      "schema": "partners",
+      "values": [
+        "organization",
+        "individual"
+      ]
+    },
+    "treasury.cash_bank_kind": {
+      "name": "cash_bank_kind",
+      "schema": "treasury",
+      "values": [
+        "cash",
+        "bank"
+      ]
+    },
+    "treasury.cash_doc_status": {
+      "name": "cash_doc_status",
+      "schema": "treasury",
+      "values": [
+        "draft",
+        "posted",
+        "cancelled"
+      ]
+    },
+    "treasury.cash_doc_type": {
+      "name": "cash_doc_type",
+      "schema": "treasury",
+      "values": [
+        "receipt",
+        "payment"
+      ]
     }
   },
   "schemas": {
     "platform": "platform",
-    "ledger": "ledger"
+    "ledger": "ledger",
+    "partners": "partners",
+    "treasury": "treasury"
   },
   "sequences": {},
   "roles": {},

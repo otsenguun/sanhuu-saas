@@ -1,8 +1,10 @@
 import {
+  type DynamicModule,
   type CanActivate,
   type ExecutionContext,
   ForbiddenException,
   type INestApplication,
+  type Type,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
@@ -57,7 +59,10 @@ export interface LedgerTestContext {
   companies: string[];
 }
 
-export async function createLedgerTestApp(): Promise<LedgerTestContext> {
+/** `imports` — LedgerModule-оос гадна нэмж ачаалах модулиуд (жишээ нь TreasuryModule) */
+export async function createLedgerTestApp(
+  opts: { imports?: (Type<unknown> | DynamicModule)[] } = {},
+): Promise<LedgerTestContext> {
   // Анхдагч: RLS идэвхтэй sanhuu_app role-оор ledger test DB. Override: TEST_DATABASE_URL.
   const url =
     process.env.TEST_DATABASE_URL ?? 'postgres://sanhuu_app:sanhuu_app_dev@localhost:5432/sanhuu_ledger_test';
@@ -67,7 +72,7 @@ export async function createLedgerTestApp(): Promise<LedgerTestContext> {
   }
 
   const moduleRef = await Test.createTestingModule({
-    imports: [EventEmitterModule.forRoot(), DbModule, LedgerModule],
+    imports: [EventEmitterModule.forRoot(), DbModule, LedgerModule, ...(opts.imports ?? [])],
   })
     .overrideGuard(tenant.AuthGuard)
     .useValue(new FakeAuthGuard())
@@ -94,10 +99,16 @@ export async function destroyLedgerTestApp(ctx: LedgerTestContext | undefined): 
   for (const id of companies) {
     // RLS идэвхтэй (sanhuu_app role) үед ч ажиллахын тулд tenant тохируулна
     await db.withTenant(id, async (tx) => {
+      // treasury → ledger → partners (FK дарааллаар)
+      await tx.execute(sql`delete from treasury.cash_documents where company_id = ${id}`);
+      await tx.execute(sql`delete from treasury.cash_document_sequences where company_id = ${id}`);
+      await tx.execute(sql`delete from treasury.transaction_templates where company_id = ${id}`);
+      await tx.execute(sql`delete from treasury.cash_bank_accounts where company_id = ${id}`);
       await tx.execute(sql`delete from ledger.journal_entries where company_id = ${id}`);
       await tx.execute(sql`delete from ledger.journal_number_sequences where company_id = ${id}`);
       await tx.execute(sql`delete from ledger.fiscal_periods where company_id = ${id}`);
       await tx.execute(sql`delete from ledger.accounts where company_id = ${id}`);
+      await tx.execute(sql`delete from partners.partners where company_id = ${id}`);
     });
     await db.db.execute(sql`delete from platform.companies where id = ${id}`);
   }
@@ -162,9 +173,28 @@ export async function accountIds(api: Client): Promise<(code: string) => string>
   };
 }
 
-export const line = (accountId: string, debit: string, credit: string, description?: string) => ({
+export const line = (accountId: string, debit: string, credit: string, description?: string, partnerId?: string | null) => ({
   accountId,
   debit,
   credit,
   ...(description ? { description } : {}),
+  ...(partnerId !== undefined ? { partnerId } : {}),
 });
+
+/**
+ * Тестийн харилцагч шууд DB-д оруулна (partners модулиас хамаарахгүй). Буцаах: partner id.
+ */
+export async function createPartner(
+  ctx: LedgerTestContext,
+  companyId: string,
+  opts: { name: string; registrationNumber?: string | null; isActive?: boolean },
+): Promise<string> {
+  const id = randomUUID();
+  const code = `Т-${id.slice(0, 8)}`;
+  await ctx.db.withTenant(companyId, (tx) =>
+    tx.execute(
+      sql`insert into partners.partners (id, company_id, code, type, name, registration_number, is_active) values (${id}, ${companyId}, ${code}, 'organization', ${opts.name}, ${opts.registrationNumber ?? null}, ${opts.isActive ?? true})`,
+    ),
+  );
+  return id;
+}

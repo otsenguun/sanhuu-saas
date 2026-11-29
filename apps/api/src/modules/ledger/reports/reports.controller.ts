@@ -1,5 +1,12 @@
 import { Controller, Get, Query } from '@nestjs/common';
-import { DateRangeQuery, GeneralLedgerQuery, type GeneralLedger, type TrialBalance } from '@sanhuu/shared';
+import {
+  DateRangeQuery,
+  GeneralLedgerQuery,
+  type GeneralLedger,
+  PartnerBalanceQuery,
+  type PartnerBalanceReport,
+  type TrialBalance,
+} from '@sanhuu/shared';
 import type { z } from 'zod';
 import { ZodPipe } from '../../../common/zod.pipe';
 import { type CompanyContext, CurrentCompany, TenantScoped } from '../../../platform/auth/tenant';
@@ -25,5 +32,15 @@ export class ReportsController {
     @Query(new ZodPipe(GeneralLedgerQuery)) q: z.infer<typeof GeneralLedgerQuery>,
   ): Promise<GeneralLedger> {
     return this.reports.generalLedger(company.id, q.accountId, q.from, q.to);
+  }
+
+  /** Авлага/өглөгийн товчоо (данс × харилцагч) */
+  @Get('partner-balances')
+  @TenantScoped()
+  partnerBalances(
+    @CurrentCompany() company: CompanyContext,
+    @Query(new ZodPipe(PartnerBalanceQuery)) q: PartnerBalanceQuery,
+  ): Promise<PartnerBalanceReport> {
+    return this.reports.partnerBalances(company.id, q);
   }
 }

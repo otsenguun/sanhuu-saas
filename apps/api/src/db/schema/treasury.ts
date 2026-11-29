@@ -1,4 +1,22 @@
-import { pgSchema } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  check,
+  date,
+  foreignKey,
+  index,
+  integer,
+  numeric,
+  pgSchema,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import { accounts, journalEntries } from './ledger';
+import { partners } from './partners';
+import { companies, users } from './platform';
 
 /**
  * Treasury schema (касс, харилцах) — эзэмшигч: ledger+treasury агент (Iteration 2).
@@ -6,3 +24,161 @@ import { pgSchema } from 'drizzle-orm/pg-core';
  * Мөнгө numeric(19,2), огноо date.
  */
 export const treasury = pgSchema('treasury');
+
+export const cashBankKind = treasury.enum('cash_bank_kind', ['cash', 'bank']);
+export const cashDocType = treasury.enum('cash_doc_type', ['receipt', 'payment']);
+export const cashDocStatus = treasury.enum('cash_doc_status', ['draft', 'posted', 'cancelled']);
+
+const money = (name: string) => numeric(name, { precision: 19, scale: 2 });
+const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
+const updatedAt = () => timestamp('updated_at', { withTimezone: true }).notNull().defaultNow();
+
+/** Касс / харилцах данс: ЕД-ийн нэг идэвхтэй, бүлэг биш хөрөнгийн дансанд холбогдоно (нэг ЕД данс = нэг касс/харилцах) */
+export const cashBankAccounts = treasury.table(
+  'cash_bank_accounts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    kind: cashBankKind('kind').notNull(),
+    name: text('name').notNull(),
+    accountId: uuid('account_id').notNull(),
+    bankName: text('bank_name'),
+    bankAccountNumber: text('bank_account_number'),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('cash_bank_accounts_company_account_uq').on(t.companyId, t.accountId),
+    unique('cash_bank_accounts_company_id_uq').on(t.companyId, t.id),
+    foreignKey({
+      name: 'cash_bank_accounts_account_fk',
+      columns: [t.companyId, t.accountId],
+      foreignColumns: [accounts.companyId, accounts.id],
+    }),
+  ],
+);
+
+/** Гүйлгээний загвар (posting rule): мөнгө орох/гарах чиглэл + харьцсан данс */
+export const transactionTemplates = treasury.table(
+  'transaction_templates',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    code: text('code').notNull(),
+    name: text('name').notNull(),
+    direction: cashDocType('direction').notNull(),
+    counterAccountId: uuid('counter_account_id').notNull(),
+    requiresPartner: boolean('requires_partner').notNull().default(false),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('transaction_templates_company_code_uq').on(t.companyId, t.code),
+    unique('transaction_templates_company_id_uq').on(t.companyId, t.id),
+    foreignKey({
+      name: 'transaction_templates_counter_account_fk',
+      columns: [t.companyId, t.counterAccountId],
+      foreignColumns: [accounts.companyId, accounts.id],
+    }),
+  ],
+);
+
+/** Мөнгөн баримт: кассын орлого/зарлагын ордер, банкны орлого/зарлага */
+export const cashDocuments = treasury.table(
+  'cash_documents',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    /** Батлах үед олгоно: "КО-2026-000001". Ноорогт null */
+    number: text('number'),
+    type: cashDocType('type').notNull(),
+    cashBankAccountId: uuid('cash_bank_account_id').notNull(),
+    date: date('date').notNull(),
+    templateId: uuid('template_id'),
+    counterAccountId: uuid('counter_account_id').notNull(),
+    partnerId: uuid('partner_id'),
+    amount: money('amount').notNull(),
+    description: text('description').notNull(),
+    personName: text('person_name'),
+    status: cashDocStatus('status').notNull().default('draft'),
+    /** Батлахад үүссэн журналын бичилт */
+    journalEntryId: uuid('journal_entry_id'),
+    /** Цуцлахад үүссэн сторно бичилт */
+    reversalEntryId: uuid('reversal_entry_id'),
+    cancelReason: text('cancel_reason'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    postedBy: uuid('posted_by').references(() => users.id),
+    postedAt: timestamp('posted_at', { withTimezone: true }),
+    cancelledBy: uuid('cancelled_by').references(() => users.id),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('cash_documents_company_number_uq').on(t.companyId, t.number),
+    unique('cash_documents_company_id_uq').on(t.companyId, t.id),
+    foreignKey({
+      name: 'cash_documents_cash_bank_account_fk',
+      columns: [t.companyId, t.cashBankAccountId],
+      foreignColumns: [cashBankAccounts.companyId, cashBankAccounts.id],
+    }),
+    foreignKey({
+      name: 'cash_documents_template_fk',
+      columns: [t.companyId, t.templateId],
+      foreignColumns: [transactionTemplates.companyId, transactionTemplates.id],
+    }),
+    foreignKey({
+      name: 'cash_documents_counter_account_fk',
+      columns: [t.companyId, t.counterAccountId],
+      foreignColumns: [accounts.companyId, accounts.id],
+    }),
+    foreignKey({
+      name: 'cash_documents_partner_fk',
+      columns: [t.companyId, t.partnerId],
+      foreignColumns: [partners.companyId, partners.id],
+    }),
+    foreignKey({
+      name: 'cash_documents_journal_entry_fk',
+      columns: [t.companyId, t.journalEntryId],
+      foreignColumns: [journalEntries.companyId, journalEntries.id],
+    }),
+    foreignKey({
+      name: 'cash_documents_reversal_entry_fk',
+      columns: [t.companyId, t.reversalEntryId],
+      foreignColumns: [journalEntries.companyId, journalEntries.id],
+    }),
+    index('cash_documents_company_date_idx').on(t.companyId, t.date),
+    index('cash_documents_company_account_date_idx').on(t.companyId, t.cashBankAccountId, t.date),
+    index('cash_documents_company_entry_idx').on(t.companyId, t.journalEntryId),
+    index('cash_documents_company_reversal_idx').on(t.companyId, t.reversalEntryId),
+    check('cash_documents_amount_pos_chk', sql`amount > 0`),
+    // Ноорог: дугааргүй, бичилтгүй. Батлагдсан/цуцлагдсан: дугаартай, бичилттэй. Цуцлагдсан ⇔ сторно бичилттэй.
+    check('cash_documents_number_status_chk', sql`(status = 'draft') = (number is null)`),
+    check('cash_documents_entry_status_chk', sql`(status = 'draft') = (journal_entry_id is null)`),
+    check('cash_documents_reversal_status_chk', sql`(status = 'cancelled') = (reversal_entry_id is not null)`),
+  ],
+);
+
+/** Мөнгөн баримтын дугаарын тоолуур (компани × цуврал (КО/КЗ/БО/БЗ) × он), SELECT ... FOR UPDATE — завсаргүй */
+export const cashDocumentSequences = treasury.table(
+  'cash_document_sequences',
+  {
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    series: text('series').notNull(),
+    year: integer('year').notNull(),
+    lastNumber: integer('last_number').notNull().default(0),
+  },
+  (t) => [primaryKey({ name: 'cash_document_sequences_pk', columns: [t.companyId, t.series, t.year] })],
+);

@@ -57,7 +57,7 @@ function toCols(a: Agg): BalanceCols {
   };
 }
 
-const isZeroRow = (c: BalanceCols) =>
+export const isZeroRow = (c: BalanceCols) =>
   [c.openingDebit, c.openingCredit, c.periodDebit, c.periodCredit, c.closingDebit, c.closingCredit].every((v) =>
     dec(v).isZero(),
   );

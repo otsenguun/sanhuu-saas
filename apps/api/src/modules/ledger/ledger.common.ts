@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Account, CompanyRole, FiscalPeriod } from '@sanhuu/shared';
-import { accounts, fiscalPeriods } from '../../db/schema';
+import { accounts, entrySource, fiscalPeriods } from '../../db/schema';
 import { isValidIsoDate } from './domain/periods';
 
 /** Ledger-д бичих (данс, журнал) эрхтэй хүмүүс. Унших — компанийн бүх гишүүн. */
@@ -12,6 +12,9 @@ export const PERIOD_REOPEN_ROLES: CompanyRole[] = ['owner'];
 
 /** Бичилт, сторно, гүйлгээ балансад тооцогдох төлөвүүд (ноорог ороцохгүй) */
 export const BOOKED_STATUSES = ['posted', 'reversed'] as const;
+
+/** Журналын бичилтийн эх үүсвэр: manual (журнал) | treasury (мөнгөн баримт, шилжүүлэг) */
+export type EntrySource = (typeof entrySource.enumValues)[number];
 
 export type AccountRow = typeof accounts.$inferSelect;
 export type PeriodRow = typeof fiscalPeriods.$inferSelect;
