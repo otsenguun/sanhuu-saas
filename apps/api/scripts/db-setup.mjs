@@ -23,7 +23,7 @@ export const DEFAULT_APP_ROLE = 'sanhuu_app';
 export const DEFAULT_APP_PASSWORD = 'sanhuu_app_dev';
 export const TENANT_POLICY = 'tenant_isolation';
 /** RLS тавихгүй schema-ууд (platform хүснэгтүүд хэрэглэгчийн олон компанийг харуулна) */
-export const RLS_EXCLUDED_SCHEMAS = ['platform'];
+export const RLS_EXCLUDED_SCHEMAS = ['platform', 'billing'];
 /** Апп-д эрх өгөхгүй, RLS шалгахгүй schema-ууд (системийн + migration-ий бүртгэл) */
 const NON_APP_SCHEMAS = ['pg_catalog', 'information_schema', 'drizzle'];
 
