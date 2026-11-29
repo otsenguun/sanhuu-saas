@@ -1,0 +1,12 @@
+{
+  "rootDir": "../..",
+  "roots": ["<rootDir>/test/platform"],
+  "moduleFileExtensions": ["js", "json", "ts"],
+  "testEnvironment": "node",
+  "testRegex": ".e2e-spec.ts$",
+  "transform": {
+    "^.+\\.ts$": "ts-jest",
+    "^.+\\.js$": "<rootDir>/test/esm-to-cjs.transform.cjs"
+  },
+  "transformIgnorePatterns": ["/node_modules/(?!@nestjs/(jwt|config|event-emitter)/)"]
+}

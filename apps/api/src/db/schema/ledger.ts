@@ -1,8 +1,196 @@
-import { pgSchema } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  check,
+  date,
+  foreignKey,
+  index,
+  integer,
+  numeric,
+  pgSchema,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from 'drizzle-orm/pg-core';
+import { companies, users } from './platform';
 
 /**
  * Ledger schema — эзэмшигч: ledger агент.
  * Дүрэм: хүснэгт бүр `company_id uuid not null references platform.companies(id)` баганатай
  * (RLS энэ баганаар автоматаар идэвхжинэ). Мөнгө: numeric(19,2). Огноо: date.
+ *
+ * Tenant бүрэн бүтэн байдал: хүснэгт хоорондын холбоос бүр (company_id, *_id) composite FK-аар
+ * явна — өөр компанийн данс/бичилт/үе рүү DB түвшинд ч холбогдож чадахгүй.
  */
 export const ledger = pgSchema('ledger');
+
+export const accountType = ledger.enum('account_type', ['asset', 'liability', 'equity', 'revenue', 'expense']);
+export const normalBalance = ledger.enum('normal_balance', ['debit', 'credit']);
+export const periodStatus = ledger.enum('period_status', ['open', 'closed']);
+export const entryStatus = ledger.enum('entry_status', ['draft', 'posted', 'reversed']);
+
+const money = (name: string) => numeric(name, { precision: 19, scale: 2 });
+const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
+const updatedAt = () => timestamp('updated_at', { withTimezone: true }).notNull().defaultNow();
+
+/** Дансны төлөвлөгөө (мод бүтэцтэй) */
+export const accounts = ledger.table(
+  'accounts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    code: text('code').notNull(),
+    name: text('name').notNull(),
+    type: accountType('type').notNull(),
+    normalBalance: normalBalance('normal_balance').notNull(),
+    parentId: uuid('parent_id'),
+    /** Бүлэг данс: гүйлгээ бичигдэхгүй, зөвхөн нэгтгэнэ */
+    isGroup: boolean('is_group').notNull().default(false),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('accounts_company_code_uq').on(t.companyId, t.code),
+    unique('accounts_company_id_uq').on(t.companyId, t.id),
+    foreignKey({
+      name: 'accounts_parent_fk',
+      columns: [t.companyId, t.parentId],
+      foreignColumns: [t.companyId, t.id],
+    }),
+    index('accounts_company_parent_idx').on(t.companyId, t.parentId),
+    check('accounts_parent_not_self_chk', sql`parent_id is null or parent_id <> id`),
+  ],
+);
+
+/** Тайлант үе (сар) */
+export const fiscalPeriods = ledger.table(
+  'fiscal_periods',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    year: integer('year').notNull(),
+    month: integer('month').notNull(),
+    startDate: date('start_date').notNull(),
+    endDate: date('end_date').notNull(),
+    status: periodStatus('status').notNull().default('open'),
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+    closedBy: uuid('closed_by').references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('fiscal_periods_company_year_month_uq').on(t.companyId, t.year, t.month),
+    unique('fiscal_periods_company_id_uq').on(t.companyId, t.id),
+    index('fiscal_periods_company_dates_idx').on(t.companyId, t.startDate, t.endDate),
+    check('fiscal_periods_month_chk', sql`month between 1 and 12`),
+    check('fiscal_periods_dates_chk', sql`start_date <= end_date`),
+  ],
+);
+
+/** Журналын бичилтийн толгой */
+export const journalEntries = ledger.table(
+  'journal_entries',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    /** Батлах үед олгоно: "ЖБ-2026-000001". Ноорогт null */
+    number: text('number'),
+    date: date('date').notNull(),
+    description: text('description').notNull(),
+    reference: text('reference'),
+    status: entryStatus('status').notNull().default('draft'),
+    periodId: uuid('period_id'),
+    reversalOfId: uuid('reversal_of_id'),
+    reversedById: uuid('reversed_by_id'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    postedBy: uuid('posted_by').references(() => users.id),
+    postedAt: timestamp('posted_at', { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('journal_entries_company_number_uq').on(t.companyId, t.number),
+    unique('journal_entries_company_id_uq').on(t.companyId, t.id),
+    foreignKey({
+      name: 'journal_entries_period_fk',
+      columns: [t.companyId, t.periodId],
+      foreignColumns: [fiscalPeriods.companyId, fiscalPeriods.id],
+    }),
+    foreignKey({
+      name: 'journal_entries_reversal_of_fk',
+      columns: [t.companyId, t.reversalOfId],
+      foreignColumns: [t.companyId, t.id],
+    }),
+    foreignKey({
+      name: 'journal_entries_reversed_by_fk',
+      columns: [t.companyId, t.reversedById],
+      foreignColumns: [t.companyId, t.id],
+    }),
+    index('journal_entries_company_date_idx').on(t.companyId, t.date),
+    index('journal_entries_company_status_date_idx').on(t.companyId, t.status, t.date),
+    // Ноорог дугааргүй; батлагдсан/буцаагдсан бичилт заавал дугаартай, батласан огноотой, үетэй.
+    check('journal_entries_number_status_chk', sql`(status = 'draft') = (number is null)`),
+    check(
+      'journal_entries_posted_fields_chk',
+      sql`status = 'draft' or (posted_at is not null and posted_by is not null and period_id is not null)`,
+    ),
+    check('journal_entries_reversed_chk', sql`(status = 'reversed') = (reversed_by_id is not null)`),
+  ],
+);
+
+/** Журналын мөр: мөр бүр зөвхөн дебит эсвэл кредит дүнтэй */
+export const journalLines = ledger.table(
+  'journal_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    entryId: uuid('entry_id').notNull(),
+    lineNo: integer('line_no').notNull(),
+    accountId: uuid('account_id').notNull(),
+    debit: money('debit').notNull().default('0'),
+    credit: money('credit').notNull().default('0'),
+    description: text('description'),
+  },
+  (t) => [
+    unique('journal_lines_entry_line_uq').on(t.entryId, t.lineNo),
+    foreignKey({
+      name: 'journal_lines_entry_fk',
+      columns: [t.companyId, t.entryId],
+      foreignColumns: [journalEntries.companyId, journalEntries.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'journal_lines_account_fk',
+      columns: [t.companyId, t.accountId],
+      foreignColumns: [accounts.companyId, accounts.id],
+    }),
+    index('journal_lines_company_account_idx').on(t.companyId, t.accountId),
+    check('journal_lines_debit_nonneg_chk', sql`debit >= 0`),
+    check('journal_lines_credit_nonneg_chk', sql`credit >= 0`),
+    check('journal_lines_one_side_chk', sql`(debit = 0) <> (credit = 0)`),
+  ],
+);
+
+/** Бичилтийн дугаарын тоолуур (компани × он), `SELECT ... FOR UPDATE`-ээр түгжинэ — завсаргүй дугаарлалт */
+export const journalNumberSequences = ledger.table(
+  'journal_number_sequences',
+  {
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    year: integer('year').notNull(),
+    lastNumber: integer('last_number').notNull().default(0),
+  },
+  (t) => [primaryKey({ name: 'journal_number_sequences_pk', columns: [t.companyId, t.year] })],
+);

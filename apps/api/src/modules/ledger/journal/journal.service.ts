@@ -1,0 +1,350 @@
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import type {
+  JournalEntry,
+  JournalEntryInput,
+  JournalEntryQuery,
+  JournalEntrySummary,
+  JournalLine,
+  Paginated,
+  ReverseInput,
+} from '@sanhuu/shared';
+import { and, asc, count, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
+import { DbService, type Tx } from '../../../db/db.service';
+import { accounts, fiscalPeriods, journalEntries, journalLines, journalNumberSequences } from '../../../db/schema';
+import { checkBalance, dec, fmt, swapSides, ZERO } from '../domain/money';
+import { formatEntryNumber, yearOfDate } from '../domain/numbering';
+import { assertDate, type PeriodRow } from '../ledger.common';
+
+type EntryRow = typeof journalEntries.$inferSelect;
+type LineInput = { accountId: string; debit: string; credit: string; description?: string | null };
+
+const DESCRIPTION_MAX = 500;
+
+@Injectable()
+export class JournalService {
+  constructor(private readonly dbs: DbService) {}
+
+  // ---------------------------------------------------------------- queries
+
+  list(companyId: string, q: JournalEntryQuery): Promise<Paginated<JournalEntrySummary>> {
+    if (q.from) assertDate(q.from, 'Эхлэх огноо');
+    if (q.to) assertDate(q.to, 'Дуусах огноо');
+    const page = q.page ?? 1;
+    const pageSize = q.pageSize ?? 50;
+
+    return this.dbs.withTenant(companyId, async (tx) => {
+      const where = and(
+        eq(journalEntries.companyId, companyId),
+        q.from ? gte(journalEntries.date, q.from) : undefined,
+        q.to ? lte(journalEntries.date, q.to) : undefined,
+        q.status ? eq(journalEntries.status, q.status) : undefined,
+      );
+      const [{ total }] = await tx.select({ total: count() }).from(journalEntries).where(where);
+      const rows = await tx
+        .select({
+          entry: journalEntries,
+          totalDebit: sql<string>`coalesce(sum(${journalLines.debit}), 0)`,
+          totalCredit: sql<string>`coalesce(sum(${journalLines.credit}), 0)`,
+        })
+        .from(journalEntries)
+        .leftJoin(
+          journalLines,
+          and(eq(journalLines.entryId, journalEntries.id), eq(journalLines.companyId, companyId)),
+        )
+        .where(where)
+        .groupBy(journalEntries.id)
+        .orderBy(desc(journalEntries.date), sql`${journalEntries.number} desc nulls first`, desc(journalEntries.createdAt))
+        .limit(pageSize)
+        .offset((page - 1) * pageSize);
+
+      return {
+        items: rows.map((r) => toSummary(r.entry, fmt(dec(r.totalDebit)), fmt(dec(r.totalCredit)))),
+        total,
+        page,
+        pageSize,
+      };
+    });
+  }
+
+  get(companyId: string, id: string): Promise<JournalEntry> {
+    return this.dbs.withTenant(companyId, (tx) => this.loadEntry(tx, companyId, id));
+  }
+
+  // ---------------------------------------------------------------- drafts
+
+  createDraft(companyId: string, userId: string, input: JournalEntryInput): Promise<JournalEntry> {
+    assertDate(input.date);
+    this.assertBalanced(input.lines);
+    return this.dbs.withTenant(companyId, async (tx) => {
+      await this.assertPostableAccounts(tx, companyId, input.lines);
+      const [entry] = await tx
+        .insert(journalEntries)
+        .values({
+          companyId,
+          date: input.date,
+          description: input.description.trim(),
+          reference: input.reference?.trim() || null,
+          status: 'draft',
+          createdBy: userId,
+        })
+        .returning({ id: journalEntries.id });
+      await this.insertLines(tx, companyId, entry.id, input.lines);
+      return this.loadEntry(tx, companyId, entry.id);
+    });
+  }
+
+  updateDraft(companyId: string, id: string, input: JournalEntryInput): Promise<JournalEntry> {
+    assertDate(input.date);
+    this.assertBalanced(input.lines);
+    return this.dbs.withTenant(companyId, async (tx) => {
+      const entry = await this.lockEntry(tx, companyId, id);
+      if (entry.status !== 'draft') throw new ConflictException('Батлагдсан бичилтийг засах боломжгүй');
+      await this.assertPostableAccounts(tx, companyId, input.lines);
+      await tx
+        .update(journalEntries)
+        .set({
+          date: input.date,
+          description: input.description.trim(),
+          reference: input.reference?.trim() || null,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(journalEntries.companyId, companyId), eq(journalEntries.id, id)));
+      await tx.delete(journalLines).where(and(eq(journalLines.companyId, companyId), eq(journalLines.entryId, id)));
+      await this.insertLines(tx, companyId, id, input.lines);
+      return this.loadEntry(tx, companyId, id);
+    });
+  }
+
+  deleteDraft(companyId: string, id: string): Promise<void> {
+    return this.dbs.withTenant(companyId, async (tx) => {
+      const entry = await this.lockEntry(tx, companyId, id);
+      if (entry.status !== 'draft') throw new ConflictException('Батлагдсан бичилтийг устгах боломжгүй, сторно хийнэ үү');
+      await tx.delete(journalEntries).where(and(eq(journalEntries.companyId, companyId), eq(journalEntries.id, id)));
+    });
+  }
+
+  // ---------------------------------------------------------------- post / reverse
+
+  /**
+   * Батлах: Дт=Кт-г decimal.js-ээр дахин шалгана, данс бүр leaf + идэвхтэй + энэ компанийнх,
+   * огноо нь нээлттэй тайлант үед байх ёстой, компани × он тутамд завсаргүй дугаар олгоно.
+   */
+  post(companyId: string, id: string, userId: string): Promise<JournalEntry> {
+    return this.dbs.withTenant(companyId, async (tx) => {
+      const entry = await this.lockEntry(tx, companyId, id);
+      if (entry.status !== 'draft') throw new ConflictException('Зөвхөн ноорог бичилтийг батлах боломжтой');
+
+      const lines = await tx
+        .select({ accountId: journalLines.accountId, debit: journalLines.debit, credit: journalLines.credit })
+        .from(journalLines)
+        .where(and(eq(journalLines.companyId, companyId), eq(journalLines.entryId, id)))
+        .orderBy(asc(journalLines.lineNo));
+      this.assertBalanced(lines);
+      await this.assertPostableAccounts(tx, companyId, lines);
+      const period = await this.lockOpenPeriod(tx, companyId, entry.date);
+      const number = await this.nextNumber(tx, companyId, yearOfDate(entry.date));
+
+      await tx
+        .update(journalEntries)
+        .set({ status: 'posted', number, periodId: period.id, postedBy: userId, postedAt: new Date(), updatedAt: new Date() })
+        .where(and(eq(journalEntries.companyId, companyId), eq(journalEntries.id, id)));
+      return this.loadEntry(tx, companyId, id);
+    });
+  }
+
+  /**
+   * Сторно: зөвхөн батлагдсан, буцаагдаагүй бичилт. Өгсөн огноонд (нээлттэй үе) Дт/Кт-ийг сольсон
+   * шинэ батлагдсан бичилт үүсгэж, хоёуланг нь холбоно; эх бичилтийн төлөв → reversed.
+   */
+  reverse(companyId: string, id: string, userId: string, input: ReverseInput): Promise<JournalEntry> {
+    assertDate(input.date);
+    return this.dbs.withTenant(companyId, async (tx) => {
+      const original = await this.lockEntry(tx, companyId, id);
+      if (original.status === 'draft') {
+        throw new ConflictException('Ноорог бичилтийг буцаах боломжгүй — засах эсвэл устгана уу');
+      }
+      if (original.status === 'reversed' || original.reversedById) {
+        throw new ConflictException('Энэ бичилт аль хэдийн буцаагдсан байна');
+      }
+      if (input.date < original.date) {
+        throw new BadRequestException(`Сторногийн огноо эх бичилтийн огнооноос (${original.date}) өмнө байж болохгүй`);
+      }
+
+      const lines = await tx
+        .select({
+          accountId: journalLines.accountId,
+          debit: journalLines.debit,
+          credit: journalLines.credit,
+          description: journalLines.description,
+        })
+        .from(journalLines)
+        .where(and(eq(journalLines.companyId, companyId), eq(journalLines.entryId, id)))
+        .orderBy(asc(journalLines.lineNo));
+      const reversedLines = lines.map(swapSides);
+      this.assertBalanced(reversedLines);
+
+      const period = await this.lockOpenPeriod(tx, companyId, input.date);
+      const number = await this.nextNumber(tx, companyId, yearOfDate(input.date));
+      const now = new Date();
+      const description = (input.description?.trim() || `Сторно: ${original.number} ${original.description}`).slice(
+        0,
+        DESCRIPTION_MAX,
+      );
+
+      const [reversal] = await tx
+        .insert(journalEntries)
+        .values({
+          companyId,
+          number,
+          date: input.date,
+          description,
+          reference: original.number,
+          status: 'posted',
+          periodId: period.id,
+          reversalOfId: original.id,
+          createdBy: userId,
+          postedBy: userId,
+          postedAt: now,
+        })
+        .returning({ id: journalEntries.id });
+      await this.insertLines(tx, companyId, reversal.id, reversedLines);
+      await tx
+        .update(journalEntries)
+        .set({ status: 'reversed', reversedById: reversal.id, updatedAt: now })
+        .where(and(eq(journalEntries.companyId, companyId), eq(journalEntries.id, original.id)));
+
+      return this.loadEntry(tx, companyId, reversal.id);
+    });
+  }
+
+  // ---------------------------------------------------------------- helpers
+
+  private assertBalanced(lines: { debit: string; credit: string }[]): void {
+    const r = checkBalance(lines);
+    if (!r.ok) throw new BadRequestException(r.errors);
+  }
+
+  /** Бичилтийн мөрийг түгжиж уншина (company_id-аар шүүнэ — өөр компанийнх бол 404) */
+  private async lockEntry(tx: Tx, companyId: string, id: string): Promise<EntryRow> {
+    const [entry] = await tx
+      .select()
+      .from(journalEntries)
+      .where(and(eq(journalEntries.companyId, companyId), eq(journalEntries.id, id)))
+      .for('update');
+    if (!entry) throw new NotFoundException('Журналын бичилт олдсонгүй');
+    return entry;
+  }
+
+  /** Бүх данс энэ компанийнх, бүлэг биш, идэвхтэй эсэх */
+  private async assertPostableAccounts(tx: Tx, companyId: string, lines: { accountId: string }[]): Promise<void> {
+    const ids = [...new Set(lines.map((l) => l.accountId))];
+    const rows = await tx
+      .select({ id: accounts.id, code: accounts.code, name: accounts.name, isGroup: accounts.isGroup, isActive: accounts.isActive })
+      .from(accounts)
+      .where(and(eq(accounts.companyId, companyId), inArray(accounts.id, ids)));
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const errors: string[] = [];
+    for (const accountId of ids) {
+      const a = byId.get(accountId);
+      if (!a) errors.push(`Данс олдсонгүй: ${accountId}`);
+      else if (a.isGroup) errors.push(`${a.code} ${a.name} нь бүлэг данс тул гүйлгээ бичих боломжгүй`);
+      else if (!a.isActive) errors.push(`${a.code} ${a.name} данс идэвхгүй байна`);
+    }
+    if (errors.length) throw new BadRequestException(errors);
+  }
+
+  /** Огноонд хамаарах тайлант үеийг FOR SHARE түгжиж авна (зэрэг хаахаас сэргийлнэ); нээлттэй байх ёстой */
+  private async lockOpenPeriod(tx: Tx, companyId: string, date: string): Promise<PeriodRow> {
+    const [period] = await tx
+      .select()
+      .from(fiscalPeriods)
+      .where(
+        and(eq(fiscalPeriods.companyId, companyId), lte(fiscalPeriods.startDate, date), gte(fiscalPeriods.endDate, date)),
+      )
+      .for('share');
+    if (!period) throw new BadRequestException(`${date} огноонд тохирох тайлант үе бүртгэгдээгүй байна`);
+    if (period.status !== 'open') {
+      throw new BadRequestException(`${period.year} оны ${period.month}-р сарын тайлант үе хаагдсан байна`);
+    }
+    return period;
+  }
+
+  /** Завсаргүй дугаар: тоолуурын мөрийг SELECT ... FOR UPDATE-ээр түгжинэ; transaction буцвал дугаар ч буцна */
+  private async nextNumber(tx: Tx, companyId: string, year: number): Promise<string> {
+    await tx.insert(journalNumberSequences).values({ companyId, year, lastNumber: 0 }).onConflictDoNothing();
+    const [seq] = await tx
+      .select({ lastNumber: journalNumberSequences.lastNumber })
+      .from(journalNumberSequences)
+      .where(and(eq(journalNumberSequences.companyId, companyId), eq(journalNumberSequences.year, year)))
+      .for('update');
+    const next = seq.lastNumber + 1;
+    await tx
+      .update(journalNumberSequences)
+      .set({ lastNumber: next })
+      .where(and(eq(journalNumberSequences.companyId, companyId), eq(journalNumberSequences.year, year)));
+    return formatEntryNumber(year, next);
+  }
+
+  private async insertLines(tx: Tx, companyId: string, entryId: string, lines: LineInput[]): Promise<void> {
+    await tx.insert(journalLines).values(
+      lines.map((l, i) => ({
+        companyId,
+        entryId,
+        lineNo: i + 1,
+        accountId: l.accountId,
+        debit: fmt(dec(l.debit)),
+        credit: fmt(dec(l.credit)),
+        description: l.description?.trim() || null,
+      })),
+    );
+  }
+
+  private async loadEntry(tx: Tx, companyId: string, id: string): Promise<JournalEntry> {
+    const [entry] = await tx
+      .select()
+      .from(journalEntries)
+      .where(and(eq(journalEntries.companyId, companyId), eq(journalEntries.id, id)));
+    if (!entry) throw new NotFoundException('Журналын бичилт олдсонгүй');
+
+    const rows = await tx
+      .select({
+        id: journalLines.id,
+        lineNo: journalLines.lineNo,
+        accountId: journalLines.accountId,
+        accountCode: accounts.code,
+        accountName: accounts.name,
+        debit: journalLines.debit,
+        credit: journalLines.credit,
+        description: journalLines.description,
+      })
+      .from(journalLines)
+      .innerJoin(accounts, and(eq(accounts.id, journalLines.accountId), eq(accounts.companyId, companyId)))
+      .where(and(eq(journalLines.companyId, companyId), eq(journalLines.entryId, id)))
+      .orderBy(asc(journalLines.lineNo));
+
+    const lines: JournalLine[] = rows.map((r) => ({ ...r, debit: fmt(dec(r.debit)), credit: fmt(dec(r.credit)) }));
+    const totalDebit = lines.reduce((a, l) => a.plus(l.debit), ZERO);
+    const totalCredit = lines.reduce((a, l) => a.plus(l.credit), ZERO);
+    return {
+      ...toSummary(entry, fmt(totalDebit), fmt(totalCredit)),
+      lines,
+      reversalOfId: entry.reversalOfId,
+      reversedById: entry.reversedById,
+      postedAt: entry.postedAt ? entry.postedAt.toISOString() : null,
+    };
+  }
+}
+
+function toSummary(e: EntryRow, totalDebit: string, totalCredit: string): JournalEntrySummary {
+  return {
+    id: e.id,
+    number: e.number,
+    date: e.date,
+    description: e.description,
+    reference: e.reference,
+    status: e.status,
+    totalDebit,
+    totalCredit,
+    createdAt: e.createdAt.toISOString(),
+  };
+}

@@ -1,0 +1,142 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import type { GeneralLedger, TrialBalance } from '@sanhuu/shared';
+import { and, asc, eq, gte, inArray, lt, lte, sql } from 'drizzle-orm';
+import { DbService, type Tx } from '../../../db/db.service';
+import { accounts, journalEntries, journalLines } from '../../../db/schema';
+import { withRunningBalance } from '../domain/general-ledger';
+import { signedBalance } from '../domain/money';
+import { buildTrialBalance, type RawSums } from '../domain/trial-balance';
+import { assertDateRange, BOOKED_STATUSES, toAccountDto } from '../ledger.common';
+
+/**
+ * Тайлангууд: батлагдсан (posted) болон буцаагдсан (reversed) бичилтийг тооцно —
+ * буцаагдсан эх бичилт дэвтэрт үлдэж, түүний сторно бичилт нь нөлөөг нь тэглэнэ. Ноорог орохгүй.
+ */
+@Injectable()
+export class ReportsService {
+  constructor(private readonly dbs: DbService) {}
+
+  trialBalance(companyId: string, from: string, to: string): Promise<TrialBalance> {
+    assertDateRange(from, to);
+    return this.dbs.withTenant(companyId, async (tx) => {
+      const accountRows = await tx
+        .select({
+          id: accounts.id,
+          code: accounts.code,
+          name: accounts.name,
+          parentId: accounts.parentId,
+          isGroup: accounts.isGroup,
+        })
+        .from(accounts)
+        .where(eq(accounts.companyId, companyId));
+
+      const sumRows = await tx
+        .select({
+          accountId: journalLines.accountId,
+          openingDebit: sql<string>`coalesce(sum(${journalLines.debit}) filter (where ${journalEntries.date} < ${from}), 0)`,
+          openingCredit: sql<string>`coalesce(sum(${journalLines.credit}) filter (where ${journalEntries.date} < ${from}), 0)`,
+          periodDebit: sql<string>`coalesce(sum(${journalLines.debit}) filter (where ${journalEntries.date} >= ${from}), 0)`,
+          periodCredit: sql<string>`coalesce(sum(${journalLines.credit}) filter (where ${journalEntries.date} >= ${from}), 0)`,
+        })
+        .from(journalLines)
+        .innerJoin(
+          journalEntries,
+          and(eq(journalEntries.id, journalLines.entryId), eq(journalEntries.companyId, companyId)),
+        )
+        .where(
+          and(
+            eq(journalLines.companyId, companyId),
+            inArray(journalEntries.status, [...BOOKED_STATUSES]),
+            lte(journalEntries.date, to),
+          ),
+        )
+        .groupBy(journalLines.accountId);
+
+      const sums = new Map<string, RawSums>(sumRows.map((r) => [r.accountId, r]));
+      const { rows, totals } = buildTrialBalance(accountRows, sums);
+      return { from, to, rows, totals };
+    });
+  }
+
+  /** Нэг дансны ерөнхий дэвтэр. Бүлэг данс бол доорх бүх дансны гүйлгээг хамруулна. */
+  generalLedger(companyId: string, accountId: string, from: string, to: string): Promise<GeneralLedger> {
+    assertDateRange(from, to);
+    return this.dbs.withTenant(companyId, async (tx) => {
+      const [account] = await tx
+        .select()
+        .from(accounts)
+        .where(and(eq(accounts.companyId, companyId), eq(accounts.id, accountId)));
+      if (!account) throw new NotFoundException('Данс олдсонгүй');
+
+      const accountIds = account.isGroup ? await this.subtreeIds(tx, companyId, account.id) : [account.id];
+      const scope = and(
+        eq(journalLines.companyId, companyId),
+        inArray(journalLines.accountId, accountIds),
+        inArray(journalEntries.status, [...BOOKED_STATUSES]),
+      );
+      const entryJoin = and(eq(journalEntries.id, journalLines.entryId), eq(journalEntries.companyId, companyId));
+
+      const [opening] = await tx
+        .select({
+          debit: sql<string>`coalesce(sum(${journalLines.debit}), 0)`,
+          credit: sql<string>`coalesce(sum(${journalLines.credit}), 0)`,
+        })
+        .from(journalLines)
+        .innerJoin(journalEntries, entryJoin)
+        .where(and(scope, lt(journalEntries.date, from)));
+      const openingBalance = signedBalance(account.normalBalance, opening.debit, opening.credit);
+
+      const movements = await tx
+        .select({
+          entryId: journalEntries.id,
+          entryNumber: journalEntries.number,
+          date: journalEntries.date,
+          description: sql<string>`coalesce(${journalLines.description}, ${journalEntries.description})`,
+          debit: journalLines.debit,
+          credit: journalLines.credit,
+        })
+        .from(journalLines)
+        .innerJoin(journalEntries, entryJoin)
+        .where(and(scope, gte(journalEntries.date, from), lte(journalEntries.date, to)))
+        .orderBy(asc(journalEntries.date), asc(journalEntries.number), asc(journalLines.lineNo));
+
+      const { lines, closingBalance } = withRunningBalance(
+        account.normalBalance,
+        openingBalance,
+        movements.map((m) => ({ ...m, entryNumber: m.entryNumber ?? '' })),
+      );
+
+      return {
+        account: toAccountDto(account),
+        from,
+        to,
+        openingBalance: openingBalance.toFixed(2),
+        lines,
+        closingBalance,
+      };
+    });
+  }
+
+  private async subtreeIds(tx: Tx, companyId: string, rootId: string): Promise<string[]> {
+    const all = await tx
+      .select({ id: accounts.id, parentId: accounts.parentId })
+      .from(accounts)
+      .where(eq(accounts.companyId, companyId));
+    const children = new Map<string, string[]>();
+    for (const a of all) {
+      if (!a.parentId) continue;
+      children.set(a.parentId, [...(children.get(a.parentId) ?? []), a.id]);
+    }
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const stack = [rootId];
+    while (stack.length) {
+      const id = stack.pop()!;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+      stack.push(...(children.get(id) ?? []));
+    }
+    return out;
+  }
+}

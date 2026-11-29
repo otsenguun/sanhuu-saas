@@ -1,5 +1,6 @@
 import {
   applyDecorators,
+  BadRequestException,
   CanActivate,
   createParamDecorator,
   ExecutionContext,
@@ -10,7 +11,11 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import type { CompanyRole } from '@sanhuu/shared';
+import { COMPANY_HEADER, type CompanyRole } from '@sanhuu/shared';
+import type { Request } from 'express';
+import { MembershipService } from '../companies/membership.service';
+import { isUuid } from '../uuid';
+import { TokenService } from './token.service';
 
 /**
  * Бусад модулийн ашиглах ТОГТМОЛ interface (нэр, signature-ийг өөрчлөхгүй):
@@ -20,8 +25,10 @@ import type { CompanyRole } from '@sanhuu/shared';
  *   @CurrentUser() user: AuthUser
  *   @CurrentCompany() company: CompanyContext
  *
- * TODO(platform агент): доорх guard-уудын DEV STUB-ийг жинхэнэ JWT шалгалт,
- * company_users-аас гишүүнчлэл/эрх шалгах логикоор солих.
+ * AuthGuard:    `Authorization: Bearer <access JWT>` шалгаад req.user тохируулна (401).
+ * CompanyGuard: `X-Company-Id` (uuid) + platform.company_users-аас гишүүнчлэл/эрх шалгаад
+ *               req.company тохируулна (header байхгүй → 403, буруу uuid → 400, гишүүн биш → 403,
+ *               ROLES_KEY-д заасан эрхгүй → 403).
  */
 export interface AuthUser {
   id: string;
@@ -34,34 +41,49 @@ export interface CompanyContext {
 
 export const ROLES_KEY = 'tenant_roles';
 
+/** Node request header-ийн нэрийг жижиг үсгээр хадгалдаг */
+const COMPANY_HEADER_LC = COMPANY_HEADER.toLowerCase();
+
+type TenantRequest = Request & { user?: AuthUser; company?: CompanyContext };
+
 @Injectable()
 export class AuthGuard implements CanActivate {
-  canActivate(ctx: ExecutionContext): boolean {
-    const req = ctx.switchToHttp().getRequest();
-    // DEV STUB
-    const id = req.header('x-dev-user-id');
-    if (!id) throw new UnauthorizedException();
-    req.user = { id, email: 'dev@local' } satisfies AuthUser;
+  constructor(private readonly tokens: TokenService) {}
+
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    const req = ctx.switchToHttp().getRequest<TenantRequest>();
+    const match = /^Bearer\s+(\S+)\s*$/i.exec(req.headers.authorization ?? '');
+    if (!match) throw new UnauthorizedException('Нэвтрэх шаардлагатай');
+    req.user = await this.tokens.verifyAccess(match[1]);
     return true;
   }
 }
 
 @Injectable()
 export class CompanyGuard implements CanActivate {
-  constructor(private readonly reflector: Reflector) {}
+  constructor(
+    private readonly reflector: Reflector,
+    private readonly membership: MembershipService,
+  ) {}
 
-  canActivate(ctx: ExecutionContext): boolean {
-    const req = ctx.switchToHttp().getRequest();
-    const companyId = req.header('x-company-id');
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    const req = ctx.switchToHttp().getRequest<TenantRequest>();
+    if (!req.user) throw new UnauthorizedException('Нэвтрэх шаардлагатай');
+
+    const raw = req.headers[COMPANY_HEADER_LC];
+    const companyId = (Array.isArray(raw) ? raw[0] : raw)?.trim();
     if (!companyId) throw new ForbiddenException('X-Company-Id шаардлагатай');
-    // DEV STUB: гишүүнчлэл шалгахгүй, owner гэж үзнэ
-    const role: CompanyRole = 'owner';
+    if (!isUuid(companyId)) throw new BadRequestException('X-Company-Id буруу байна');
+
+    const role = await this.membership.findRole(req.user.id, companyId.toLowerCase());
+    if (!role) throw new ForbiddenException('Энэ компанид хандах эрхгүй байна');
+
     const allowed = this.reflector.getAllAndOverride<CompanyRole[] | undefined>(ROLES_KEY, [
       ctx.getHandler(),
       ctx.getClass(),
     ]);
     if (allowed?.length && !allowed.includes(role)) throw new ForbiddenException('Эрх хүрэлцэхгүй');
-    req.company = { id: companyId, role } satisfies CompanyContext;
+    req.company = { id: companyId.toLowerCase(), role } satisfies CompanyContext;
     return true;
   }
 }
