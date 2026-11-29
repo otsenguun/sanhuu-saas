@@ -1,3 +1,46 @@
 @import 'tailwindcss';
 
-:root { font-family: Inter, system-ui, sans-serif; }
+:root {
+  font-family: Inter, 'Segoe UI', system-ui, -apple-system, sans-serif;
+  color: var(--color-slate-900);
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  background-color: var(--color-slate-50);
+}
+
+/* Тоон баганууд ижил өргөнтэй цифр */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Огнооны оролтын календарийн дүрс */
+input[type='date']::-webkit-calendar-picker-indicator {
+  opacity: 0.6;
+  cursor: pointer;
+}
+
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 10mm;
+  }
+  html,
+  body {
+    background: white !important;
+  }
+  thead {
+    display: table-header-group;
+  }
+  tfoot {
+    display: table-row-group;
+  }
+  tr {
+    break-inside: avoid;
+  }
+  a {
+    color: inherit !important;
+    text-decoration: none !important;
+  }
+}

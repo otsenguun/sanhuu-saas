@@ -1,0 +1,160 @@
+import { COMPANY_HEADER, type AuthResponse } from '@sanhuu/shared';
+import type { ApiClient } from './client';
+import { ApiRequestError, defaultMessageForStatus } from './errors';
+import { companyStore, sessionEvents, tokenStore } from './session';
+
+type Query = Record<string, string | number | undefined | null>;
+
+type RequestOptions = {
+  body?: unknown;
+  query?: Query;
+  /** X-Company-Id header илгээх эсэх (ledger endpoint-ууд) */
+  tenant?: boolean;
+  /** 401 үед refresh хийж нэг удаа дахин оролдох эсэх */
+  retryOn401?: boolean;
+};
+
+function buildUrl(base: string, path: string, query?: Query): string {
+  const url = `${base}${path}`;
+  if (!query) return url;
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(query)) {
+    if (v !== undefined && v !== null && v !== '') params.set(k, String(v));
+  }
+  const qs = params.toString();
+  return qs ? `${url}?${qs}` : url;
+}
+
+async function toApiError(res: Response): Promise<ApiRequestError> {
+  let message: string | string[] = defaultMessageForStatus(res.status);
+  try {
+    const data: unknown = await res.json();
+    if (data && typeof data === 'object' && 'message' in data) {
+      const m = (data as { message: unknown }).message;
+      if (typeof m === 'string' && m) message = m;
+      else if (Array.isArray(m)) {
+        const list = m.filter((x): x is string => typeof x === 'string' && x !== '');
+        if (list.length) message = list;
+      }
+    }
+  } catch {
+    /* JSON биш хариу */
+  }
+  return new ApiRequestError(res.status, message);
+}
+
+export function createHttpApi(baseUrl = '/api'): ApiClient {
+  let refreshing: Promise<AuthResponse> | null = null;
+
+  async function rawFetch(method: string, path: string, opts: RequestOptions): Promise<Response> {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+    const token = tokenStore.get();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (opts.tenant) {
+      const companyId = companyStore.get();
+      if (companyId) headers[COMPANY_HEADER] = companyId;
+    }
+    try {
+      return await fetch(buildUrl(baseUrl, path, opts.query), {
+        method,
+        headers,
+        credentials: 'include',
+        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      });
+    } catch {
+      throw new ApiRequestError(0, defaultMessageForStatus(0));
+    }
+  }
+
+  /** Зэрэг ирсэн 401-үүдэд refresh-ийг нэг л удаа дуудна (refresh token rotation-д чухал) */
+  function refreshOnce(): Promise<AuthResponse> {
+    if (!refreshing) {
+      refreshing = (async () => {
+        const res = await rawFetch('POST', '/auth/refresh', {});
+        if (!res.ok) throw await toApiError(res);
+        const data = (await res.json()) as AuthResponse;
+        tokenStore.set(data.accessToken);
+        return data;
+      })().finally(() => {
+        refreshing = null;
+      });
+    }
+    return refreshing;
+  }
+
+  async function request<T>(method: string, path: string, opts: RequestOptions = {}): Promise<T> {
+    const retryOn401 = opts.retryOn401 ?? true;
+    let res = await rawFetch(method, path, opts);
+    if (res.status === 401 && retryOn401) {
+      try {
+        await refreshOnce();
+      } catch {
+        tokenStore.set(null);
+        sessionEvents.emitUnauthorized();
+        throw new ApiRequestError(401, 'Нэвтрэх хугацаа дууссан байна. Дахин нэвтэрнэ үү.');
+      }
+      res = await rawFetch(method, path, opts);
+    }
+    if (!res.ok) throw await toApiError(res);
+    if (res.status === 204) return undefined as T;
+    const text = await res.text();
+    return (text ? JSON.parse(text) : undefined) as T;
+  }
+
+  const tenant = { tenant: true } as const;
+  const enc = encodeURIComponent;
+
+  return {
+    // Auth
+    async register(input) {
+      const data = await request<AuthResponse>('POST', '/auth/register', { body: input, retryOn401: false });
+      tokenStore.set(data.accessToken);
+      return data;
+    },
+    async login(input) {
+      const data = await request<AuthResponse>('POST', '/auth/login', { body: input, retryOn401: false });
+      tokenStore.set(data.accessToken);
+      return data;
+    },
+    refresh: () => refreshOnce(),
+    async logout() {
+      try {
+        await request<void>('POST', '/auth/logout', { retryOn401: false });
+      } finally {
+        tokenStore.set(null);
+      }
+    },
+    me: () => request('GET', '/auth/me'),
+
+    // Companies
+    listCompanies: () => request('GET', '/companies'),
+    createCompany: (input) => request('POST', '/companies', { body: input }),
+    getCompany: (id) => request('GET', `/companies/${enc(id)}`),
+
+    // Accounts
+    listAccounts: () => request('GET', '/ledger/accounts', tenant),
+    createAccount: (input) => request('POST', '/ledger/accounts', { ...tenant, body: input }),
+    updateAccount: (id, input) => request('PATCH', `/ledger/accounts/${enc(id)}`, { ...tenant, body: input }),
+
+    // Periods
+    listPeriods: (year) => request('GET', '/ledger/periods', { ...tenant, query: { year } }),
+    closePeriod: (id) => request('POST', `/ledger/periods/${enc(id)}/close`, tenant),
+    reopenPeriod: (id) => request('POST', `/ledger/periods/${enc(id)}/reopen`, tenant),
+
+    // Journal entries
+    listJournalEntries: (q) => request('GET', '/ledger/journal-entries', { ...tenant, query: q }),
+    createJournalEntry: (input) => request('POST', '/ledger/journal-entries', { ...tenant, body: input }),
+    getJournalEntry: (id) => request('GET', `/ledger/journal-entries/${enc(id)}`, tenant),
+    updateJournalEntry: (id, input) =>
+      request('PUT', `/ledger/journal-entries/${enc(id)}`, { ...tenant, body: input }),
+    deleteJournalEntry: (id) => request('DELETE', `/ledger/journal-entries/${enc(id)}`, tenant),
+    postJournalEntry: (id) => request('POST', `/ledger/journal-entries/${enc(id)}/post`, tenant),
+    reverseJournalEntry: (id, input) =>
+      request('POST', `/ledger/journal-entries/${enc(id)}/reverse`, { ...tenant, body: input }),
+
+    // Reports
+    getTrialBalance: (range) => request('GET', '/ledger/reports/trial-balance', { ...tenant, query: range }),
+    getGeneralLedger: (p) => request('GET', '/ledger/reports/general-ledger', { ...tenant, query: p }),
+  };
+}
