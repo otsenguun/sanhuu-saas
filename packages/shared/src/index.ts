@@ -7,3 +7,4 @@ export * from './contracts/partners';
 export * from './contracts/treasury';
 export * from './contracts/billing';
 export * from './contracts/statements';
+export * from './contracts/invoicing';

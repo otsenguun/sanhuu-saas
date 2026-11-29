@@ -17,7 +17,7 @@
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "test:e2e": "npm run test:e2e:platform && npm run test:e2e:ledger && npm run test:e2e:partners && npm run test:e2e:treasury && npm run test:e2e:billing && npm run test:e2e:statements",
+    "test:e2e": "npm run test:e2e:platform && npm run test:e2e:ledger && npm run test:e2e:partners && npm run test:e2e:treasury && npm run test:e2e:billing && npm run test:e2e:statements && npm run test:e2e:invoicing",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "db:push": "drizzle-kit push",
     "db:generate": "drizzle-kit generate",
@@ -30,7 +30,8 @@
     "test:e2e:partners": "jest --config ./test/partners/jest-e2e.json --runInBand",
     "test:e2e:treasury": "jest --config ./test/treasury/jest-e2e.json --runInBand",
     "test:e2e:billing": "jest --config ./test/billing/jest-e2e.json --runInBand",
-    "test:e2e:statements": "jest --config ./test/statements/jest-e2e.json --runInBand"
+    "test:e2e:statements": "jest --config ./test/statements/jest-e2e.json --runInBand",
+    "test:e2e:invoicing": "jest --config ./test/invoicing/jest-e2e.json --runInBand"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",
