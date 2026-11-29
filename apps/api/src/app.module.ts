@@ -4,6 +4,8 @@ import { EventEmitterModule } from '@nestjs/event-emitter';
 import { DbModule } from './db/db.module';
 import { PlatformModule } from './platform/platform.module';
 import { LedgerModule } from './modules/ledger/ledger.module';
+import { PartnersModule } from './modules/partners/partners.module';
+import { TreasuryModule } from './modules/treasury/treasury.module';
 
 @Controller('health')
 class HealthController {
@@ -20,6 +22,8 @@ class HealthController {
     DbModule,
     PlatformModule,
     LedgerModule,
+    PartnersModule,
+    TreasuryModule,
   ],
   controllers: [HealthController],
 })

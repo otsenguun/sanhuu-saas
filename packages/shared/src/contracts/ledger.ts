@@ -87,6 +87,8 @@ export const JournalLineInput = z
     debit: moneyString.default('0.00'),
     credit: moneyString.default('0.00'),
     description: z.string().max(500).optional(),
+    /** Iteration 2: авлага/өглөгийн мөрөнд харилцагч */
+    partnerId: uuid.nullable().optional(),
   })
   .refine((l) => {
     const d = new Decimal(l.debit);
@@ -129,6 +131,9 @@ export const JournalLine = z.object({
   debit: moneyString,
   credit: moneyString,
   description: z.string().nullable(),
+  /** Iteration 2 (сервер үргэлж илгээнэ; optional нь хуучин mock-ийг эвдэхгүйн тулд) */
+  partnerId: uuid.nullable().optional(),
+  partnerName: z.string().nullable().optional(),
 });
 export type JournalLine = z.infer<typeof JournalLine>;
 
@@ -219,3 +224,41 @@ export const GeneralLedger = z.object({
   closingBalance: moneyString,
 });
 export type GeneralLedger = z.infer<typeof GeneralLedger>;
+
+// ───────────── Iteration 2 нэмэлт ─────────────
+
+/**
+ * POST /api/ledger/periods/years  CreateFiscalYearInput -> FiscalPeriod[]  (owner, chief_accountant)
+ *   Компанийн fiscalYearStartMonth-оос эхлэх 12 үе үүсгэнэ. Аль нэг нь байвал 409.
+ */
+export const CreateFiscalYearInput = z.object({ year: z.number().int().min(2000).max(2100) });
+export type CreateFiscalYearInput = z.infer<typeof CreateFiscalYearInput>;
+
+/**
+ * GET /api/ledger/reports/partner-balances?from&to&accountId?&partnerId? -> PartnerBalanceReport
+ *   Авлага/өглөгийн товчоо: partnerId-тай posted/reversed мөрүүдээр, данс × харилцагчаар.
+ *   Үлдэгдэл тэг бөгөөд гүйлгээгүй мөрийг гаргахгүй. Код, харилцагчийн нэрээр эрэмбэлнэ.
+ */
+export const PartnerBalanceQuery = DateRangeQuery.extend({
+  accountId: uuid.optional(),
+  partnerId: uuid.optional(),
+});
+export type PartnerBalanceQuery = z.infer<typeof PartnerBalanceQuery>;
+
+export const PartnerBalanceRow = z.object({
+  partnerId: uuid,
+  partnerName: z.string(),
+  registrationNumber: z.string().nullable(),
+  accountId: uuid,
+  accountCode: z.string(),
+  accountName: z.string(),
+  ...balanceCols,
+});
+export type PartnerBalanceRow = z.infer<typeof PartnerBalanceRow>;
+export const PartnerBalanceReport = z.object({
+  from: isoDate,
+  to: isoDate,
+  rows: z.array(PartnerBalanceRow),
+  totals: z.object(balanceCols),
+});
+export type PartnerBalanceReport = z.infer<typeof PartnerBalanceReport>;
