@@ -13,8 +13,14 @@ export const PERIOD_REOPEN_ROLES: CompanyRole[] = ['owner'];
 /** Бичилт, сторно, гүйлгээ балансад тооцогдох төлөвүүд (ноорог ороцохгүй) */
 export const BOOKED_STATUSES = ['posted', 'reversed'] as const;
 
-/** Журналын бичилтийн эх үүсвэр: manual (журнал) | treasury (мөнгөн баримт, шилжүүлэг) */
+/** Журналын бичилтийн эх үүсвэр: manual (журнал) | treasury (мөнгөн баримт, шилжүүлэг) | opening (эхний үлдэгдэл) */
 export type EntrySource = (typeof entrySource.enumValues)[number];
+
+/**
+ * Эхний үлдэгдлийн бичилт (source='opening') нь огнооныхоо ӨМНӨХ өдрийн эцсийн үлдэгдлийг илэрхийлнэ:
+ * `from` огнооноос эхлэх тайлангийн эхний үлдэгдэлд огноо < from бичилтүүд + from-нд огноолсон opening бичилт орно.
+ */
+export const OPENING_SOURCE = 'opening' as const satisfies EntrySource;
 
 export type AccountRow = typeof accounts.$inferSelect;
 export type PeriodRow = typeof fiscalPeriods.$inferSelect;

@@ -31,8 +31,11 @@ export const accountType = ledger.enum('account_type', ['asset', 'liability', 'e
 export const normalBalance = ledger.enum('normal_balance', ['debit', 'credit']);
 export const periodStatus = ledger.enum('period_status', ['open', 'closed']);
 export const entryStatus = ledger.enum('entry_status', ['draft', 'posted', 'reversed']);
-/** Бичилтийн эх үүсвэр: manual — журналаар гараар; treasury — мөнгөн баримт/шилжүүлгээс автоматаар */
-export const entrySource = ledger.enum('entry_source', ['manual', 'treasury']);
+/**
+ * Бичилтийн эх үүсвэр: manual — журналаар гараар; treasury — мөнгөн баримт/шилжүүлгээс автоматаар;
+ * opening — эхний үлдэгдэл (statements модуль; компанид идэвхтэй нь нэг л ширхэг)
+ */
+export const entrySource = ledger.enum('entry_source', ['manual', 'treasury', 'opening']);
 
 const money = (name: string) => numeric(name, { precision: 19, scale: 2 });
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
@@ -54,6 +57,11 @@ export const accounts = ledger.table(
     /** Бүлэг данс: гүйлгээ бичигдэхгүй, зөвхөн нэгтгэнэ */
     isGroup: boolean('is_group').notNull().default(false),
     isActive: boolean('is_active').notNull().default(true),
+    /**
+     * Санхүүгийн тайлангийн (СБТ/ОДТ) мөрийн код — statements модулийн тодорхойлолтоос (жишээ нь 'BS_CASH').
+     * null бол стандарт дансны төлөвлөгөө / эцэг данснаас өвлөнө.
+     */
+    statementLine: text('statement_line'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

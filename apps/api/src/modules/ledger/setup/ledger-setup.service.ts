@@ -80,6 +80,7 @@ export class LedgerSetupService {
             normalBalance: a.normalBalance,
             parentId: a.parentCode ? idByCode.get(a.parentCode)! : null,
             isGroup: a.isGroup,
+            statementLine: a.statementLine,
           })),
         );
         accountsCreated = chart.length;

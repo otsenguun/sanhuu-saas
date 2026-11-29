@@ -1,0 +1,114 @@
+{
+  "_note": "Санхүүгийн байдлын тайлан (СБТ) ба Орлогын дэлгэрэнгүй тайлангийн (ОДТ) мөрийн бүтэц — Сангийн яамны баталсан СТОУС-д суурилсан санхүүгийн тайлангийн маягтын бүтцийг дагасан ЗАГВАР. Мөрийн нэр, дугаар, дараалал, томьёог одоо мөрдөж буй албан ёсны маягт (e-balance) -тай мэргэшсэн нягтлан бодогч (МНБ) заавал тулган баталгаажуулна. Дүрэм: kind=line мөр данснаас бүрдэнэ (nature=debit бол Дт−Кт, credit бол Кт−Дт — хасагдуулах/контр данс нь ижил мөрд холбогдож дүнг автоматаар бууруулна); subtotal/total нь өмнө нь тодорхойлсон мөрүүдийн нийлбэр ('-' угтвартай бол хасна); header нь дүнгүй гарчиг. СБТ-ийн хуримтлагдсан ашгийн мөрөнд (retainedEarningsLine) хаагдаагүй орлого/зардлын цэвэр дүн нэмэгдэнэ.",
+  "version": 1,
+  "financialPosition": {
+    "title": "Санхүүгийн байдлын тайлан",
+    "totalAssetsLine": "BS_TOTAL_ASSETS",
+    "totalLiabilitiesAndEquityLine": "BS_TOTAL_LIABILITIES_AND_EQUITY",
+    "retainedEarningsLine": "BS_RETAINED_EARNINGS",
+    "lines": [
+      { "code": "BS_H_ASSETS", "ref": "1", "name": "ХӨРӨНГӨ", "kind": "header", "level": 0 },
+      { "code": "BS_H_CURRENT_ASSETS", "ref": "1.1", "name": "Эргэлтийн хөрөнгө", "kind": "header", "level": 1 },
+      { "code": "BS_CASH", "ref": "1.1.1", "name": "Мөнгө, түүнтэй адилтгах хөрөнгө", "kind": "line", "level": 2, "nature": "debit", "section": "asset" },
+      { "code": "BS_TRADE_RECEIVABLES", "ref": "1.1.2", "name": "Дансны авлага", "kind": "line", "level": 2, "nature": "debit", "section": "asset" },
+      { "code": "BS_TAX_RECEIVABLES", "ref": "1.1.3", "name": "Татвар, НДШ-ийн авлага", "kind": "line", "level": 2, "nature": "debit", "section": "asset" },
+      { "code": "BS_OTHER_RECEIVABLES", "ref": "1.1.4", "name": "Бусад авлага", "kind": "line", "level": 2, "nature": "debit", "section": "asset" },
+      { "code": "BS_OTHER_FINANCIAL_ASSETS", "ref": "1.1.5", "name": "Бусад санхүүгийн хөрөнгө", "kind": "line", "level": 2, "nature": "debit", "section": "asset" },
+      { "code": "BS_INVENTORIES", "ref": "1.1.6", "name": "Бараа материал", "kind": "line", "level": 2, "nature": "debit", "section": "asset" },
+      { "code": "BS_PREPAYMENTS", "ref": "1.1.7", "name": "Урьдчилж төлсөн зардал/тооцоо", "kind": "line", "level": 2, "nature": "debit", "section": "asset" },
+      { "code": "BS_OTHER_CURRENT_ASSETS", "ref": "1.1.8", "name": "Бусад эргэлтийн хөрөнгө", "kind": "line", "level": 2, "nature": "debit", "section": "asset" },
+      { "code": "BS_HELD_FOR_SALE_ASSETS", "ref": "1.1.9", "name": "Борлуулах зорилгоор эзэмшиж буй эргэлтийн бус хөрөнгө", "kind": "line", "level": 2, "nature": "debit", "section": "asset" },
+      {
+        "code": "BS_TOTAL_CURRENT_ASSETS", "ref": "1.1.10", "name": "Эргэлтийн хөрөнгийн дүн", "kind": "subtotal", "level": 1,
+        "formula": ["BS_CASH", "BS_TRADE_RECEIVABLES", "BS_TAX_RECEIVABLES", "BS_OTHER_RECEIVABLES", "BS_OTHER_FINANCIAL_ASSETS", "BS_INVENTORIES", "BS_PREPAYMENTS", "BS_OTHER_CURRENT_ASSETS", "BS_HELD_FOR_SALE_ASSETS"]
+      },
+      { "code": "BS_H_NON_CURRENT_ASSETS", "ref": "1.2", "name": "Эргэлтийн бус хөрөнгө", "kind": "header", "level": 1 },
+      { "code": "BS_PPE", "ref": "1.2.1", "name": "Үндсэн хөрөнгө (хуримтлагдсан элэгдлийг хассан цэвэр дүн)", "kind": "line", "level": 2, "nature": "debit", "section": "asset" },
+      { "code": "BS_INTANGIBLE_ASSETS", "ref": "1.2.2", "name": "Биет бус хөрөнгө (хуримтлагдсан хорогдлыг хассан)", "kind": "line", "level": 2, "nature": "debit", "section": "asset" },
+      { "code": "BS_BIOLOGICAL_ASSETS", "ref": "1.2.3", "name": "Биологийн хөрөнгө", "kind": "line", "level": 2, "nature": "debit", "section": "asset" },
+      { "code": "BS_LONG_TERM_INVESTMENTS", "ref": "1.2.4", "name": "Урт хугацаат хөрөнгө оруулалт", "kind": "line", "level": 2, "nature": "debit", "section": "asset" },
+      { "code": "BS_EXPLORATION_ASSETS", "ref": "1.2.5", "name": "Хайгуул ба үнэлгээний хөрөнгө", "kind": "line", "level": 2, "nature": "debit", "section": "asset" },
+      { "code": "BS_DEFERRED_TAX_ASSETS", "ref": "1.2.6", "name": "Хойшлогдсон татварын хөрөнгө", "kind": "line", "level": 2, "nature": "debit", "section": "asset" },
+      { "code": "BS_INVESTMENT_PROPERTY", "ref": "1.2.7", "name": "Хөрөнгө оруулалтын зориулалттай үл хөдлөх хөрөнгө", "kind": "line", "level": 2, "nature": "debit", "section": "asset" },
+      { "code": "BS_OTHER_NON_CURRENT_ASSETS", "ref": "1.2.8", "name": "Бусад эргэлтийн бус хөрөнгө", "kind": "line", "level": 2, "nature": "debit", "section": "asset" },
+      {
+        "code": "BS_TOTAL_NON_CURRENT_ASSETS", "ref": "1.2.9", "name": "Эргэлтийн бус хөрөнгийн дүн", "kind": "subtotal", "level": 1,
+        "formula": ["BS_PPE", "BS_INTANGIBLE_ASSETS", "BS_BIOLOGICAL_ASSETS", "BS_LONG_TERM_INVESTMENTS", "BS_EXPLORATION_ASSETS", "BS_DEFERRED_TAX_ASSETS", "BS_INVESTMENT_PROPERTY", "BS_OTHER_NON_CURRENT_ASSETS"]
+      },
+      { "code": "BS_TOTAL_ASSETS", "ref": "1.3", "name": "НИЙТ ХӨРӨНГИЙН ДҮН", "kind": "total", "level": 0, "formula": ["BS_TOTAL_CURRENT_ASSETS", "BS_TOTAL_NON_CURRENT_ASSETS"] },
+
+      { "code": "BS_H_LIABILITIES_AND_EQUITY", "ref": "2", "name": "ӨР ТӨЛБӨР БА ЭЗДИЙН ӨМЧ", "kind": "header", "level": 0 },
+      { "code": "BS_H_LIABILITIES", "ref": "2.1", "name": "Өр төлбөр", "kind": "header", "level": 1 },
+      { "code": "BS_H_CURRENT_LIABILITIES", "ref": "2.1.1", "name": "Богино хугацаат өр төлбөр", "kind": "header", "level": 2 },
+      { "code": "BS_TRADE_PAYABLES", "ref": "2.1.1.1", "name": "Дансны өглөг", "kind": "line", "level": 3, "nature": "credit", "section": "liability" },
+      { "code": "BS_WAGES_PAYABLE", "ref": "2.1.1.2", "name": "Цалингийн өглөг", "kind": "line", "level": 3, "nature": "credit", "section": "liability" },
+      { "code": "BS_TAX_PAYABLE", "ref": "2.1.1.3", "name": "Татварын өр", "kind": "line", "level": 3, "nature": "credit", "section": "liability" },
+      { "code": "BS_SOCIAL_INSURANCE_PAYABLE", "ref": "2.1.1.4", "name": "НДШ-ийн өглөг", "kind": "line", "level": 3, "nature": "credit", "section": "liability" },
+      { "code": "BS_SHORT_TERM_BORROWINGS", "ref": "2.1.1.5", "name": "Богино хугацаат зээл", "kind": "line", "level": 3, "nature": "credit", "section": "liability" },
+      { "code": "BS_INTEREST_PAYABLE", "ref": "2.1.1.6", "name": "Хүүний өглөг", "kind": "line", "level": 3, "nature": "credit", "section": "liability" },
+      { "code": "BS_DIVIDENDS_PAYABLE", "ref": "2.1.1.7", "name": "Ногдол ашгийн өглөг", "kind": "line", "level": 3, "nature": "credit", "section": "liability" },
+      { "code": "BS_DEFERRED_REVENUE", "ref": "2.1.1.8", "name": "Урьдчилж орсон орлого", "kind": "line", "level": 3, "nature": "credit", "section": "liability" },
+      { "code": "BS_SHORT_TERM_PROVISIONS", "ref": "2.1.1.9", "name": "Нөөц (өр төлбөр)", "kind": "line", "level": 3, "nature": "credit", "section": "liability" },
+      { "code": "BS_OTHER_CURRENT_LIABILITIES", "ref": "2.1.1.10", "name": "Бусад богино хугацаат өр төлбөр", "kind": "line", "level": 3, "nature": "credit", "section": "liability" },
+      { "code": "BS_HELD_FOR_SALE_LIABILITIES", "ref": "2.1.1.11", "name": "Борлуулах зорилгоор эзэмшиж буй эргэлтийн бус хөрөнгөд хамаарах өр төлбөр", "kind": "line", "level": 3, "nature": "credit", "section": "liability" },
+      {
+        "code": "BS_TOTAL_CURRENT_LIABILITIES", "ref": "2.1.1.12", "name": "Богино хугацаат өр төлбөрийн дүн", "kind": "subtotal", "level": 2,
+        "formula": ["BS_TRADE_PAYABLES", "BS_WAGES_PAYABLE", "BS_TAX_PAYABLE", "BS_SOCIAL_INSURANCE_PAYABLE", "BS_SHORT_TERM_BORROWINGS", "BS_INTEREST_PAYABLE", "BS_DIVIDENDS_PAYABLE", "BS_DEFERRED_REVENUE", "BS_SHORT_TERM_PROVISIONS", "BS_OTHER_CURRENT_LIABILITIES", "BS_HELD_FOR_SALE_LIABILITIES"]
+      },
+      { "code": "BS_H_NON_CURRENT_LIABILITIES", "ref": "2.1.2", "name": "Урт хугацаат өр төлбөр", "kind": "header", "level": 2 },
+      { "code": "BS_LONG_TERM_BORROWINGS", "ref": "2.1.2.1", "name": "Урт хугацаат зээл", "kind": "line", "level": 3, "nature": "credit", "section": "liability" },
+      { "code": "BS_LONG_TERM_PROVISIONS", "ref": "2.1.2.2", "name": "Нөөц (өр төлбөр)", "kind": "line", "level": 3, "nature": "credit", "section": "liability" },
+      { "code": "BS_DEFERRED_TAX_LIABILITIES", "ref": "2.1.2.3", "name": "Хойшлогдсон татварын өр", "kind": "line", "level": 3, "nature": "credit", "section": "liability" },
+      { "code": "BS_OTHER_NON_CURRENT_LIABILITIES", "ref": "2.1.2.4", "name": "Бусад урт хугацаат өр төлбөр", "kind": "line", "level": 3, "nature": "credit", "section": "liability" },
+      {
+        "code": "BS_TOTAL_NON_CURRENT_LIABILITIES", "ref": "2.1.2.5", "name": "Урт хугацаат өр төлбөрийн дүн", "kind": "subtotal", "level": 2,
+        "formula": ["BS_LONG_TERM_BORROWINGS", "BS_LONG_TERM_PROVISIONS", "BS_DEFERRED_TAX_LIABILITIES", "BS_OTHER_NON_CURRENT_LIABILITIES"]
+      },
+      { "code": "BS_TOTAL_LIABILITIES", "ref": "2.1.3", "name": "Өр төлбөрийн нийт дүн", "kind": "subtotal", "level": 1, "formula": ["BS_TOTAL_CURRENT_LIABILITIES", "BS_TOTAL_NON_CURRENT_LIABILITIES"] },
+      { "code": "BS_H_EQUITY", "ref": "2.2", "name": "Эздийн өмч", "kind": "header", "level": 1 },
+      { "code": "BS_SHARE_CAPITAL", "ref": "2.2.1", "name": "Өмч (хувьцаат капитал)", "kind": "line", "level": 2, "nature": "credit", "section": "equity" },
+      { "code": "BS_TREASURY_SHARES", "ref": "2.2.2", "name": "Халаасны хувьцаа", "kind": "line", "level": 2, "nature": "credit", "section": "equity" },
+      { "code": "BS_SHARE_PREMIUM", "ref": "2.2.3", "name": "Нэмж төлөгдсөн капитал", "kind": "line", "level": 2, "nature": "credit", "section": "equity" },
+      { "code": "BS_REVALUATION_SURPLUS", "ref": "2.2.4", "name": "Хөрөнгийн дахин үнэлгээний нэмэгдэл", "kind": "line", "level": 2, "nature": "credit", "section": "equity" },
+      { "code": "BS_FX_TRANSLATION_RESERVE", "ref": "2.2.5", "name": "Гадаад валютын хөрвүүлэлтийн нөөц", "kind": "line", "level": 2, "nature": "credit", "section": "equity" },
+      { "code": "BS_OTHER_EQUITY", "ref": "2.2.6", "name": "Эздийн өмчийн бусад хэсэг", "kind": "line", "level": 2, "nature": "credit", "section": "equity" },
+      { "code": "BS_RETAINED_EARNINGS", "ref": "2.2.7", "name": "Хуримтлагдсан ашиг (тайлант үеийн ашгийг оруулан)", "kind": "line", "level": 2, "nature": "credit", "section": "equity" },
+      {
+        "code": "BS_TOTAL_EQUITY", "ref": "2.2.8", "name": "Эздийн өмчийн дүн", "kind": "subtotal", "level": 1,
+        "formula": ["BS_SHARE_CAPITAL", "BS_TREASURY_SHARES", "BS_SHARE_PREMIUM", "BS_REVALUATION_SURPLUS", "BS_FX_TRANSLATION_RESERVE", "BS_OTHER_EQUITY", "BS_RETAINED_EARNINGS"]
+      },
+      { "code": "BS_TOTAL_LIABILITIES_AND_EQUITY", "ref": "2.3", "name": "ӨР ТӨЛБӨР БА ЭЗДИЙН ӨМЧИЙН ДҮН", "kind": "total", "level": 0, "formula": ["BS_TOTAL_LIABILITIES", "BS_TOTAL_EQUITY"] }
+    ]
+  },
+  "income": {
+    "title": "Орлогын дэлгэрэнгүй тайлан",
+    "netProfitLine": "IS_NET_PROFIT",
+    "lines": [
+      { "code": "IS_REVENUE", "ref": "1", "name": "Борлуулалтын орлого (цэвэр)", "kind": "line", "level": 0, "nature": "credit", "section": "income" },
+      { "code": "IS_COST_OF_SALES", "ref": "2", "name": "Борлуулсан бүтээгдэхүүний өртөг", "kind": "line", "level": 0, "nature": "debit", "section": "income" },
+      { "code": "IS_GROSS_PROFIT", "ref": "3", "name": "Нийт ашиг (алдагдал)", "kind": "subtotal", "level": 0, "formula": ["IS_REVENUE", "-IS_COST_OF_SALES"] },
+      { "code": "IS_RENTAL_INCOME", "ref": "4", "name": "Түрээсийн орлого", "kind": "line", "level": 0, "nature": "credit", "section": "income" },
+      { "code": "IS_INTEREST_INCOME", "ref": "5", "name": "Хүүний орлого", "kind": "line", "level": 0, "nature": "credit", "section": "income" },
+      { "code": "IS_DIVIDEND_INCOME", "ref": "6", "name": "Ногдол ашгийн орлого", "kind": "line", "level": 0, "nature": "credit", "section": "income" },
+      { "code": "IS_ROYALTY_INCOME", "ref": "7", "name": "Эрхийн шимтгэлийн орлого", "kind": "line", "level": 0, "nature": "credit", "section": "income" },
+      { "code": "IS_OTHER_INCOME", "ref": "8", "name": "Бусад орлого", "kind": "line", "level": 0, "nature": "credit", "section": "income" },
+      { "code": "IS_SELLING_EXPENSES", "ref": "9", "name": "Борлуулалт, маркетингийн зардал", "kind": "line", "level": 0, "nature": "debit", "section": "income" },
+      { "code": "IS_ADMIN_EXPENSES", "ref": "10", "name": "Ерөнхий ба удирдлагын зардал", "kind": "line", "level": 0, "nature": "debit", "section": "income" },
+      { "code": "IS_FINANCE_COSTS", "ref": "11", "name": "Санхүүгийн зардал", "kind": "line", "level": 0, "nature": "debit", "section": "income" },
+      { "code": "IS_OTHER_EXPENSES", "ref": "12", "name": "Бусад зардал", "kind": "line", "level": 0, "nature": "debit", "section": "income" },
+      { "code": "IS_FX_GAINS_LOSSES", "ref": "13", "name": "Гадаад валютын ханшийн зөрүүний олз (гарз)", "kind": "line", "level": 0, "nature": "credit", "section": "income" },
+      { "code": "IS_PPE_DISPOSAL_GAINS_LOSSES", "ref": "14", "name": "Үндсэн хөрөнгө данснаас хассаны олз (гарз)", "kind": "line", "level": 0, "nature": "credit", "section": "income" },
+      { "code": "IS_INTANGIBLE_DISPOSAL_GAINS_LOSSES", "ref": "15", "name": "Биет бус хөрөнгө данснаас хассаны олз (гарз)", "kind": "line", "level": 0, "nature": "credit", "section": "income" },
+      { "code": "IS_INVESTMENT_DISPOSAL_GAINS_LOSSES", "ref": "16", "name": "Хөрөнгө оруулалт борлуулсны олз (гарз)", "kind": "line", "level": 0, "nature": "credit", "section": "income" },
+      { "code": "IS_OTHER_GAINS_LOSSES", "ref": "17", "name": "Бусад ашиг (алдагдал)", "kind": "line", "level": 0, "nature": "credit", "section": "income" },
+      {
+        "code": "IS_PROFIT_BEFORE_TAX", "ref": "18", "name": "Татвар төлөхийн өмнөх ашиг (алдагдал)", "kind": "subtotal", "level": 0,
+        "formula": ["IS_GROSS_PROFIT", "IS_RENTAL_INCOME", "IS_INTEREST_INCOME", "IS_DIVIDEND_INCOME", "IS_ROYALTY_INCOME", "IS_OTHER_INCOME", "-IS_SELLING_EXPENSES", "-IS_ADMIN_EXPENSES", "-IS_FINANCE_COSTS", "-IS_OTHER_EXPENSES", "IS_FX_GAINS_LOSSES", "IS_PPE_DISPOSAL_GAINS_LOSSES", "IS_INTANGIBLE_DISPOSAL_GAINS_LOSSES", "IS_INVESTMENT_DISPOSAL_GAINS_LOSSES", "IS_OTHER_GAINS_LOSSES"]
+      },
+      { "code": "IS_INCOME_TAX", "ref": "19", "name": "Орлогын албан татварын зардал (ААНОАТ)", "kind": "line", "level": 0, "nature": "debit", "section": "income" },
+      { "code": "IS_PROFIT_AFTER_TAX", "ref": "20", "name": "Татварын дараах ашиг (алдагдал)", "kind": "subtotal", "level": 0, "formula": ["IS_PROFIT_BEFORE_TAX", "-IS_INCOME_TAX"] },
+      { "code": "IS_DISCONTINUED_OPERATIONS", "ref": "21", "name": "Зогсоосон үйл ажиллагааны татварын дараах ашиг (алдагдал)", "kind": "line", "level": 0, "nature": "credit", "section": "income" },
+      { "code": "IS_NET_PROFIT", "ref": "22", "name": "Тайлант үеийн цэвэр ашиг (алдагдал)", "kind": "total", "level": 0, "formula": ["IS_PROFIT_AFTER_TAX", "IS_DISCONTINUED_OPERATIONS"] }
+    ]
+  }
+}

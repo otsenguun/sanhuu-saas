@@ -138,11 +138,13 @@ export const JournalLine = z.object({
 export type JournalLine = z.infer<typeof JournalLine>;
 
 /** Бичилтийн эх үүсвэр: manual = журналаас гараар; treasury = мөнгөн баримт/шилжүүлгээс (журналаас засахгүй) */
-export const EntrySource = z.enum(['manual', 'treasury']);
+export const EntrySource = z.enum(['manual', 'treasury', 'opening']);
 export type EntrySource = z.infer<typeof EntrySource>;
 export const EntrySourceLabel: Record<EntrySource, string> = {
   manual: 'Гар бичилт',
   treasury: 'Касс, харилцах',
+  /** Эхний үлдэгдэл (statements): журналаас засахгүй — /api/statements/opening-balances-ээр */
+  opening: 'Эхний үлдэгдэл',
 };
 
 export const JournalEntrySummary = z.object({

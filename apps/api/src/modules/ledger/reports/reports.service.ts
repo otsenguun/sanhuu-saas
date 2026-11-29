@@ -1,13 +1,21 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { GeneralLedger, PartnerBalanceQuery, PartnerBalanceReport, TrialBalance } from '@sanhuu/shared';
-import { and, asc, eq, gte, inArray, isNotNull, lt, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, lte, not, type SQL, sql } from 'drizzle-orm';
 import { DbService, type Tx } from '../../../db/db.service';
 import { accounts, journalEntries, journalLines, partners } from '../../../db/schema';
 import { withRunningBalance } from '../domain/general-ledger';
 import { signedBalance } from '../domain/money';
 import { buildPartnerBalances } from '../domain/partner-balances';
 import { buildTrialBalance, type RawSums } from '../domain/trial-balance';
-import { assertDateRange, BOOKED_STATUSES, toAccountDto } from '../ledger.common';
+import { assertDateRange, BOOKED_STATUSES, OPENING_SOURCE, toAccountDto } from '../ledger.common';
+
+/**
+ * `from` огнооны эхний үлдэгдэлд орох бичилт: огноо < from, эсвэл яг from-нд огноолсон эхний үлдэгдлийн
+ * (source='opening') бичилт — эхний үлдэгдэл нь тухайн өдрийн гүйлгээ биш, өмнөх өдрийн эцсийн үлдэгдэл.
+ * Үлдсэн нь (not openingAt) тайлант хугацааны гүйлгээ.
+ */
+export const openingAt = (from: string): SQL =>
+  sql`(${journalEntries.date} < ${from} or (${journalEntries.source} = ${OPENING_SOURCE} and ${journalEntries.date} = ${from}))`;
 
 /**
  * Тайлангууд: батлагдсан (posted) болон буцаагдсан (reversed) бичилтийг тооцно —
@@ -34,10 +42,10 @@ export class ReportsService {
       const sumRows = await tx
         .select({
           accountId: journalLines.accountId,
-          openingDebit: sql<string>`coalesce(sum(${journalLines.debit}) filter (where ${journalEntries.date} < ${from}), 0)`,
-          openingCredit: sql<string>`coalesce(sum(${journalLines.credit}) filter (where ${journalEntries.date} < ${from}), 0)`,
-          periodDebit: sql<string>`coalesce(sum(${journalLines.debit}) filter (where ${journalEntries.date} >= ${from}), 0)`,
-          periodCredit: sql<string>`coalesce(sum(${journalLines.credit}) filter (where ${journalEntries.date} >= ${from}), 0)`,
+          openingDebit: sql<string>`coalesce(sum(${journalLines.debit}) filter (where ${openingAt(from)}), 0)`,
+          openingCredit: sql<string>`coalesce(sum(${journalLines.credit}) filter (where ${openingAt(from)}), 0)`,
+          periodDebit: sql<string>`coalesce(sum(${journalLines.debit}) filter (where not ${openingAt(from)}), 0)`,
+          periodCredit: sql<string>`coalesce(sum(${journalLines.credit}) filter (where not ${openingAt(from)}), 0)`,
         })
         .from(journalLines)
         .innerJoin(
@@ -84,7 +92,7 @@ export class ReportsService {
         })
         .from(journalLines)
         .innerJoin(journalEntries, entryJoin)
-        .where(and(scope, lt(journalEntries.date, from)));
+        .where(and(scope, openingAt(from)));
       const openingBalance = signedBalance(account.normalBalance, opening.debit, opening.credit);
 
       const movements = await tx
@@ -98,7 +106,7 @@ export class ReportsService {
         })
         .from(journalLines)
         .innerJoin(journalEntries, entryJoin)
-        .where(and(scope, gte(journalEntries.date, from), lte(journalEntries.date, to)))
+        .where(and(scope, not(openingAt(from)), lte(journalEntries.date, to)))
         .orderBy(asc(journalEntries.date), asc(journalEntries.number), asc(journalLines.lineNo));
 
       const { lines, closingBalance } = withRunningBalance(
@@ -144,10 +152,10 @@ export class ReportsService {
           accountId: accounts.id,
           accountCode: accounts.code,
           accountName: accounts.name,
-          openingDebit: sql<string>`coalesce(sum(${journalLines.debit}) filter (where ${journalEntries.date} < ${from}), 0)`,
-          openingCredit: sql<string>`coalesce(sum(${journalLines.credit}) filter (where ${journalEntries.date} < ${from}), 0)`,
-          periodDebit: sql<string>`coalesce(sum(${journalLines.debit}) filter (where ${journalEntries.date} >= ${from}), 0)`,
-          periodCredit: sql<string>`coalesce(sum(${journalLines.credit}) filter (where ${journalEntries.date} >= ${from}), 0)`,
+          openingDebit: sql<string>`coalesce(sum(${journalLines.debit}) filter (where ${openingAt(from)}), 0)`,
+          openingCredit: sql<string>`coalesce(sum(${journalLines.credit}) filter (where ${openingAt(from)}), 0)`,
+          periodDebit: sql<string>`coalesce(sum(${journalLines.debit}) filter (where not ${openingAt(from)}), 0)`,
+          periodCredit: sql<string>`coalesce(sum(${journalLines.credit}) filter (where not ${openingAt(from)}), 0)`,
         })
         .from(journalLines)
         .innerJoin(journalEntries, and(eq(journalEntries.id, journalLines.entryId), eq(journalEntries.companyId, companyId)))

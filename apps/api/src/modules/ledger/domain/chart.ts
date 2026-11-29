@@ -12,6 +12,11 @@ export const SeedAccount = z.object({
   type: AccountType.optional(),
   normalBalance: NormalBalance.optional(),
   isGroup: z.boolean().optional(),
+  /** Санхүүгийн тайлангийн мөрийн код (statements модулийн тодорхойлолт); хүүхэд данс тодорхойлоогүй бол эцгээсээ өвлөнө */
+  statementLine: z
+    .string()
+    .regex(/^[A-Z][A-Z0-9_]*$/)
+    .optional(),
 });
 export type SeedAccount = z.infer<typeof SeedAccount>;
 
@@ -29,6 +34,8 @@ export interface ResolvedSeedAccount {
   type: AccountType;
   normalBalance: NormalBalance;
   isGroup: boolean;
+  /** Seed-д шууд заасан тайлангийн мөрийн код (өвлөсөн бол null) */
+  statementLine: string | null;
 }
 
 /**
@@ -63,6 +70,7 @@ export function resolveChart(input: unknown): ResolvedSeedAccount[] {
       type,
       normalBalance: a.normalBalance ?? defaultNormalBalance(type),
       isGroup: a.isGroup ?? false,
+      statementLine: a.statementLine ?? null,
     };
     byCode.set(a.code, resolved);
     out.push(resolved);
