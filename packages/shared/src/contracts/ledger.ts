@@ -137,6 +137,14 @@ export const JournalLine = z.object({
 });
 export type JournalLine = z.infer<typeof JournalLine>;
 
+/** Бичилтийн эх үүсвэр: manual = журналаас гараар; treasury = мөнгөн баримт/шилжүүлгээс (журналаас засахгүй) */
+export const EntrySource = z.enum(['manual', 'treasury']);
+export type EntrySource = z.infer<typeof EntrySource>;
+export const EntrySourceLabel: Record<EntrySource, string> = {
+  manual: 'Гар бичилт',
+  treasury: 'Касс, харилцах',
+};
+
 export const JournalEntrySummary = z.object({
   id: uuid,
   /** Батлах үед олгоно, жишээ: "ЖБ-2026-000123". Ноорогт null */
@@ -148,6 +156,8 @@ export const JournalEntrySummary = z.object({
   totalDebit: moneyString,
   totalCredit: moneyString,
   createdAt: z.string(),
+  /** Сервер үргэлж илгээнэ */
+  source: EntrySource.optional(),
 });
 export type JournalEntrySummary = z.infer<typeof JournalEntrySummary>;
 

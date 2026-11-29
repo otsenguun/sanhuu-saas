@@ -28,6 +28,10 @@ import { isoDate, moneyString, uuid } from './common';
  *          Журналын бичилтийг сторно хийнэ, status=cancelled.
  * Дотоод шилжүүлэг (касс → банк гэх мэт)
  *   POST   /api/treasury/transfers   TransferInput -> JournalEntry (ledger contract)
+ *   POST   /api/treasury/transfers/:entryId/reverse   ReverseTransferInput -> JournalEntry (сторно бичилт)
+ *          Зөвхөн мөнгөн баримтад холбогдоогүй source=treasury бичилт (шилжүүлэг). Баримтынх бол 409.
+ *          Хүлээн авсан данс нь касс бол үлдэгдэл хасах болохгүй (400).
+ *          Кассын дэвтэрт documentId=null мөр нь шилжүүлэг (эсвэл гар бичилт) — source-оор ялгана.
  *
  * Бичих эрх: owner, chief_accountant, accountant, cashier. Унших: бүх гишүүн.
  */
@@ -181,6 +185,9 @@ export const TransferInput = z
     path: ['toCashBankAccountId'],
   });
 export type TransferInput = z.infer<typeof TransferInput>;
+
+export const ReverseTransferInput = z.object({ date: isoDate, description: z.string().max(500).optional() });
+export type ReverseTransferInput = z.infer<typeof ReverseTransferInput>;
 
 export const CashBookLine = z.object({
   date: isoDate,

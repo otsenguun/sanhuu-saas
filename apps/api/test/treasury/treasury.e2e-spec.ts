@@ -378,6 +378,46 @@ describe('Treasury: cash & bank accounts, templates, documents, transfers, cash 
       ]);
       expect(await balances(A)).toEqual({ Касс: '150000.00', Харилцах: '348500.00' });
     });
+
+    it('reverse transfer: storno entry, source exposed, twice/document entries/overdraw rejected', async () => {
+      const t = (
+        await A.post('/treasury/transfers', {
+          fromCashBankAccountId: bank.id,
+          toCashBankAccountId: cash.id,
+          date: '2026-01-30',
+          amount: '120000.00',
+          description: 'Буцаах шилжүүлэг',
+        }).expect(201)
+      ).body as EntryDto & { source?: string };
+      expect(t.source).toBe('treasury');
+      expect(await balances(A)).toEqual({ Касс: '270000.00', Харилцах: '228500.00' });
+
+      // Касснаас 200000 зарлага гаргавал буцаалт кассыг хасах болгоно → 400
+      const spend = await A.post('/treasury/transfers', {
+        fromCashBankAccountId: cash.id,
+        toCashBankAccountId: bank.id,
+        date: '2026-01-30',
+        amount: '200000.00',
+        description: 'Түр шилжүүлэг',
+      }).expect(201);
+      await A.post(`/treasury/transfers/${t.id}/reverse`, { date: '2026-01-31' }).expect(400);
+      await A.post(`/treasury/transfers/${(spend.body as EntryDto).id}/reverse`, { date: '2026-01-31' }).expect(201);
+
+      const r = (await A.post(`/treasury/transfers/${t.id}/reverse`, { date: '2026-01-31' }).expect(201)).body as EntryDto & {
+        source?: string;
+      };
+      expect(r.status).toBe('posted');
+      expect(r.source).toBe('treasury');
+      expect(await balances(A)).toEqual({ Касс: '150000.00', Харилцах: '348500.00' });
+
+      const again = await A.post(`/treasury/transfers/${t.id}/reverse`, { date: '2026-01-31' });
+      expect(again.status).toBeGreaterThanOrEqual(400);
+
+      const docEntry = Object.values(docs).find((d) => d.journalEntryId)?.journalEntryId;
+      expect(docEntry).toBeTruthy();
+      await A.post(`/treasury/transfers/${docEntry}/reverse`, { date: '2026-01-31' }).expect(409);
+      await B.post(`/treasury/transfers/${t.id}/reverse`, { date: '2026-01-31' }).expect(404);
+    });
   });
 
   // ------------------------------------------------------------------ periods

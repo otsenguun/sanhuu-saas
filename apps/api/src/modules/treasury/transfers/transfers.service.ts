@@ -1,8 +1,9 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
-import type { JournalEntry, TransferInput } from '@sanhuu/shared';
-import { and, asc, eq, inArray } from 'drizzle-orm';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import type { JournalEntry, ReverseTransferInput, TransferInput } from '@sanhuu/shared';
+import Decimal from 'decimal.js';
+import { and, asc, eq, inArray, or } from 'drizzle-orm';
 import { DbService } from '../../../db/db.service';
-import { cashBankAccounts } from '../../../db/schema';
+import { cashBankAccounts, cashDocuments } from '../../../db/schema';
 import { JournalService } from '../../ledger/journal/journal.service';
 import { assertDate } from '../../ledger/ledger.common';
 import { buildTransferLines } from '../domain/cash-rules';
@@ -47,6 +48,51 @@ export class TransfersService {
         description: input.description,
         source: 'treasury',
         lines: buildTransferLines({ fromAccountId: from.accountId, toAccountId: to.accountId, amount: input.amount }),
+      });
+    });
+  }
+
+  /**
+   * Шилжүүлгийг буцаана: мөнгөн баримтад холбогдоогүй source=treasury бичилтийг сторнодоно.
+   * Сторно нь хүлээн авсан данснаас мөнгө гаргах тул тэр нь касс бол үлдэгдэл хасах болохгүй.
+   */
+  reverse(companyId: string, userId: string, entryId: string, input: ReverseTransferInput): Promise<JournalEntry> {
+    assertDate(input.date);
+    return this.dbs.withTenant(companyId, async (tx) => {
+      const linked = await tx
+        .select({ id: cashDocuments.id })
+        .from(cashDocuments)
+        .where(
+          and(
+            eq(cashDocuments.companyId, companyId),
+            or(eq(cashDocuments.journalEntryId, entryId), eq(cashDocuments.reversalEntryId, entryId)),
+          ),
+        )
+        .limit(1);
+      if (linked.length) {
+        throw new ConflictException('Энэ бичилт мөнгөн баримтаас үүссэн — мөнгөн баримтаар цуцална');
+      }
+
+      const entry = await this.journal.getInTx(tx, companyId, entryId);
+      if (entry.source !== 'treasury') throw new ConflictException('Энэ бичилт шилжүүлэг биш байна');
+
+      const received = entry.lines.find((l) => new Decimal(l.debit).gt(0));
+      if (received) {
+        const [toAccount] = await tx
+          .select()
+          .from(cashBankAccounts)
+          .where(and(eq(cashBankAccounts.companyId, companyId), eq(cashBankAccounts.accountId, received.accountId)))
+          .for('update');
+        if (toAccount) await assertCashSufficient(tx, companyId, toAccount, input.date, received.debit);
+      }
+
+      return this.journal.reverseEntry(tx, {
+        companyId,
+        userId,
+        entryId,
+        date: input.date,
+        description: input.description ?? null,
+        source: 'treasury',
       });
     });
   }

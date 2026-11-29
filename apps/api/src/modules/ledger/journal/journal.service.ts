@@ -509,5 +509,6 @@ function toSummary(e: EntryRow, totalDebit: string, totalCredit: string): Journa
     totalDebit,
     totalCredit,
     createdAt: e.createdAt.toISOString(),
+    source: e.source,
   };
 }
