@@ -1,0 +1,12 @@
+{
+  "name": "sanhuu-saas",
+  "private": true,
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "build:shared": "npm run build -w @sanhuu/shared",
+    "dev:shared": "npm run dev -w @sanhuu/shared",
+    "dev:api": "npm run start:dev -w @sanhuu/api",
+    "dev:web": "npm run dev -w @sanhuu/web",
+    "test": "npm test --workspaces --if-present"
+  }
+}

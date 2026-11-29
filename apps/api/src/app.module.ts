@@ -1,0 +1,26 @@
+import { Controller, Get, Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { EventEmitterModule } from '@nestjs/event-emitter';
+import { DbModule } from './db/db.module';
+import { PlatformModule } from './platform/platform.module';
+import { LedgerModule } from './modules/ledger/ledger.module';
+
+@Controller('health')
+class HealthController {
+  @Get()
+  health() {
+    return { status: 'ok' };
+  }
+}
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true }),
+    EventEmitterModule.forRoot(),
+    DbModule,
+    PlatformModule,
+    LedgerModule,
+  ],
+  controllers: [HealthController],
+})
+export class AppModule {}
