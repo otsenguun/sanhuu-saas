@@ -1,13 +1,81 @@
 import { useState } from 'react';
-import { Lock, LockOpen } from 'lucide-react';
+import { CalendarPlus, Lock, LockOpen } from 'lucide-react';
 import type { FiscalPeriod } from '@sanhuu/shared';
-import { useClosePeriod, useCurrentCompany, usePeriods, useReopenPeriod } from '@/api/hooks';
-import { Badge, Button, Card, ConfirmDialog, EmptyState, ErrorAlert, InfoAlert, PageHeader, PageLoader, Select } from '@/components/ui';
+import { useClosePeriod, useCreateFiscalYear, useCurrentCompany, usePeriods, useReopenPeriod } from '@/api/hooks';
+import {
+  Badge,
+  Button,
+  Card,
+  ConfirmDialog,
+  EmptyState,
+  ErrorAlert,
+  Field,
+  InfoAlert,
+  Input,
+  Modal,
+  PageHeader,
+  PageLoader,
+  Select,
+} from '@/components/ui';
 import { useToast } from '@/components/toast-context';
 import { currentYear, formatDate, monthName, today } from '@/lib/dates';
 import { cn } from '@/lib/cn';
 
 type Action = { kind: 'close' | 'reopen'; period: FiscalPeriod } | null;
+
+/** Шинэ тайлант жил: компанийн эхлэх сараас 12 үе үүснэ (аль нэг нь байвал 409) */
+function NewFiscalYearDialog({ defaultYear, onClose, onCreated }: { defaultYear: number; onClose: () => void; onCreated: (year: number) => void }) {
+  const create = useCreateFiscalYear();
+  const toast = useToast();
+  const [yearText, setYearText] = useState(String(defaultYear));
+  const year = Number(yearText);
+  const yearError = !/^\d{4}$/.test(yearText) || year < 2000 || year > 2100 ? '2000–2100 хооронд он оруулна уу' : null;
+
+  const submit = async () => {
+    if (yearError) return;
+    try {
+      const periods = await create.mutateAsync({ year });
+      toast.success(`${year} оны ${periods.length} тайлант үе нээгдлээ`);
+      onCreated(periods[0]?.year ?? year);
+    } catch {
+      /* create.error */
+    }
+  };
+
+  return (
+    <Modal
+      open
+      size="sm"
+      title="Шинэ тайлант жил нээх"
+      onClose={create.isPending ? () => {} : onClose}
+      footer={
+        <>
+          <Button onClick={onClose} disabled={create.isPending}>
+            Болих
+          </Button>
+          <Button variant="primary" icon={<CalendarPlus className="size-4" />} loading={create.isPending} disabled={!!yearError} onClick={() => void submit()}>
+            Нээх
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        <p className="text-sm text-slate-600">Компанийн тайлант жилийн эхлэх сараас эхлэн 12 сарын тайлант үе нээлттэй төлөвтэй үүснэ.</p>
+        <Field label="Он" htmlFor="fy-year" required error={yearError ?? undefined}>
+          <Input id="fy-year" inputMode="numeric" maxLength={4} value={yearText} invalid={!!yearError} onChange={(e) => setYearText(e.target.value.trim())} className="w-32" />
+        </Field>
+        <ErrorAlert error={create.error} />
+        <button type="submit" hidden />
+      </form>
+    </Modal>
+  );
+}
 
 export function PeriodsPage() {
   const [year, setYear] = useState(currentYear());
@@ -17,10 +85,12 @@ export function PeriodsPage() {
   const reopen = useReopenPeriod();
   const toast = useToast();
   const [action, setAction] = useState<Action>(null);
+  const [newYearOpen, setNewYearOpen] = useState(false);
 
   const canClose = company?.role === 'owner' || company?.role === 'chief_accountant';
   const canReopen = company?.role === 'owner';
-  const years = Array.from({ length: 6 }, (_, i) => currentYear() + 1 - i);
+  const years = [...new Set([year, ...Array.from({ length: 6 }, (_, i) => currentYear() + 1 - i)])].sort((a, b) => b - a);
+  const defaultNewYear = periods && periods.length === 0 ? year : year + 1;
   const t = today();
   const mutation = action?.kind === 'reopen' ? reopen : close;
 
@@ -49,6 +119,15 @@ export function PeriodsPage() {
         title="Тайлант үе"
         subtitle="Хаагдсан үед журналын бичилт батлах, буцаах боломжгүй"
         actions={
+          <>
+          <Button
+            icon={<CalendarPlus className="size-4" />}
+            disabled={!canClose}
+            title={canClose ? undefined : 'Тайлант жил нээх эрх зөвхөн эзэмшигч, ерөнхий нягтланд байна'}
+            onClick={() => setNewYearOpen(true)}
+          >
+            Шинэ тайлант жил нээх
+          </Button>
           <label className="flex items-center gap-2 text-sm text-slate-600">
             Он
             <Select value={year} onChange={(e) => setYear(Number(e.target.value))} className="w-28">
@@ -59,6 +138,7 @@ export function PeriodsPage() {
               ))}
             </Select>
           </label>
+          </>
         }
       />
 
@@ -72,7 +152,7 @@ export function PeriodsPage() {
         ) : error ? (
           <ErrorAlert className="m-3" error={error} onRetry={() => void refetch()} />
         ) : !periods?.length ? (
-          <EmptyState title={`${year} онд тайлант үе үүсээгүй байна`}>Компанийн бүртгэл эхэлсэн оноос хойших онуудыг сонгоно уу.</EmptyState>
+          <EmptyState title={`${year} онд тайлант үе үүсээгүй байна`}>«Шинэ тайлант жил нээх» товчоор энэ оны тайлант үеийг үүсгэнэ үү.</EmptyState>
         ) : (
           <table className="w-full text-sm">
             <thead>
@@ -134,6 +214,17 @@ export function PeriodsPage() {
           </table>
         )}
       </Card>
+
+      {newYearOpen && (
+        <NewFiscalYearDialog
+          defaultYear={defaultNewYear}
+          onClose={() => setNewYearOpen(false)}
+          onCreated={(y) => {
+            setNewYearOpen(false);
+            setYear(y);
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={!!action}

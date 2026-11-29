@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { ChevronLeft, ChevronRight, FileText, Plus } from 'lucide-react';
 import { EntryStatus, EntryStatusLabel, sumMoney } from '@sanhuu/shared';
 import { useJournalEntries } from '@/api/hooks';
-import { Amount, DateRangeFields, StatusBadge } from '@/components/ledger';
+import { Amount, DateRangeFields, SourceBadge, StatusBadge } from '@/components/ledger';
 import { Button, Card, EmptyState, ErrorAlert, LinkButton, PageHeader, PageLoader, Select } from '@/components/ui';
 import { formatDate, isValidIsoDate } from '@/lib/dates';
 import { cn } from '@/lib/cn';
@@ -107,6 +107,11 @@ export function JournalListPage() {
                       <Link to={`/journal/${e.id}`} onClick={(ev) => ev.stopPropagation()} className="hover:text-blue-700 hover:underline">
                         {e.description}
                       </Link>
+                      {e.source === 'treasury' && (
+                        <span className="ml-2">
+                          <SourceBadge source={e.source} />
+                        </span>
+                      )}
                     </td>
                     <td className="truncate px-3 py-1.5 text-slate-600">{e.reference}</td>
                     <td className="px-3 py-1.5 text-right">

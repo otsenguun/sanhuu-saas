@@ -1,20 +1,43 @@
 import Decimal from 'decimal.js';
 import {
+  CancelCashDocumentInput,
+  CashDocumentInput,
   CreateAccountInput,
+  CreateCashBankAccountInput,
   CreateCompanyInput,
+  CreateFiscalYearInput,
+  CreatePartnerInput,
+  CreateTransactionTemplateInput,
   JournalEntryInput,
   LoginInput,
+  ORG_REGNO_REGEX,
+  PERSON_REGNO_REGEX,
   RegisterInput,
   ReverseInput,
+  ReverseTransferInput,
+  TransferInput,
   UpdateAccountInput,
+  UpdateCashBankAccountInput,
+  UpdatePartnerInput,
+  UpdateTransactionTemplateInput,
+  formatMoney,
   type Account,
   type AuthResponse,
+  type CashBankAccount,
+  type CashBankKind,
+  type CashDocStatus,
+  type CashDocType,
+  type CashDocument,
   type CompanyRole,
   type CompanySummary,
+  type EntrySource,
   type EntryStatus,
   type FiscalPeriod,
   type JournalEntry,
   type JournalEntrySummary,
+  type Paginated,
+  type Partner,
+  type TransactionTemplate,
   type UserDto,
 } from '@sanhuu/shared';
 import type { z } from 'zod';
@@ -22,16 +45,33 @@ import type { ApiClient } from '../client';
 import { ApiRequestError } from '../errors';
 import { companyStore, tokenStore } from '../session';
 import { safeStorage } from '@/lib/storage';
-import { endOfMonth } from '@/lib/dates';
+import { endOfMonth, today } from '@/lib/dates';
 import { descendantIds } from '@/lib/account-tree';
 import {
   computeGeneralLedger,
+  computePartnerBalances,
   computeTrialBalance,
   defaultNormalBalance,
   formatEntryNumber,
   type LedgerLine,
 } from './ledger-logic';
-import { CHART_TEMPLATE, DEMO_ENTRIES, DEMO_USER } from './seed';
+import {
+  accountNetBalance,
+  cashDocPrefix,
+  computeCashBook,
+  formatCashDocNumber,
+  type CashBookSourceLine,
+} from './treasury-logic';
+import {
+  CASH_ACCOUNT_SEED,
+  CHART_TEMPLATE,
+  DEMO_CASH_DOCS,
+  DEMO_ENTRIES,
+  DEMO_USER,
+  PARTNER_SEED,
+  REGISTRY_SEED,
+  TEMPLATE_SEED,
+} from './seed';
 
 /* ------------------------------------------------------------------ */
 /* Төрлүүд                                                             */
@@ -44,6 +84,7 @@ type StoredLine = {
   debit: string;
   credit: string;
   description: string | null;
+  partnerId: string | null;
 };
 
 type StoredEntry = {
@@ -59,7 +100,48 @@ type StoredEntry = {
   reversedById: string | null;
   /** Батлагдсан дараалал (ерөнхий дэвтрийн эрэмбэд) */
   postSeq: number | null;
+  /** Мөнгөн баримтаас үүссэн (эсвэл түүнийг цуцалсан) бичилт */
+  sourceDocumentId: string | null;
+  /** manual: журналаас; treasury: мөнгөн баримт, шилжүүлгээс (журналаас засахгүй) */
+  source: EntrySource;
   lines: StoredLine[];
+};
+
+type StoredCashAccount = {
+  id: string;
+  kind: CashBankKind;
+  name: string;
+  accountId: string;
+  bankName: string | null;
+  bankAccountNumber: string | null;
+  isActive: boolean;
+};
+
+type StoredTemplate = {
+  id: string;
+  code: string;
+  name: string;
+  direction: CashDocType;
+  counterAccountId: string;
+  requiresPartner: boolean;
+  isActive: boolean;
+};
+
+type StoredCashDoc = {
+  id: string;
+  number: string | null;
+  type: CashDocType;
+  cashBankAccountId: string;
+  date: string;
+  templateId: string | null;
+  counterAccountId: string;
+  partnerId: string | null;
+  amount: string;
+  description: string;
+  personName: string | null;
+  status: CashDocStatus;
+  journalEntryId: string | null;
+  createdAt: string;
 };
 
 type MockCompany = {
@@ -76,13 +158,21 @@ type MockCompany = {
   /** Он тус бүрийн дугаарлалт */
   numberSeq: Record<string, number>;
   postSeq: number;
+  partners: Partner[];
+  partnerSeq: number;
+  cashAccounts: StoredCashAccount[];
+  templates: StoredTemplate[];
+  cashDocs: StoredCashDoc[];
+  /** "КО-2026" гэх мэт угтвар + оноор дугаарлалт */
+  docSeq: Record<string, number>;
 };
 
 type MockUser = { id: string; email: string; fullName: string; password: string };
 
-export type MockDb = { version: 1; users: MockUser[]; companies: MockCompany[] };
+export type MockDb = { version: 2; users: MockUser[]; companies: MockCompany[] };
 
-const DB_KEY = 'sanhuu.mock.db.v1';
+const DB_KEY = 'sanhuu.mock.db.v2';
+const LEGACY_DB_KEYS = ['sanhuu.mock.db.v1'];
 /** Refresh cookie-г дуурайлгана: нэвтэрсэн хэрэглэгчийн id */
 const SESSION_KEY = 'sanhuu.mock.session';
 
@@ -110,6 +200,12 @@ function parse<S extends z.ZodType>(schema: S, input: unknown): z.output<S> {
   return r.data as z.output<S>;
 }
 
+function paginate<T>(items: T[], page?: number, pageSize?: number): Paginated<T> {
+  const p = Math.max(1, Math.floor(page ?? 1));
+  const size = Math.min(200, Math.max(1, Math.floor(pageSize ?? 50)));
+  return { items: items.slice((p - 1) * size, p * size), total: items.length, page: p, pageSize: size };
+}
+
 function buildAccounts(): Account[] {
   const byCode = new Map<string, Account>();
   for (const t of CHART_TEMPLATE) {
@@ -128,36 +224,35 @@ function buildAccounts(): Account[] {
   return [...byCode.values()];
 }
 
-function periodsForYear(year: number): FiscalPeriod[] {
-  return Array.from({ length: 12 }, (_, i) => ({
-    id: uid(),
-    year,
-    month: i + 1,
-    startDate: `${year}-${String(i + 1).padStart(2, '0')}-01`,
-    endDate: endOfMonth(year, i + 1),
-    status: 'open' as const,
-  }));
-}
-
-/** Тухайн оны тайлант үеүдийг (байхгүй бол) үүсгэнэ. Компанийн эхлэх оноос өмнө, эсвэл ирэх оноос хойш бол үүсгэхгүй. */
-function ensurePeriods(c: MockCompany, year: number): boolean {
-  if (c.periods.some((p) => p.year === year)) return true;
-  const maxYear = Math.max(new Date().getFullYear() + 1, c.startYear);
-  if (year < c.startYear || year > maxYear) return false;
-  c.periods.push(...periodsForYear(year));
-  return true;
+/** Тайлант жилийн 12 үе: эхлэх сараас (жишээ: 7 бол 7..12, дараа оны 1..6) */
+function periodsForFiscalYear(year: number, startMonth = 1): FiscalPeriod[] {
+  return Array.from({ length: 12 }, (_, i) => {
+    const offset = startMonth - 1 + i;
+    const y = year + Math.floor(offset / 12);
+    const m = (offset % 12) + 1;
+    return {
+      id: uid(),
+      year: y,
+      month: m,
+      startDate: `${y}-${String(m).padStart(2, '0')}-01`,
+      endDate: endOfMonth(y, m),
+      status: 'open' as const,
+    };
+  });
 }
 
 function periodFor(c: MockCompany, date: string): FiscalPeriod | undefined {
-  ensurePeriods(c, Number(date.slice(0, 4)));
   return c.periods.find((p) => p.startDate <= date && date <= p.endDate);
 }
 
 function assertOpenPeriod(c: MockCompany, date: string): void {
   const p = periodFor(c, date);
-  if (!p) fail(400, `${date} огноонд тохирох тайлант үе бүртгэгдээгүй байна`);
+  if (!p) fail(400, `${date} огноонд тохирох тайлант үе бүртгэгдээгүй байна. Тайлант үе цэснээс шинэ жил нээнэ үү.`);
   if (p.status === 'closed') fail(400, `${p.year} оны ${p.month}-р сарын тайлант үе хаагдсан тул бичилт хийх боломжгүй`);
 }
+
+const partnerNameOf = (c: MockCompany, id: string | null): string | null =>
+  id ? (c.partners.find((p) => p.id === id)?.name ?? null) : null;
 
 function summaryOf(e: StoredEntry): JournalEntrySummary {
   return {
@@ -170,6 +265,7 @@ function summaryOf(e: StoredEntry): JournalEntrySummary {
     totalDebit: e.lines.reduce((a, l) => a.plus(l.debit), new Decimal(0)).toFixed(2),
     totalCredit: e.lines.reduce((a, l) => a.plus(l.credit), new Decimal(0)).toFixed(2),
     createdAt: e.createdAt,
+    source: e.source,
   };
 }
 
@@ -189,6 +285,8 @@ function hydrate(c: MockCompany, e: StoredEntry): JournalEntry {
       debit: l.debit,
       credit: l.credit,
       description: l.description,
+      partnerId: l.partnerId,
+      partnerName: partnerNameOf(c, l.partnerId),
     })),
   };
 }
@@ -208,6 +306,7 @@ function buildLines(c: MockCompany, input: JournalEntryInput): StoredLine[] {
     if (!a) errors.push(`${i + 1}-р мөр: данс олдсонгүй`);
     else if (a.isGroup) errors.push(`${i + 1}-р мөр: ${a.code} бүлэг данс руу гүйлгээ бичих боломжгүй`);
     else if (!a.isActive) errors.push(`${i + 1}-р мөр: ${a.code} данс идэвхгүй байна`);
+    if (l.partnerId && !c.partners.some((p) => p.id === l.partnerId)) errors.push(`${i + 1}-р мөр: харилцагч олдсонгүй`);
   });
   if (errors.length) fail(400, errors);
   return data.lines.map((l, i) => ({
@@ -217,6 +316,7 @@ function buildLines(c: MockCompany, input: JournalEntryInput): StoredLine[] {
     debit: new Decimal(l.debit).toFixed(2),
     credit: new Decimal(l.credit).toFixed(2),
     description: l.description?.trim() || null,
+    partnerId: l.partnerId ?? null,
   }));
 }
 
@@ -234,6 +334,8 @@ function createEntry(c: MockCompany, input: JournalEntryInput, createdAt = nowIs
     reversalOfId: null,
     reversedById: null,
     postSeq: null,
+    sourceDocumentId: null,
+    source: 'manual',
     lines,
   };
   c.entries.push(entry);
@@ -287,6 +389,8 @@ function reverseEntry(c: MockCompany, id: string, input: ReverseInput, postedAt 
     reversalOfId: orig.id,
     reversedById: null,
     postSeq: null,
+    sourceDocumentId: orig.sourceDocumentId,
+    source: orig.source,
     lines: orig.lines.map((l) => ({ ...l, id: uid(), debit: l.credit, credit: l.debit })),
   };
   assignNumber(c, rev, postedAt);
@@ -311,11 +415,353 @@ function ledgerLines(c: MockCompany): LedgerLine[] {
         debit: l.debit,
         credit: l.credit,
         description: l.description ?? e.description,
+        partnerId: l.partnerId,
       });
     }
   }
   return out;
 }
+
+/* ---------------- Харилцагч ---------------- */
+
+const REGNO_MESSAGE = 'Регистрийн дугаар буруу (байгууллага: 7 оронтой, хувь хүн: УБ12345678)';
+
+function assertUniqueRegNo(c: MockCompany, regNo: string | null | undefined, exceptId?: string): void {
+  if (!regNo) return;
+  if (c.partners.some((p) => p.id !== exceptId && p.registrationNumber === regNo))
+    fail(409, `${regNo} регистрийн дугаартай харилцагч бүртгэлтэй байна`);
+}
+
+function createPartnerIn(c: MockCompany, input: CreatePartnerInput, createdAt = nowIso(), isActive = true): Partner {
+  const data = parse(CreatePartnerInput, input);
+  const regNo = data.registrationNumber || null;
+  assertUniqueRegNo(c, regNo);
+  c.partnerSeq += 1;
+  const partner: Partner = {
+    id: uid(),
+    code: `Х-${String(c.partnerSeq).padStart(5, '0')}`,
+    type: data.type,
+    name: data.name,
+    registrationNumber: regNo,
+    isVatPayer: data.isVatPayer,
+    isCustomer: data.isCustomer,
+    isSupplier: data.isSupplier,
+    phone: data.phone?.trim() || null,
+    email: data.email?.trim() || null,
+    address: data.address?.trim() || null,
+    note: data.note?.trim() || null,
+    isActive,
+    createdAt,
+  };
+  c.partners.push(partner);
+  return partner;
+}
+
+function findPartner(c: MockCompany, id: string): Partner {
+  const p = c.partners.find((x) => x.id === id);
+  if (!p) fail(404, 'Харилцагч олдсонгүй');
+  return p;
+}
+
+/* ---------------- Касс, харилцах ---------------- */
+
+function findCashAccount(c: MockCompany, id: string): StoredCashAccount {
+  const a = c.cashAccounts.find((x) => x.id === id);
+  if (!a) fail(404, 'Касс / харилцах данс олдсонгүй');
+  return a;
+}
+
+function hydrateCashAccount(c: MockCompany, a: StoredCashAccount, lines: LedgerLine[] = ledgerLines(c)): CashBankAccount {
+  const gl = c.accounts.find((x) => x.id === a.accountId);
+  return {
+    id: a.id,
+    kind: a.kind,
+    name: a.name,
+    accountId: a.accountId,
+    accountCode: gl?.code ?? '',
+    accountName: gl?.name ?? '',
+    bankName: a.bankName,
+    bankAccountNumber: a.bankAccountNumber,
+    isActive: a.isActive,
+    balance: accountNetBalance(lines, a.accountId, today()).toFixed(2),
+  };
+}
+
+function createCashAccountIn(c: MockCompany, input: CreateCashBankAccountInput): StoredCashAccount {
+  const data = parse(CreateCashBankAccountInput, input);
+  const gl = c.accounts.find((a) => a.id === data.accountId);
+  if (!gl) fail(400, 'ЕД-ийн данс олдсонгүй');
+  if (gl.isGroup || !gl.isActive || gl.type !== 'asset')
+    fail(400, `${gl.code} данс тохирохгүй: идэвхтэй, бүлэг биш, хөрөнгийн данс байх ёстой`);
+  if (c.cashAccounts.some((a) => a.accountId === gl.id)) fail(409, `${gl.code} дансанд касс / харилцах аль хэдийн холбогдсон байна`);
+  const acc: StoredCashAccount = {
+    id: uid(),
+    kind: data.kind,
+    name: data.name,
+    accountId: gl.id,
+    bankName: data.kind === 'bank' ? data.bankName?.trim() || null : null,
+    bankAccountNumber: data.kind === 'bank' ? data.bankAccountNumber?.trim() || null : null,
+    isActive: true,
+  };
+  c.cashAccounts.push(acc);
+  return acc;
+}
+
+/* ---------------- Гүйлгээний загвар ---------------- */
+
+function hydrateTemplate(c: MockCompany, t: StoredTemplate): TransactionTemplate {
+  const acc = c.accounts.find((a) => a.id === t.counterAccountId);
+  return { ...t, counterAccountCode: acc?.code ?? '', counterAccountName: acc?.name ?? '' };
+}
+
+function assertCounterAccount(c: MockCompany, accountId: string, label = 'Харьцсан данс'): Account {
+  const acc = c.accounts.find((a) => a.id === accountId);
+  if (!acc) fail(400, `${label} олдсонгүй`);
+  if (acc.isGroup) fail(400, `${label}: ${acc.code} бүлэг данс руу гүйлгээ бичих боломжгүй`);
+  if (!acc.isActive) fail(400, `${label}: ${acc.code} данс идэвхгүй байна`);
+  return acc;
+}
+
+function seedTemplates(c: MockCompany): void {
+  const byCode = new Map(c.accounts.map((a) => [a.code, a.id]));
+  for (const t of TEMPLATE_SEED) {
+    const counterAccountId = byCode.get(t.counterCode);
+    if (!counterAccountId) continue;
+    c.templates.push({
+      id: uid(),
+      code: t.code,
+      name: t.name,
+      direction: t.direction,
+      counterAccountId,
+      requiresPartner: t.requiresPartner ?? false,
+      isActive: true,
+    });
+  }
+}
+
+/* ---------------- Мөнгөн баримт ---------------- */
+
+function findCashDoc(c: MockCompany, id: string): StoredCashDoc {
+  const d = c.cashDocs.find((x) => x.id === id);
+  if (!d) fail(404, 'Мөнгөн баримт олдсонгүй');
+  return d;
+}
+
+function hydrateCashDoc(c: MockCompany, d: StoredCashDoc): CashDocument {
+  const cashAcc = c.cashAccounts.find((a) => a.id === d.cashBankAccountId);
+  const counter = c.accounts.find((a) => a.id === d.counterAccountId);
+  const entry = d.journalEntryId ? c.entries.find((e) => e.id === d.journalEntryId) : undefined;
+  return {
+    id: d.id,
+    number: d.number,
+    type: d.type,
+    kind: cashAcc?.kind ?? 'cash',
+    cashBankAccountId: d.cashBankAccountId,
+    cashBankAccountName: cashAcc?.name ?? '',
+    date: d.date,
+    templateId: d.templateId,
+    counterAccountId: d.counterAccountId,
+    counterAccountCode: counter?.code ?? '',
+    counterAccountName: counter?.name ?? '',
+    partnerId: d.partnerId,
+    partnerName: partnerNameOf(c, d.partnerId),
+    amount: d.amount,
+    description: d.description,
+    personName: d.personName,
+    status: d.status,
+    journalEntryId: d.journalEntryId,
+    journalEntryNumber: entry?.number ?? null,
+    createdAt: d.createdAt,
+  };
+}
+
+/** Баримтын өгөгдлийг гэрээний дүрмээр шалгана (хадгалах, батлах үед) */
+function validateCashDoc(
+  c: MockCompany,
+  d: Pick<StoredCashDoc, 'type' | 'cashBankAccountId' | 'templateId' | 'counterAccountId' | 'partnerId'>,
+): { cashAcc: StoredCashAccount } {
+  const cashAcc = c.cashAccounts.find((a) => a.id === d.cashBankAccountId);
+  if (!cashAcc) fail(400, 'Касс / харилцах данс олдсонгүй');
+  if (!cashAcc.isActive) fail(400, `«${cashAcc.name}» идэвхгүй байна`);
+  assertCounterAccount(c, d.counterAccountId);
+  if (d.counterAccountId === cashAcc.accountId) fail(400, 'Харьцсан данс нь касс / харилцахын данстай ижил байж болохгүй');
+  if (d.templateId) {
+    const t = c.templates.find((x) => x.id === d.templateId);
+    if (!t) fail(400, 'Гүйлгээний загвар олдсонгүй');
+    if (t.direction !== d.type) fail(400, `«${t.name}» загвар ${d.type === 'receipt' ? 'орлогын' : 'зарлагын'} баримтад тохирохгүй`);
+    if (t.requiresPartner && !d.partnerId) fail(400, `«${t.name}» загварт харилцагч заавал сонгоно`);
+  }
+  if (d.partnerId) {
+    const p = c.partners.find((x) => x.id === d.partnerId);
+    if (!p) fail(400, 'Харилцагч олдсонгүй');
+    if (!p.isActive) fail(400, `«${p.name}» харилцагч идэвхгүй байна`);
+  }
+  return { cashAcc };
+}
+
+function cashDocFields(input: CashDocumentInput) {
+  const data = parse(CashDocumentInput, input);
+  return {
+    type: data.type,
+    cashBankAccountId: data.cashBankAccountId,
+    date: data.date,
+    templateId: data.templateId ?? null,
+    counterAccountId: data.counterAccountId,
+    partnerId: data.partnerId ?? null,
+    amount: new Decimal(data.amount).toFixed(2),
+    description: data.description.trim(),
+    personName: data.personName?.trim() || null,
+  };
+}
+
+function createCashDocIn(c: MockCompany, input: CashDocumentInput, createdAt = nowIso()): StoredCashDoc {
+  const fields = cashDocFields(input);
+  validateCashDoc(c, fields);
+  const doc: StoredCashDoc = { id: uid(), number: null, status: 'draft', journalEntryId: null, createdAt, ...fields };
+  c.cashDocs.push(doc);
+  return doc;
+}
+
+/** Кассын үлдэгдэл хасах болохоор бол 400 (гэрээ: зөвхөн касс; харилцахад overdraft байж болно) */
+function assertSufficientFunds(c: MockCompany, cashAcc: StoredCashAccount, date: string, amount: string): void {
+  if (cashAcc.kind !== 'cash') return;
+  const balance = accountNetBalance(ledgerLines(c), cashAcc.accountId, date);
+  if (balance.minus(amount).lt(0)) {
+    fail(
+      400,
+      `«${cashAcc.name}»-ийн үлдэгдэл хүрэлцэхгүй байна: ${date}-ны үлдэгдэл ${formatMoney(balance)}, зарлага ${formatMoney(amount)}`,
+    );
+  }
+}
+
+/**
+ * Батлах: дугаар олгож, батлагдсан журналын бичилт үүсгэнэ.
+ * receipt: Дт касс/харилцах, Кт харьцсан данс;  payment: Дт харьцсан данс, Кт касс/харилцах.
+ * Харилцагч харьцсан дансны мөрөнд бичигдэнэ.
+ */
+function postCashDocIn(c: MockCompany, id: string, postedAt = nowIso()): StoredCashDoc {
+  const doc = findCashDoc(c, id);
+  if (doc.status !== 'draft') fail(409, 'Зөвхөн ноорог баримтыг батлах боломжтой');
+  const { cashAcc } = validateCashDoc(c, doc);
+  assertOpenPeriod(c, doc.date);
+  const cashGl = c.accounts.find((a) => a.id === cashAcc.accountId);
+  if (!cashGl || cashGl.isGroup || !cashGl.isActive) fail(400, `«${cashAcc.name}»-ийн ЕД-ийн данс идэвхгүй байна`);
+  if (doc.type === 'payment') assertSufficientFunds(c, cashAcc, doc.date, doc.amount);
+
+  const year = doc.date.slice(0, 4);
+  const prefix = cashDocPrefix(cashAcc.kind, doc.type);
+  const seqKey = `${prefix}-${year}`;
+  const number = formatCashDocNumber(prefix, year, (c.docSeq[seqKey] ?? 0) + 1);
+
+  const cashLine = { accountId: cashAcc.accountId, description: doc.description };
+  const counterLine = { accountId: doc.counterAccountId, description: doc.description, partnerId: doc.partnerId };
+  const lines =
+    doc.type === 'receipt'
+      ? [
+          { ...cashLine, debit: doc.amount, credit: '0.00' },
+          { ...counterLine, debit: '0.00', credit: doc.amount },
+        ]
+      : [
+          { ...counterLine, debit: doc.amount, credit: '0.00' },
+          { ...cashLine, debit: '0.00', credit: doc.amount },
+        ];
+  const entry = createEntry(c, { date: doc.date, description: doc.description, reference: number, lines }, postedAt);
+  entry.sourceDocumentId = doc.id;
+  entry.source = 'treasury';
+  postEntry(c, entry.id, postedAt);
+
+  c.docSeq[seqKey] = (c.docSeq[seqKey] ?? 0) + 1;
+  doc.number = number;
+  doc.status = 'posted';
+  doc.journalEntryId = entry.id;
+  return doc;
+}
+
+function cancelCashDocIn(c: MockCompany, id: string, input: CancelCashDocumentInput, postedAt = nowIso()): StoredCashDoc {
+  const data = parse(CancelCashDocumentInput, input);
+  const doc = findCashDoc(c, id);
+  if (doc.status === 'draft') fail(409, 'Ноорог баримтыг цуцлах боломжгүй — устгана уу');
+  if (doc.status === 'cancelled') fail(409, 'Баримт аль хэдийн цуцлагдсан байна');
+  if (data.date < doc.date) fail(400, 'Цуцлах огноо баримтын огнооноос өмнө байж болохгүй');
+  if (!doc.journalEntryId) fail(409, 'Баримтад холбогдсон журналын бичилт олдсонгүй');
+  const reason = data.reason?.trim();
+  reverseEntry(
+    c,
+    doc.journalEntryId,
+    { date: data.date, description: `Цуцлалт: ${doc.number}${reason ? ` — ${reason}` : ` — ${doc.description}`}`.slice(0, 500) },
+    postedAt,
+  );
+  doc.status = 'cancelled';
+  return doc;
+}
+
+/** Кассын дэвтэрт: ЕД-ийн мөр + баримтын дугаар + бичилтийн харилцагч */
+function cashBookSource(c: MockCompany): CashBookSourceLine[] {
+  const docById = new Map(c.cashDocs.map((d) => [d.id, d]));
+  const out: CashBookSourceLine[] = [];
+  for (const e of c.entries) {
+    if (e.status === 'draft' || !e.number) continue;
+    const doc = e.sourceDocumentId ? docById.get(e.sourceDocumentId) : undefined;
+    const partnerId = e.lines.find((l) => l.partnerId)?.partnerId ?? null;
+    for (const l of e.lines) {
+      out.push({
+        entryId: e.id,
+        entryNumber: e.number,
+        date: e.date,
+        postSeq: e.postSeq ?? 0,
+        lineNo: l.lineNo,
+        accountId: l.accountId,
+        debit: l.debit,
+        credit: l.credit,
+        description: l.description ?? e.description,
+        partnerId: l.partnerId,
+        documentId: doc?.id ?? null,
+        documentNumber: doc?.number ?? null,
+        partnerName: partnerNameOf(c, partnerId),
+      });
+    }
+  }
+  return out;
+}
+
+function createTransferIn(c: MockCompany, input: TransferInput, postedAt = nowIso()): StoredEntry {
+  const data = parse(TransferInput, input);
+  const from = findCashAccount(c, data.fromCashBankAccountId);
+  const to = findCashAccount(c, data.toCashBankAccountId);
+  if (!from.isActive || !to.isActive) fail(400, 'Идэвхгүй касс / харилцах данс ашиглах боломжгүй');
+  assertOpenPeriod(c, data.date);
+  assertSufficientFunds(c, from, data.date, data.amount);
+  const amount = new Decimal(data.amount).toFixed(2);
+  const entry = createEntry(
+    c,
+    {
+      date: data.date,
+      description: data.description.trim(),
+      lines: [
+        { accountId: to.accountId, debit: amount, credit: '0.00', description: `${from.name} → ${to.name}` },
+        { accountId: from.accountId, debit: '0.00', credit: amount, description: `${from.name} → ${to.name}` },
+      ],
+    },
+    postedAt,
+  );
+  entry.source = 'treasury';
+  return postEntry(c, entry.id, postedAt);
+}
+
+/** Шилжүүлгийн сторно: зөвхөн баримтад холбогдоогүй treasury бичилт; хүлээн авсан касс хасах болохгүй */
+function reverseTransferIn(c: MockCompany, entryId: string, input: ReverseTransferInput, postedAt = nowIso()): StoredEntry {
+  const data = parse(ReverseTransferInput, input);
+  const e = findEntry(c, entryId);
+  if (e.source !== 'treasury' || e.reversalOfId) fail(409, 'Энэ бичилт шилжүүлэг биш байна');
+  if (e.sourceDocumentId) fail(409, 'Мөнгөн баримтын бичилтийг баримтыг цуцлах замаар буцаана уу');
+  if (e.status === 'reversed') fail(409, 'Энэ шилжүүлэг аль хэдийн буцаагдсан байна');
+  const receiving = e.lines.find((l) => new Decimal(l.debit).gt(0));
+  const receivingAcc = receiving ? c.cashAccounts.find((a) => a.accountId === receiving.accountId) : undefined;
+  if (receiving && receivingAcc) assertSufficientFunds(c, receivingAcc, data.date, receiving.debit);
+  return reverseEntry(c, e.id, { date: data.date, description: data.description?.trim() || `Шилжүүлгийн сторно: ${e.number} — ${e.description}`.slice(0, 500) }, postedAt);
+}
+
+/* ---------------- Компани ---------------- */
 
 function newCompany(input: CreateCompanyInput, ownerId: string, role: CompanyRole = 'owner'): MockCompany {
   const c: MockCompany = {
@@ -327,12 +773,18 @@ function newCompany(input: CreateCompanyInput, ownerId: string, role: CompanyRol
     startYear: input.startYear,
     members: [{ userId: ownerId, role }],
     accounts: buildAccounts(),
-    periods: [],
+    periods: periodsForFiscalYear(input.startYear, input.fiscalYearStartMonth),
     entries: [],
     numberSeq: {},
     postSeq: 0,
+    partners: [],
+    partnerSeq: 0,
+    cashAccounts: [],
+    templates: [],
+    cashDocs: [],
+    docSeq: {},
   };
-  ensurePeriods(c, input.startYear);
+  seedTemplates(c);
   return c;
 }
 
@@ -348,6 +800,29 @@ export function buildSeedDb(): MockDb {
     'owner',
   );
   const codeToId = new Map(demo.accounts.map((a) => [a.code, a.id]));
+
+  const partnerByRegNo = new Map<string, string>();
+  for (const p of PARTNER_SEED) {
+    const created = createPartnerIn(
+      demo,
+      {
+        type: p.type,
+        name: p.name,
+        registrationNumber: p.registrationNumber,
+        isVatPayer: p.isVatPayer,
+        isCustomer: p.isCustomer,
+        isSupplier: p.isSupplier,
+        phone: p.phone ?? null,
+        email: p.email ?? null,
+        address: p.address ?? null,
+        note: p.note ?? null,
+      },
+      '2026-01-02T09:00:00.000Z',
+      p.isActive ?? true,
+    );
+    partnerByRegNo.set(p.registrationNumber, created.id);
+  }
+
   for (const s of DEMO_ENTRIES) {
     const at = `${s.date}T09:00:00.000Z`;
     const e = createEntry(
@@ -356,11 +831,12 @@ export function buildSeedDb(): MockDb {
         date: s.date,
         description: s.description,
         reference: s.reference,
-        lines: s.lines.map(([code, debit, credit, description]) => ({
+        lines: s.lines.map(([code, debit, credit, description, partner]) => ({
           accountId: codeToId.get(code)!,
           debit,
           credit,
           description,
+          partnerId: partner ? (partnerByRegNo.get(partner) ?? null) : null,
         })),
       },
       at,
@@ -370,6 +846,40 @@ export function buildSeedDb(): MockDb {
       if (s.reverseOn) reverseEntry(demo, e.id, { date: s.reverseOn }, `${s.reverseOn}T10:00:00.000Z`);
     }
   }
+
+  const cashByCode = new Map<string, string>();
+  for (const a of CASH_ACCOUNT_SEED) {
+    const created = createCashAccountIn(demo, {
+      kind: a.kind,
+      name: a.name,
+      accountId: codeToId.get(a.accountCode)!,
+      bankName: a.bankName ?? null,
+      bankAccountNumber: a.bankAccountNumber ?? null,
+    });
+    cashByCode.set(a.accountCode, created.id);
+  }
+
+  for (const d of DEMO_CASH_DOCS) {
+    const at = `${d.date}T11:00:00.000Z`;
+    const template = demo.templates.find((t) => t.code === d.template)!;
+    const doc = createCashDocIn(
+      demo,
+      {
+        type: d.type,
+        cashBankAccountId: cashByCode.get(d.account)!,
+        date: d.date,
+        templateId: template.id,
+        counterAccountId: template.counterAccountId,
+        partnerId: d.partner ? (partnerByRegNo.get(d.partner) ?? null) : null,
+        amount: d.amount,
+        description: d.description,
+        personName: d.personName ?? null,
+      },
+      at,
+    );
+    if (d.status === 'posted') postCashDocIn(demo, doc.id, at);
+  }
+
   // 1, 2-р сарыг хаасан
   for (const p of demo.periods) if (p.year === 2026 && p.month <= 2) p.status = 'closed';
 
@@ -392,16 +902,18 @@ export function buildSeedDb(): MockDb {
     '2026-10-01T09:00:00.000Z',
   );
   postEntry(second, e1.id, '2026-10-01T09:00:00.000Z');
+  createCashAccountIn(second, { kind: 'cash', name: 'Касс', accountId: sId.get('1101')! });
 
-  return { version: 1, users: [user], companies: [demo, second] };
+  return { version: 2, users: [user], companies: [demo, second] };
 }
 
 function loadDb(): MockDb {
+  for (const k of LEGACY_DB_KEYS) safeStorage.remove(k);
   const raw = safeStorage.get(DB_KEY);
   if (raw) {
     try {
       const db = JSON.parse(raw) as MockDb;
-      if (db && db.version === 1 && Array.isArray(db.users) && Array.isArray(db.companies)) return db;
+      if (db && db.version === 2 && Array.isArray(db.users) && Array.isArray(db.companies)) return db;
     } catch {
       /* эвдэрсэн өгөгдөл — шинээр үүсгэнэ */
     }
@@ -491,6 +1003,15 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     if (!allowed.includes(role)) fail(403, 'Энэ үйлдлийг хийх эрх танд байхгүй');
   };
   const WRITERS: CompanyRole[] = ['owner', 'chief_accountant', 'accountant'];
+  /** Харилцагч, мөнгөн хөрөнгө: кассчин мөн бичнэ */
+  const TREASURY_WRITERS: CompanyRole[] = ['owner', 'chief_accountant', 'accountant', 'cashier'];
+
+  /** Бичих эрхтэй tenant */
+  const writer = (allowed: CompanyRole[]): MockCompany => {
+    const { company, role } = tenant();
+    requireRole(role, allowed);
+    return company;
+  };
 
   const checkRange = (from: string, to: string) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) fail(400, 'Огноо YYYY-MM-DD форматтай байна');
@@ -577,8 +1098,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
 
     createAccount: (input) =>
       run(() => {
-        const { company, role } = tenant();
-        requireRole(role, ['owner', 'chief_accountant']);
+        const company = writer(['owner', 'chief_accountant']);
         const data = parse(CreateAccountInput, input);
         if (company.accounts.some((a) => a.code === data.code)) fail(409, `${data.code} кодтой данс бүртгэлтэй байна`);
         let parentId: string | null = null;
@@ -605,8 +1125,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
 
     updateAccount: (id, input) =>
       run(() => {
-        const { company, role } = tenant();
-        requireRole(role, ['owner', 'chief_accountant']);
+        const company = writer(['owner', 'chief_accountant']);
         const data = parse(UpdateAccountInput, input);
         const account = company.accounts.find((a) => a.id === id);
         if (!account) fail(404, 'Данс олдсонгүй');
@@ -629,15 +1148,12 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     listPeriods: (year) =>
       run(() => {
         const { company } = tenant();
-        const created = !company.periods.some((p) => p.year === year) && ensurePeriods(company, year);
-        if (created) save();
         return company.periods.filter((p) => p.year === year).sort((a, b) => a.month - b.month);
       }),
 
     closePeriod: (id) =>
       run(() => {
-        const { company, role } = tenant();
-        requireRole(role, ['owner', 'chief_accountant']);
+        const company = writer(['owner', 'chief_accountant']);
         const p = company.periods.find((x) => x.id === id);
         if (!p) fail(404, 'Тайлант үе олдсонгүй');
         if (p.status === 'closed') fail(409, 'Тайлант үе аль хэдийн хаагдсан байна');
@@ -647,8 +1163,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
 
     reopenPeriod: (id) =>
       run(() => {
-        const { company, role } = tenant();
-        requireRole(role, ['owner']);
+        const company = writer(['owner']);
         const p = company.periods.find((x) => x.id === id);
         if (!p) fail(404, 'Тайлант үе олдсонгүй');
         if (p.status === 'open') fail(409, 'Тайлант үе нээлттэй байна');
@@ -656,29 +1171,33 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         return p;
       }, true),
 
+    createFiscalYear: (input) =>
+      run(() => {
+        const company = writer(['owner', 'chief_accountant']);
+        const data = parse(CreateFiscalYearInput, input);
+        const periods = periodsForFiscalYear(data.year, company.fiscalYearStartMonth);
+        const exists = periods.some((n) => company.periods.some((p) => p.year === n.year && p.month === n.month));
+        if (exists) fail(409, `${data.year} оны тайлант үе аль хэдийн үүссэн байна`);
+        company.periods.push(...periods);
+        return periods;
+      }, true),
+
     /* Journal entries */
     listJournalEntries: (q) =>
       run(() => {
         const { company } = tenant();
-        const page = Math.max(1, Math.floor(q.page ?? 1));
-        const pageSize = Math.min(200, Math.max(1, Math.floor(q.pageSize ?? 50)));
         const filtered = company.entries
           .filter((e) => (!q.from || e.date >= q.from) && (!q.to || e.date <= q.to) && (!q.status || e.status === q.status))
           .sort((a, b) =>
             a.date !== b.date ? (a.date < b.date ? 1 : -1) : b.createdAt.localeCompare(a.createdAt) || (b.postSeq ?? 0) - (a.postSeq ?? 0),
           );
-        return {
-          items: filtered.slice((page - 1) * pageSize, page * pageSize).map(summaryOf),
-          total: filtered.length,
-          page,
-          pageSize,
-        };
+        const page = paginate(filtered, q.page, q.pageSize);
+        return { ...page, items: page.items.map(summaryOf) };
       }),
 
     createJournalEntry: (input) =>
       run(() => {
-        const { company, role } = tenant();
-        requireRole(role, WRITERS);
+        const company = writer(WRITERS);
         return hydrate(company, createEntry(company, input));
       }, true),
 
@@ -690,8 +1209,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
 
     updateJournalEntry: (id, input) =>
       run(() => {
-        const { company, role } = tenant();
-        requireRole(role, WRITERS);
+        const company = writer(WRITERS);
         const e = findEntry(company, id);
         if (e.status !== 'draft') fail(409, 'Зөвхөн ноорог бичилтийг засах боломжтой');
         e.lines = buildLines(company, input);
@@ -703,8 +1221,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
 
     deleteJournalEntry: (id) =>
       run(() => {
-        const { company, role } = tenant();
-        requireRole(role, WRITERS);
+        const company = writer(WRITERS);
         const e = findEntry(company, id);
         if (e.status !== 'draft') fail(409, 'Зөвхөн ноорог бичилтийг устгах боломжтой');
         company.entries = company.entries.filter((x) => x.id !== id);
@@ -712,15 +1229,16 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
 
     postJournalEntry: (id) =>
       run(() => {
-        const { company, role } = tenant();
-        requireRole(role, WRITERS);
+        const company = writer(WRITERS);
         return hydrate(company, postEntry(company, id));
       }, true),
 
     reverseJournalEntry: (id, input) =>
       run(() => {
-        const { company, role } = tenant();
-        requireRole(role, WRITERS);
+        const company = writer(WRITERS);
+        const e = findEntry(company, id);
+        if (e.source === 'treasury')
+          fail(409, 'Касс, харилцахын бичилтийг мөнгөн баримт эсвэл кассын дэвтрээс (шилжүүлэг) буцаана уу');
         return hydrate(company, reverseEntry(company, id, input));
       }, true),
 
@@ -741,5 +1259,231 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         const ids = account.isGroup ? descendantIds(company.accounts, account.id) : new Set([account.id]);
         return computeGeneralLedger(account, ids, ledgerLines(company), from, to);
       }),
+
+    getPartnerBalances: ({ from, to, accountId, partnerId }) =>
+      run(() => {
+        const { company } = tenant();
+        checkRange(from, to);
+        return computePartnerBalances(company.accounts, company.partners, ledgerLines(company), {
+          from,
+          to,
+          accountId: accountId || undefined,
+          partnerId: partnerId || undefined,
+        });
+      }),
+
+    /* Partners */
+    listPartners: (q) =>
+      run(() => {
+        const { company } = tenant();
+        const s = q.search?.trim().toLowerCase();
+        const filtered = company.partners
+          .filter(
+            (p) =>
+              (!s ||
+                p.name.toLowerCase().includes(s) ||
+                p.code.toLowerCase().includes(s) ||
+                (p.registrationNumber ?? '').toLowerCase().includes(s)) &&
+              (!q.type || p.type === q.type) &&
+              (!q.role || (q.role === 'customer' ? p.isCustomer : p.isSupplier)) &&
+              (!q.isActive || p.isActive === (q.isActive === 'true')),
+          )
+          .sort((a, b) => a.code.localeCompare(b.code));
+        return paginate(filtered, q.page, q.pageSize);
+      }),
+
+    createPartner: (input) => run(() => createPartnerIn(writer(TREASURY_WRITERS), input), true),
+
+    getPartner: (id) => run(() => findPartner(tenant().company, id)),
+
+    updatePartner: (id, input) =>
+      run(() => {
+        const company = writer(TREASURY_WRITERS);
+        const data = parse(UpdatePartnerInput, input);
+        const p = findPartner(company, id);
+        const type = data.type ?? p.type;
+        const regNo = data.registrationNumber !== undefined ? data.registrationNumber || null : p.registrationNumber;
+        if (regNo && !(type === 'organization' ? ORG_REGNO_REGEX : PERSON_REGNO_REGEX).test(regNo)) fail(400, REGNO_MESSAGE);
+        assertUniqueRegNo(company, regNo, p.id);
+        p.type = type;
+        p.registrationNumber = regNo;
+        if (data.name !== undefined) p.name = data.name;
+        if (data.isVatPayer !== undefined) p.isVatPayer = data.isVatPayer;
+        if (data.isCustomer !== undefined) p.isCustomer = data.isCustomer;
+        if (data.isSupplier !== undefined) p.isSupplier = data.isSupplier;
+        if (data.phone !== undefined) p.phone = data.phone?.trim() || null;
+        if (data.email !== undefined) p.email = data.email?.trim() || null;
+        if (data.address !== undefined) p.address = data.address?.trim() || null;
+        if (data.note !== undefined) p.note = data.note?.trim() || null;
+        if (data.isActive !== undefined) p.isActive = data.isActive;
+        return p;
+      }, true),
+
+    lookupRegistry: (regNo) =>
+      run(() => {
+        tenant();
+        const r = regNo.trim().toUpperCase();
+        if (!ORG_REGNO_REGEX.test(r) && !PERSON_REGNO_REGEX.test(r)) fail(400, REGNO_MESSAGE);
+        const hit = REGISTRY_SEED[r];
+        return hit
+          ? { found: true, registrationNumber: r, name: hit.name, isVatPayer: hit.isVatPayer, isCityTaxPayer: hit.isCityTaxPayer }
+          : { found: false, registrationNumber: r, name: null, isVatPayer: null, isCityTaxPayer: null };
+      }),
+
+    /* Treasury: accounts */
+    listCashBankAccounts: () =>
+      run(() => {
+        const { company } = tenant();
+        const lines = ledgerLines(company);
+        return company.cashAccounts
+          .map((a) => hydrateCashAccount(company, a, lines))
+          .sort((a, b) => (a.kind !== b.kind ? (a.kind === 'cash' ? -1 : 1) : a.accountCode.localeCompare(b.accountCode)));
+      }),
+
+    createCashBankAccount: (input) =>
+      run(() => {
+        const company = writer(TREASURY_WRITERS);
+        return hydrateCashAccount(company, createCashAccountIn(company, input));
+      }, true),
+
+    updateCashBankAccount: (id, input) =>
+      run(() => {
+        const company = writer(TREASURY_WRITERS);
+        const data = parse(UpdateCashBankAccountInput, input);
+        const a = findCashAccount(company, id);
+        if (data.name !== undefined) a.name = data.name;
+        if (a.kind === 'bank') {
+          if (data.bankName !== undefined) a.bankName = data.bankName?.trim() || null;
+          if (data.bankAccountNumber !== undefined) a.bankAccountNumber = data.bankAccountNumber?.trim() || null;
+        }
+        if (data.isActive !== undefined) a.isActive = data.isActive;
+        return hydrateCashAccount(company, a);
+      }, true),
+
+    getCashBook: (id, { from, to }) =>
+      run(() => {
+        const { company } = tenant();
+        checkRange(from, to);
+        const acc = findCashAccount(company, id);
+        return computeCashBook(hydrateCashAccount(company, acc), cashBookSource(company), from, to);
+      }),
+
+    /* Treasury: templates */
+    listTransactionTemplates: () =>
+      run(() => {
+        const { company } = tenant();
+        return company.templates
+          .map((t) => hydrateTemplate(company, t))
+          .sort((a, b) => (a.direction !== b.direction ? (a.direction === 'receipt' ? -1 : 1) : a.code.localeCompare(b.code)));
+      }),
+
+    createTransactionTemplate: (input) =>
+      run(() => {
+        const company = writer(TREASURY_WRITERS);
+        const data = parse(CreateTransactionTemplateInput, input);
+        if (company.templates.some((t) => t.code === data.code)) fail(409, `${data.code} кодтой загвар бүртгэлтэй байна`);
+        assertCounterAccount(company, data.counterAccountId);
+        const t: StoredTemplate = {
+          id: uid(),
+          code: data.code,
+          name: data.name,
+          direction: data.direction,
+          counterAccountId: data.counterAccountId,
+          requiresPartner: data.requiresPartner,
+          isActive: true,
+        };
+        company.templates.push(t);
+        return hydrateTemplate(company, t);
+      }, true),
+
+    updateTransactionTemplate: (id, input) =>
+      run(() => {
+        const company = writer(TREASURY_WRITERS);
+        const data = parse(UpdateTransactionTemplateInput, input);
+        const t = company.templates.find((x) => x.id === id);
+        if (!t) fail(404, 'Гүйлгээний загвар олдсонгүй');
+        if (data.counterAccountId !== undefined) {
+          assertCounterAccount(company, data.counterAccountId);
+          t.counterAccountId = data.counterAccountId;
+        }
+        if (data.name !== undefined) t.name = data.name;
+        if (data.requiresPartner !== undefined) t.requiresPartner = data.requiresPartner;
+        if (data.isActive !== undefined) t.isActive = data.isActive;
+        return hydrateTemplate(company, t);
+      }, true),
+
+    /* Treasury: documents */
+    listCashDocuments: (q) =>
+      run(() => {
+        const { company } = tenant();
+        const filtered = company.cashDocs
+          .filter(
+            (d) =>
+              (!q.cashBankAccountId || d.cashBankAccountId === q.cashBankAccountId) &&
+              (!q.type || d.type === q.type) &&
+              (!q.status || d.status === q.status) &&
+              (!q.from || d.date >= q.from) &&
+              (!q.to || d.date <= q.to),
+          )
+          .sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : b.createdAt.localeCompare(a.createdAt)));
+        const page = paginate(filtered, q.page, q.pageSize);
+        return { ...page, items: page.items.map((d) => hydrateCashDoc(company, d)) };
+      }),
+
+    createCashDocument: (input) =>
+      run(() => {
+        const company = writer(TREASURY_WRITERS);
+        return hydrateCashDoc(company, createCashDocIn(company, input));
+      }, true),
+
+    getCashDocument: (id) =>
+      run(() => {
+        const { company } = tenant();
+        return hydrateCashDoc(company, findCashDoc(company, id));
+      }),
+
+    updateCashDocument: (id, input) =>
+      run(() => {
+        const company = writer(TREASURY_WRITERS);
+        const doc = findCashDoc(company, id);
+        if (doc.status !== 'draft') fail(409, 'Зөвхөн ноорог баримтыг засах боломжтой');
+        const fields = cashDocFields(input);
+        validateCashDoc(company, fields);
+        Object.assign(doc, fields);
+        return hydrateCashDoc(company, doc);
+      }, true),
+
+    deleteCashDocument: (id) =>
+      run(() => {
+        const company = writer(TREASURY_WRITERS);
+        const doc = findCashDoc(company, id);
+        if (doc.status !== 'draft') fail(409, 'Зөвхөн ноорог баримтыг устгах боломжтой');
+        company.cashDocs = company.cashDocs.filter((d) => d.id !== id);
+      }, true),
+
+    postCashDocument: (id) =>
+      run(() => {
+        const company = writer(TREASURY_WRITERS);
+        return hydrateCashDoc(company, postCashDocIn(company, id));
+      }, true),
+
+    cancelCashDocument: (id, input) =>
+      run(() => {
+        const company = writer(TREASURY_WRITERS);
+        return hydrateCashDoc(company, cancelCashDocIn(company, id, input));
+      }, true),
+
+    /* Treasury: transfers */
+    createTransfer: (input) =>
+      run(() => {
+        const company = writer(TREASURY_WRITERS);
+        return hydrate(company, createTransferIn(company, input));
+      }, true),
+
+    reverseTransfer: (entryId, input) =>
+      run(() => {
+        const company = writer(TREASURY_WRITERS);
+        return hydrate(company, reverseTransferIn(company, entryId, input));
+      }, true),
   };
 }

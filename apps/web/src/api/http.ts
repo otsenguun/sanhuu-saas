@@ -141,6 +141,7 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
     listPeriods: (year) => request('GET', '/ledger/periods', { ...tenant, query: { year } }),
     closePeriod: (id) => request('POST', `/ledger/periods/${enc(id)}/close`, tenant),
     reopenPeriod: (id) => request('POST', `/ledger/periods/${enc(id)}/reopen`, tenant),
+    createFiscalYear: (input) => request('POST', '/ledger/periods/years', { ...tenant, body: input }),
 
     // Journal entries
     listJournalEntries: (q) => request('GET', '/ledger/journal-entries', { ...tenant, query: q }),
@@ -156,5 +157,40 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
     // Reports
     getTrialBalance: (range) => request('GET', '/ledger/reports/trial-balance', { ...tenant, query: range }),
     getGeneralLedger: (p) => request('GET', '/ledger/reports/general-ledger', { ...tenant, query: p }),
+    getPartnerBalances: (p) => request('GET', '/ledger/reports/partner-balances', { ...tenant, query: p }),
+
+    // Partners
+    listPartners: (q) => request('GET', '/partners', { ...tenant, query: q }),
+    createPartner: (input) => request('POST', '/partners', { ...tenant, body: input }),
+    getPartner: (id) => request('GET', `/partners/${enc(id)}`, tenant),
+    updatePartner: (id, input) => request('PATCH', `/partners/${enc(id)}`, { ...tenant, body: input }),
+    lookupRegistry: (regNo) => request('GET', '/partners/lookup', { ...tenant, query: { regNo } }),
+
+    // Treasury: accounts
+    listCashBankAccounts: () => request('GET', '/treasury/accounts', tenant),
+    createCashBankAccount: (input) => request('POST', '/treasury/accounts', { ...tenant, body: input }),
+    updateCashBankAccount: (id, input) => request('PATCH', `/treasury/accounts/${enc(id)}`, { ...tenant, body: input }),
+    getCashBook: (id, range) => request('GET', `/treasury/accounts/${enc(id)}/book`, { ...tenant, query: range }),
+
+    // Treasury: templates
+    listTransactionTemplates: () => request('GET', '/treasury/templates', tenant),
+    createTransactionTemplate: (input) => request('POST', '/treasury/templates', { ...tenant, body: input }),
+    updateTransactionTemplate: (id, input) =>
+      request('PATCH', `/treasury/templates/${enc(id)}`, { ...tenant, body: input }),
+
+    // Treasury: documents
+    listCashDocuments: (q) => request('GET', '/treasury/documents', { ...tenant, query: q }),
+    createCashDocument: (input) => request('POST', '/treasury/documents', { ...tenant, body: input }),
+    getCashDocument: (id) => request('GET', `/treasury/documents/${enc(id)}`, tenant),
+    updateCashDocument: (id, input) => request('PUT', `/treasury/documents/${enc(id)}`, { ...tenant, body: input }),
+    deleteCashDocument: (id) => request('DELETE', `/treasury/documents/${enc(id)}`, tenant),
+    postCashDocument: (id) => request('POST', `/treasury/documents/${enc(id)}/post`, tenant),
+    cancelCashDocument: (id, input) =>
+      request('POST', `/treasury/documents/${enc(id)}/cancel`, { ...tenant, body: input }),
+
+    // Treasury: transfers
+    createTransfer: (input) => request('POST', '/treasury/transfers', { ...tenant, body: input }),
+    reverseTransfer: (entryId, input) =>
+      request('POST', `/treasury/transfers/${enc(entryId)}/reverse`, { ...tenant, body: input }),
   };
 }

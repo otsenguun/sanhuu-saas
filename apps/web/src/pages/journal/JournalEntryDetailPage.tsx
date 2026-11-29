@@ -2,14 +2,21 @@ import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ArrowLeft, Pencil, RotateCcw, Send, Trash } from 'lucide-react';
 import { formatMoney, sumMoney, type JournalEntry } from '@sanhuu/shared';
-import { useDeleteJournalEntry, useJournalEntry, usePostJournalEntry, useReverseJournalEntry } from '@/api/hooks';
-import { Amount, StatusBadge } from '@/components/ledger';
+import {
+  useCashDocuments,
+  useDeleteJournalEntry,
+  useJournalEntry,
+  usePostJournalEntry,
+  useReverseJournalEntry,
+} from '@/api/hooks';
+import { Amount, SourceBadge, StatusBadge } from '@/components/ledger';
 import {
   Button,
   Card,
   ConfirmDialog,
   ErrorAlert,
   Field,
+  InfoAlert,
   Input,
   LinkButton,
   Modal,
@@ -109,6 +116,43 @@ function ReverseDialog({ entry, open, onClose }: { entry: JournalEntry; open: bo
   );
 }
 
+const CASH_DOC_NUMBER = /^(КО|КЗ|БО|БЗ)-\d{4}-\d+$/;
+
+/** Касс, харилцахаас үүссэн бичилт: журналаас засахгүй, эх баримт руу нь чиглүүлнэ */
+function TreasuryEntryNotice({ entry }: { entry: JournalEntry }) {
+  const docNumber = entry.reference && CASH_DOC_NUMBER.test(entry.reference) ? entry.reference : null;
+  // Гэрээнд бичилтээс баримтын id байхгүй тул тухайн өдрийн баримтуудаас дугаараар нь олно
+  const docsQ = useCashDocuments(docNumber ? { from: entry.date, to: entry.date, pageSize: 200 } : { pageSize: 1, page: 1 });
+  const doc = docNumber ? docsQ.data?.items.find((d) => d.number === docNumber) : undefined;
+  return (
+    <InfoAlert className="mb-4">
+      {docNumber ? (
+        <>
+          Энэ бичилт мөнгөн баримтаас{' '}
+          {doc ? (
+            <Link to={`/treasury/documents/${doc.id}`} className="font-mono font-medium underline hover:no-underline">
+              {docNumber}
+            </Link>
+          ) : (
+            <span className="font-mono font-medium">{docNumber}</span>
+          )}{' '}
+          автоматаар үүссэн. Засах, буцаах бол тухайн баримтыг цуцална уу.
+        </>
+      ) : entry.reversalOfId ? (
+        <>Энэ бол касс, харилцахын гүйлгээний сторно бичилт. Журналаас өөрчлөх боломжгүй.</>
+      ) : (
+        <>
+          Энэ бичилт касс, харилцахын гүйлгээнээс (дотоод шилжүүлэг гэх мэт) үүссэн тул журналаас засах, буцаах боломжгүй. Шилжүүлгийг{' '}
+          <Link to="/treasury/cash-book" className="font-medium underline hover:no-underline">
+            Кассын дэвтэр
+          </Link>{' '}
+          -ээс буцаана.
+        </>
+      )}
+    </InfoAlert>
+  );
+}
+
 export function JournalEntryDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -124,7 +168,9 @@ export function JournalEntryDetailPage() {
   const lines = entry.lines.slice().sort((a, b) => a.lineNo - b.lineNo);
   const totalDebit = sumMoney(lines.map((l) => l.debit));
   const totalCredit = sumMoney(lines.map((l) => l.credit));
-  const canReverse = entry.status === 'posted' && !entry.reversalOfId;
+  const isTreasury = entry.source === 'treasury';
+  const canReverse = entry.status === 'posted' && !entry.reversalOfId && !isTreasury;
+  const hasPartners = lines.some((l) => l.partnerName);
 
   const doPost = async () => {
     try {
@@ -153,6 +199,7 @@ export function JournalEntryDetailPage() {
           <span className="flex flex-wrap items-center gap-3">
             {entry.number ? <span className="font-mono">{entry.number}</span> : 'Ноорог бичилт'}
             <StatusBadge status={entry.status} />
+            <SourceBadge source={entry.source} />
           </span>
         }
         subtitle={entry.description}
@@ -163,7 +210,7 @@ export function JournalEntryDetailPage() {
         }
         actions={
           <>
-            {entry.status === 'draft' && (
+            {entry.status === 'draft' && !isTreasury && (
               <>
                 <Button
                   variant="danger"
@@ -198,6 +245,8 @@ export function JournalEntryDetailPage() {
           </>
         }
       />
+
+      {isTreasury && <TreasuryEntryNotice entry={entry} />}
 
       <Card className="p-4">
         <dl className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6">
@@ -240,6 +289,7 @@ export function JournalEntryDetailPage() {
               <th className="w-10 px-3 py-2 text-center">№</th>
               <th className="w-24 px-3 py-2">Код</th>
               <th className="px-3 py-2">Дансны нэр</th>
+              {hasPartners && <th className="px-3 py-2">Харилцагч</th>}
               <th className="px-3 py-2">Тайлбар</th>
               <th className="w-40 px-3 py-2 text-right">Дебит</th>
               <th className="w-40 px-3 py-2 text-right">Кредит</th>
@@ -251,6 +301,7 @@ export function JournalEntryDetailPage() {
                 <td className="px-3 py-1.5 text-center text-xs text-slate-400">{i + 1}</td>
                 <td className="px-3 py-1.5 font-mono text-xs">{l.accountCode}</td>
                 <td className="px-3 py-1.5">{l.accountName}</td>
+                {hasPartners && <td className="px-3 py-1.5">{l.partnerName}</td>}
                 <td className="px-3 py-1.5 text-slate-600">{l.description}</td>
                 <td className="px-3 py-1.5 text-right">
                   <Amount value={l.debit} blankZero />
@@ -263,7 +314,7 @@ export function JournalEntryDetailPage() {
           </tbody>
           <tfoot>
             <tr className="border-t-2 border-slate-200 bg-slate-50 font-semibold">
-              <td colSpan={4} className="px-3 py-2 text-right text-xs text-slate-600">
+              <td colSpan={hasPartners ? 5 : 4} className="px-3 py-2 text-right text-xs text-slate-600">
                 Нийт
               </td>
               <td className="px-3 py-2 text-right">

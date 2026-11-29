@@ -9,6 +9,10 @@ export type DraftLine = {
   debit: string;
   credit: string;
   description: string;
+  /** Iteration 2: авлага/өглөгийн мөрийн харилцагч (сонголттой) */
+  partnerId: string;
+  /** Сонгогчид харуулах нэр */
+  partnerName: string;
 };
 
 let keySeq = 0;
@@ -20,6 +24,8 @@ export const emptyLine = (patch: Partial<DraftLine> = {}): DraftLine => ({
   debit: '',
   credit: '',
   description: '',
+  partnerId: '',
+  partnerName: '',
   ...patch,
 });
 
@@ -29,7 +35,8 @@ export function isBlankLine(l: DraftLine): boolean {
     !l.accountId &&
     parseMoneyInput(l.debit).isZero() &&
     parseMoneyInput(l.credit).isZero() &&
-    l.description.trim() === ''
+    l.description.trim() === '' &&
+    !l.partnerId
   );
 }
 
@@ -102,6 +109,7 @@ export function toJournalLineInputs(lines: DraftLine[]): JournalLineInput[] {
         debit: parseMoneyInput(l.debit).toFixed(2),
         credit: parseMoneyInput(l.credit).toFixed(2),
         ...(description ? { description } : {}),
+        ...(l.partnerId ? { partnerId: l.partnerId } : {}),
       };
     });
 }

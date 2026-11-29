@@ -7,6 +7,7 @@ import { useAccounts, useJournalEntry, usePeriods, usePostJournalEntry, useSaveJ
 import { errorMessage } from '@/api/errors';
 import { AccountPicker } from '@/components/AccountPicker';
 import { MoneyInput } from '@/components/MoneyInput';
+import { PartnerPicker } from '@/components/PartnerPicker';
 import { Amount } from '@/components/ledger';
 import { Button, Card, ConfirmDialog, ErrorAlert, Field, InfoAlert, Input, LinkButton, PageHeader, PageLoader } from '@/components/ui';
 import { useToast } from '@/components/toast-context';
@@ -47,7 +48,7 @@ export function JournalEntryFormPage() {
   return <JournalEntryForm key={entry?.id ?? 'new'} entry={entry} accounts={accountsQ.data ?? []} />;
 }
 
-const COLS = 4; // 0: данс, 1: дебит, 2: кредит, 3: тайлбар
+const COLS = 5; // 0: данс, 1: дебит, 2: кредит, 3: харилцагч, 4: тайлбар
 
 function linesFromEntry(entry: JournalEntry | null): DraftLine[] {
   if (!entry) return [emptyLine(), emptyLine()];
@@ -60,6 +61,8 @@ function linesFromEntry(entry: JournalEntry | null): DraftLine[] {
         debit: new Decimal(l.debit).isZero() ? '' : new Decimal(l.debit).toFixed(2),
         credit: new Decimal(l.credit).isZero() ? '' : new Decimal(l.credit).toFixed(2),
         description: l.description ?? '',
+        partnerId: l.partnerId ?? '',
+        partnerName: l.partnerName ?? '',
       }),
     );
   return lines.length >= 2 ? lines : [...lines, emptyLine()];
@@ -70,7 +73,7 @@ const snapshot = (date: string, description: string, reference: string, lines: D
     date,
     description: description.trim(),
     reference: reference.trim(),
-    lines: lines.filter((l) => !isBlankLine(l)).map((l) => [l.accountId, parseMoneyInput(l.debit).toFixed(2), parseMoneyInput(l.credit).toFixed(2), l.description.trim()]),
+    lines: lines.filter((l) => !isBlankLine(l)).map((l) => [l.accountId, parseMoneyInput(l.debit).toFixed(2), parseMoneyInput(l.credit).toFixed(2), l.description.trim(), l.partnerId]),
   });
 
 function JournalEntryForm({ entry, accounts }: { entry: JournalEntry | null; accounts: Account[] }) {
@@ -302,9 +305,10 @@ function JournalEntryForm({ entry, accounts }: { entry: JournalEntry | null; acc
           <colgroup>
             <col className="w-10" />
             <col />
-            <col className="w-40" />
-            <col className="w-40" />
-            <col className="w-[26%]" />
+            <col className="w-36" />
+            <col className="w-36" />
+            <col className="w-[19%]" />
+            <col className="w-[19%]" />
             <col className="w-10" />
           </colgroup>
           <thead>
@@ -313,6 +317,7 @@ function JournalEntryForm({ entry, accounts }: { entry: JournalEntry | null; acc
               <th className="px-2 py-2">Данс</th>
               <th className="px-2 py-2 text-right">Дебит</th>
               <th className="px-2 py-2 text-right">Кредит</th>
+              <th className="px-2 py-2">Харилцагч</th>
               <th className="px-2 py-2">Мөрийн тайлбар</th>
               <th />
             </tr>
@@ -369,8 +374,18 @@ function JournalEntryForm({ entry, accounts }: { entry: JournalEntry | null; acc
                     />
                   </td>
                   <td className="px-2 py-1.5">
+                    <PartnerPicker
+                      dataCell={`${row}:3`}
+                      value={line.partnerId}
+                      label={line.partnerName || null}
+                      onChange={(p) => updateLine(line.key, { partnerId: p?.id ?? '', partnerName: p?.name ?? '' })}
+                      placeholder="Сонголттой"
+                      className="h-8"
+                    />
+                  </td>
+                  <td className="px-2 py-1.5">
                     <input
-                      data-cell={`${row}:3`}
+                      data-cell={`${row}:4`}
                       aria-label={`${row + 1}-р мөрийн тайлбар`}
                       value={line.description}
                       maxLength={500}
@@ -405,7 +420,7 @@ function JournalEntryForm({ entry, accounts }: { entry: JournalEntry | null; acc
               <td className="px-4 py-2 text-right">
                 <Amount value={totals.totalCredit} />
               </td>
-              <td className="px-2 py-2" colSpan={2}>
+              <td className="px-2 py-2" colSpan={3}>
                 {diff.isZero() ? (
                   new Decimal(totals.totalDebit).gt(0) ? (
                     <span className="inline-flex items-center gap-1 text-emerald-700">

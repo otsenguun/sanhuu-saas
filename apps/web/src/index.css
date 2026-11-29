@@ -43,4 +43,12 @@ input[type='date']::-webkit-calendar-picker-indicator {
     color: inherit !important;
     text-decoration: none !important;
   }
+  /* Кассын ордер гэх мэт босоо хуудсаар хэвлэх хэсэг (named page) */
+  .print-portrait {
+    page: portrait;
+  }
+  @page portrait {
+    size: A4 portrait;
+    margin: 15mm;
+  }
 }

@@ -1,4 +1,4 @@
-import type { AccountType, NormalBalance } from '@sanhuu/shared';
+import type { AccountType, CashBankKind, CashDocType, NormalBalance, PartnerType } from '@sanhuu/shared';
 
 /** Mock-д ашиглах дансны төлөвлөгөөний загвар (Монгол стандартад ойролцоо, хялбаршуулсан) */
 export type AccountTemplate = {
@@ -67,7 +67,8 @@ export const CHART_TEMPLATE: AccountTemplate[] = [
   { code: '7201', name: 'Санхүүгийн зардал (зээлийн хүү)', type: 'expense', parent: '700' },
 ];
 
-type SeedLine = [code: string, debit: string, credit: string, description?: string];
+/** partner: харилцагчийн регистрийн дугаар (PARTNER_SEED-ээс) */
+type SeedLine = [code: string, debit: string, credit: string, description?: string, partner?: string];
 
 export type SeedEntry = {
   date: string;
@@ -109,7 +110,7 @@ export const DEMO_ENTRIES: SeedEntry[] = [
     lines: [
       ['1301', '10000000.00', '0.00', 'Барааны өртөг'],
       ['1203', '1000000.00', '0.00', 'НӨАТ 10%'],
-      ['3101', '0.00', '11000000.00', '"Номин Трейд" ХХК'],
+      ['3101', '0.00', '11000000.00', '"Номин Трейд" ХХК', '2012345'],
     ],
   },
   {
@@ -171,7 +172,7 @@ export const DEMO_ENTRIES: SeedEntry[] = [
     status: 'draft',
     lines: [
       ['7104', '450000.00', '0.00'],
-      ['3101', '0.00', '450000.00'],
+      ['3101', '0.00', '450000.00', undefined, '5098765'],
     ],
   },
   {
@@ -180,7 +181,7 @@ export const DEMO_ENTRIES: SeedEntry[] = [
     reference: 'НЭХ-2026-118',
     status: 'posted',
     lines: [
-      ['1201', '2200000.00', '0.00'],
+      ['1201', '2200000.00', '0.00', undefined, '2765432'],
       ['6102', '0.00', '2000000.00'],
       ['3111', '0.00', '200000.00', 'НӨАТ 10%'],
     ],
@@ -192,7 +193,7 @@ export const DEMO_ENTRIES: SeedEntry[] = [
     status: 'posted',
     lines: [
       ['1103', '1500000.00', '0.00'],
-      ['1201', '0.00', '1500000.00'],
+      ['1201', '0.00', '1500000.00', undefined, '2765432'],
     ],
   },
   {
@@ -212,3 +213,189 @@ export const DEMO_USER = {
   password: 'demo1234',
   fullName: 'Бат-Эрдэнэ Дорж',
 };
+
+/* ------------------------------------------------------------------ */
+/* Iteration 2: харилцагч, касс/харилцах, гүйлгээний загвар           */
+/* ------------------------------------------------------------------ */
+
+export type PartnerSeed = {
+  type: PartnerType;
+  name: string;
+  registrationNumber: string;
+  isVatPayer: boolean;
+  isCustomer: boolean;
+  isSupplier: boolean;
+  phone?: string;
+  email?: string;
+  address?: string;
+  note?: string;
+  isActive?: boolean;
+};
+
+export const PARTNER_SEED: PartnerSeed[] = [
+  {
+    type: 'organization',
+    name: 'Номин Трейд ХХК',
+    registrationNumber: '2012345',
+    isVatPayer: true,
+    isCustomer: false,
+    isSupplier: true,
+    phone: '7011-2233',
+    email: 'info@nomintrade.mn',
+    address: 'Улаанбаатар, Сүхбаатар дүүрэг, 1-р хороо',
+  },
+  {
+    type: 'organization',
+    name: 'Говь Тэх ХХК',
+    registrationNumber: '2765432',
+    isVatPayer: true,
+    isCustomer: true,
+    isSupplier: false,
+    phone: '7711-4455',
+    address: 'Улаанбаатар, Хан-Уул дүүрэг, 15-р хороо',
+  },
+  {
+    type: 'organization',
+    name: 'Хангай Логистик ХХК',
+    registrationNumber: '5098765',
+    isVatPayer: false,
+    isCustomer: true,
+    isSupplier: true,
+    phone: '9911-2233',
+  },
+  {
+    type: 'individual',
+    name: 'Ганзориг Батболд',
+    registrationNumber: 'УБ90031512',
+    isVatPayer: false,
+    isCustomer: false,
+    isSupplier: false,
+    phone: '8811-5566',
+    note: 'Ажилтан — тайлагнах мөнгө',
+  },
+  {
+    type: 'organization',
+    name: 'Эрдэнэ Сервис ХХК',
+    registrationNumber: '6123987',
+    isVatPayer: false,
+    isCustomer: false,
+    isSupplier: true,
+    isActive: false,
+    note: 'Гэрээ дууссан',
+  },
+];
+
+/** Регистрээр хайх mock: татварын нээлттэй мэдээлэлд "бүртгэлтэй" байгууллагууд */
+export const REGISTRY_SEED: Record<string, { name: string; isVatPayer: boolean; isCityTaxPayer: boolean }> = {
+  '2012345': { name: 'Номин Трейд ХХК', isVatPayer: true, isCityTaxPayer: true },
+  '2765432': { name: 'Говь Тэх ХХК', isVatPayer: true, isCityTaxPayer: true },
+  '5098765': { name: 'Хангай Логистик ХХК', isVatPayer: false, isCityTaxPayer: false },
+  '6011223': { name: 'Цэцэг Хүнс ХХК', isVatPayer: true, isCityTaxPayer: true },
+};
+
+export type CashAccountSeed = {
+  kind: CashBankKind;
+  name: string;
+  accountCode: string;
+  bankName?: string;
+  bankAccountNumber?: string;
+};
+
+export const CASH_ACCOUNT_SEED: CashAccountSeed[] = [
+  { kind: 'cash', name: 'Үндсэн касс', accountCode: '1101' },
+  { kind: 'bank', name: 'Хаан банк — харилцах', accountCode: '1102', bankName: 'Хаан банк', bankAccountNumber: '5000123456' },
+  { kind: 'bank', name: 'Голомт банк — харилцах', accountCode: '1103', bankName: 'Голомт банк', bankAccountNumber: '1105012345' },
+];
+
+export type TemplateSeed = {
+  code: string;
+  name: string;
+  direction: CashDocType;
+  counterCode: string;
+  requiresPartner?: boolean;
+};
+
+/** Компани үүсэхэд автоматаар үүсэх стандарт гүйлгээний загварууд */
+export const TEMPLATE_SEED: TemplateSeed[] = [
+  { code: 'О01', name: 'Бараа борлуулалтын орлого', direction: 'receipt', counterCode: '6101' },
+  { code: 'О02', name: 'Үйлчилгээний орлого', direction: 'receipt', counterCode: '6102' },
+  { code: 'О03', name: 'Харилцагчаас авлага орсон', direction: 'receipt', counterCode: '1201', requiresPartner: true },
+  { code: 'О04', name: 'Ажилтан тайлагнах мөнгө буцаасан', direction: 'receipt', counterCode: '1202', requiresPartner: true },
+  { code: 'О05', name: 'Богино хугацаат зээл авсан', direction: 'receipt', counterCode: '3201' },
+  { code: 'О06', name: 'Бусад орлого', direction: 'receipt', counterCode: '6201' },
+  { code: 'З01', name: 'Нийлүүлэгчид өглөг төлсөн', direction: 'payment', counterCode: '3101', requiresPartner: true },
+  { code: 'З02', name: 'Цалин олгосон', direction: 'payment', counterCode: '3102' },
+  { code: 'З03', name: 'Түрээсийн төлбөр', direction: 'payment', counterCode: '7103' },
+  { code: 'З04', name: 'Цахилгаан, дулаан, усны төлбөр', direction: 'payment', counterCode: '7104' },
+  { code: 'З05', name: 'Холбоо, интернэтийн төлбөр', direction: 'payment', counterCode: '7105' },
+  { code: 'З06', name: 'Бичиг хэргийн зардал', direction: 'payment', counterCode: '7107' },
+  { code: 'З07', name: 'Ажилтанд тайлагнах мөнгө олгосон', direction: 'payment', counterCode: '1202', requiresPartner: true },
+  { code: 'З08', name: 'НӨАТ төлсөн', direction: 'payment', counterCode: '3111' },
+];
+
+export type CashDocSeed = {
+  type: CashDocType;
+  /** CASH_ACCOUNT_SEED-ийн accountCode */
+  account: string;
+  date: string;
+  template: string;
+  amount: string;
+  description: string;
+  partner?: string;
+  personName?: string;
+  status: 'posted' | 'draft';
+};
+
+export const DEMO_CASH_DOCS: CashDocSeed[] = [
+  {
+    type: 'receipt',
+    account: '1101',
+    date: '2026-11-05',
+    template: 'О01',
+    amount: '1650000.00',
+    description: 'Бараа бэлнээр борлуулсан',
+    personName: 'Г. Сарантуяа',
+    status: 'posted',
+  },
+  {
+    type: 'payment',
+    account: '1101',
+    date: '2026-11-12',
+    template: 'З06',
+    amount: '85000.00',
+    description: 'Бичиг хэргийн материал худалдан авсан',
+    personName: 'Д. Отгонбаяр',
+    status: 'posted',
+  },
+  {
+    type: 'receipt',
+    account: '1103',
+    date: '2026-11-20',
+    template: 'О03',
+    amount: '500000.00',
+    description: 'Авлагын төлбөр — НЭХ-2026-118',
+    partner: '2765432',
+    status: 'posted',
+  },
+  {
+    type: 'payment',
+    account: '1102',
+    date: '2026-11-22',
+    template: 'З01',
+    amount: '3000000.00',
+    description: 'Барааны өглөгийн хэсэгчилсэн төлбөр',
+    partner: '2012345',
+    status: 'posted',
+  },
+  {
+    type: 'payment',
+    account: '1101',
+    date: '2026-11-26',
+    template: 'З07',
+    amount: '200000.00',
+    description: 'Томилолтын тайлагнах мөнгө',
+    partner: 'УБ90031512',
+    personName: 'Г. Батболд',
+    status: 'draft',
+  },
+];

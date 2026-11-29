@@ -1,17 +1,23 @@
 import { useEffect, useRef, useState, type ComponentType } from 'react';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router';
+import { Link, NavLink, Outlet, useNavigate, useNavigation } from 'react-router';
 import {
+  BookOpen,
   BookText,
   Building,
   CalendarDays,
   Check,
   ChevronsUpDown,
+  FileStack,
   FileText,
+  HandCoins,
   LayoutDashboard,
   ListTree,
   LogOut,
   Plus,
+  Receipt,
   Scale,
+  Users,
+  Wallet,
 } from 'lucide-react';
 import { CompanyRoleLabel } from '@sanhuu/shared';
 import { useCompanies, useCurrentCompany } from '@/api/hooks';
@@ -25,7 +31,12 @@ type NavItem = { to: string; label: string; icon: ComponentType<{ className?: st
 type NavSection = { title?: string; items: NavItem[] };
 
 const NAV: NavSection[] = [
-  { items: [{ to: '/', label: 'Хянах самбар', icon: LayoutDashboard, end: true }] },
+  {
+    items: [
+      { to: '/', label: 'Хянах самбар', icon: LayoutDashboard, end: true },
+      { to: '/partners', label: 'Харилцагч', icon: Users },
+    ],
+  },
   {
     title: 'Ерөнхий журнал',
     items: [
@@ -35,10 +46,20 @@ const NAV: NavSection[] = [
     ],
   },
   {
+    title: 'Мөнгөн хөрөнгө',
+    items: [
+      { to: '/treasury/accounts', label: 'Касс, харилцах', icon: Wallet },
+      { to: '/treasury/documents', label: 'Мөнгөн баримт', icon: Receipt },
+      { to: '/treasury/templates', label: 'Гүйлгээний загвар', icon: FileStack },
+      { to: '/treasury/cash-book', label: 'Кассын дэвтэр', icon: BookOpen },
+    ],
+  },
+  {
     title: 'Тайлан',
     items: [
       { to: '/reports/trial-balance', label: 'Гүйлгээ баланс', icon: Scale },
       { to: '/reports/general-ledger', label: 'Ерөнхий дэвтэр', icon: BookText },
+      { to: '/reports/partner-balances', label: 'Авлага, өглөгийн товчоо', icon: HandCoins },
     ],
   },
 ];
@@ -193,10 +214,13 @@ export function UserMenu() {
 
 export function AppLayout() {
   const { company } = useCurrentCompany();
+  // Lazy хуудасны chunk ачаалж байх үед дээд талд нимгэн зурвас
+  const navigating = useNavigation().state === 'loading';
   return (
     <div className="flex h-screen bg-slate-50 print:block print:h-auto print:bg-white">
       <Sidebar />
-      <div className="flex min-w-0 flex-1 flex-col print:block">
+      <div className="relative flex min-w-0 flex-1 flex-col print:block">
+        {navigating && <div className="absolute inset-x-0 top-0 z-50 h-0.5 animate-pulse bg-blue-600 print:hidden" aria-hidden />}
         <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-5 print:hidden">
           <div className="flex items-center gap-3">
             <CompanySwitcher />

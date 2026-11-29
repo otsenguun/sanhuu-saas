@@ -1,14 +1,32 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
+  CancelCashDocumentInput,
+  CashDocumentInput,
   CompanySummary,
   CreateAccountInput,
+  CreateCashBankAccountInput,
   CreateCompanyInput,
+  CreateFiscalYearInput,
+  CreatePartnerInput,
+  CreateTransactionTemplateInput,
   JournalEntryInput,
   ReverseInput,
+  ReverseTransferInput,
+  TransferInput,
   UpdateAccountInput,
+  UpdateCashBankAccountInput,
+  UpdatePartnerInput,
+  UpdateTransactionTemplateInput,
 } from '@sanhuu/shared';
 import { api } from './index';
-import type { DateRange, GeneralLedgerParams, JournalEntryListQuery } from './client';
+import type {
+  CashDocumentListQuery,
+  DateRange,
+  GeneralLedgerParams,
+  JournalEntryListQuery,
+  PartnerBalanceParams,
+  PartnerListQuery,
+} from './client';
 import { useSession } from '@/auth/session-context';
 
 /** Query key-ууд. Tenant өгөгдөл компанийн id-тай тул компани солиход cache холилдохгүй. */
@@ -21,6 +39,14 @@ export const qk = {
   entry: (cid: string | null, id: string | undefined) => ['tenant', cid, 'entries', 'detail', id] as const,
   trialBalance: (cid: string | null, r: DateRange) => ['tenant', cid, 'reports', 'trial-balance', r] as const,
   generalLedger: (cid: string | null, p: GeneralLedgerParams) => ['tenant', cid, 'reports', 'general-ledger', p] as const,
+  partnerBalances: (cid: string | null, p: PartnerBalanceParams) => ['tenant', cid, 'reports', 'partner-balances', p] as const,
+  partners: (cid: string | null, q: PartnerListQuery) => ['tenant', cid, 'partners', 'list', q] as const,
+  partner: (cid: string | null, id: string | undefined) => ['tenant', cid, 'partners', 'detail', id] as const,
+  cashAccounts: (cid: string | null) => ['tenant', cid, 'treasury', 'accounts'] as const,
+  cashBook: (cid: string | null, id: string, r: DateRange) => ['tenant', cid, 'treasury', 'book', id, r] as const,
+  templates: (cid: string | null) => ['tenant', cid, 'treasury', 'templates'] as const,
+  cashDocs: (cid: string | null, q: CashDocumentListQuery) => ['tenant', cid, 'treasury', 'documents', 'list', q] as const,
+  cashDoc: (cid: string | null, id: string | undefined) => ['tenant', cid, 'treasury', 'documents', 'detail', id] as const,
 };
 
 /* ---------------- Компани ---------------- */
@@ -186,5 +212,182 @@ export function useGeneralLedger(params: GeneralLedgerParams | null) {
     queryFn: () => api.getGeneralLedger(params!),
     enabled: enabled && !!params,
     placeholderData: keepPreviousData,
+  });
+}
+
+export function usePartnerBalances(params: PartnerBalanceParams | null) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: qk.partnerBalances(cid, params ?? { from: '', to: '' }),
+    queryFn: () => api.getPartnerBalances(params!),
+    enabled: enabled && !!params,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/* ---------------- Тайлант жил ---------------- */
+
+export function useCreateFiscalYear() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: CreateFiscalYearInput) => api.createFiscalYear(input), onSuccess: invalidate });
+}
+
+/* ---------------- Харилцагч ---------------- */
+
+export function usePartners(query: PartnerListQuery, opts: { enabled?: boolean } = {}) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: qk.partners(cid, query),
+    queryFn: () => api.listPartners(query),
+    enabled: enabled && (opts.enabled ?? true),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function usePartner(id: string | null | undefined) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: qk.partner(cid, id ?? undefined),
+    queryFn: () => api.getPartner(id!),
+    enabled: enabled && !!id,
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** Харилцагчийн нэр бичилт, баримт, тайланд харагддаг тул бүх tenant cache-ийг шинэчилнэ */
+export function useSavePartner() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: (v: { create: CreatePartnerInput } | { id: string; update: UpdatePartnerInput }) =>
+      'create' in v ? api.createPartner(v.create) : api.updatePartner(v.id, v.update),
+    onSuccess: invalidate,
+  });
+}
+
+/** Регистрээр хайх (cache-лэхгүй, товч дарахад л дуудна) */
+export function useRegistryLookup() {
+  return useMutation({ mutationFn: (regNo: string) => api.lookupRegistry(regNo) });
+}
+
+/* ---------------- Касс, харилцах ---------------- */
+
+export function useCashBankAccounts() {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: qk.cashAccounts(cid), queryFn: () => api.listCashBankAccounts(), enabled });
+}
+
+export function useSaveCashBankAccount() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: (v: { create: CreateCashBankAccountInput } | { id: string; update: UpdateCashBankAccountInput }) =>
+      'create' in v ? api.createCashBankAccount(v.create) : api.updateCashBankAccount(v.id, v.update),
+    onSuccess: invalidate,
+  });
+}
+
+export function useCashBook(params: (DateRange & { cashBankAccountId: string }) | null) {
+  const { cid, enabled } = useTenant();
+  const range = params ? { from: params.from, to: params.to } : { from: '', to: '' };
+  return useQuery({
+    queryKey: qk.cashBook(cid, params?.cashBankAccountId ?? '', range),
+    queryFn: () => api.getCashBook(params!.cashBankAccountId, range),
+    enabled: enabled && !!params,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useCreateTransfer() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: TransferInput) => api.createTransfer(input), onSuccess: invalidate });
+}
+
+export function useReverseTransfer() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: ({ entryId, input }: { entryId: string; input: ReverseTransferInput }) => api.reverseTransfer(entryId, input),
+    onSuccess: invalidate,
+  });
+}
+
+/* ---------------- Гүйлгээний загвар ---------------- */
+
+export function useTransactionTemplates() {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: qk.templates(cid),
+    queryFn: () => api.listTransactionTemplates(),
+    enabled,
+    staleTime: 5 * 60_000,
+  });
+}
+
+export function useSaveTransactionTemplate() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: (v: { create: CreateTransactionTemplateInput } | { id: string; update: UpdateTransactionTemplateInput }) =>
+      'create' in v ? api.createTransactionTemplate(v.create) : api.updateTransactionTemplate(v.id, v.update),
+    onSuccess: invalidate,
+  });
+}
+
+/* ---------------- Мөнгөн баримт ---------------- */
+
+export function useCashDocuments(query: CashDocumentListQuery) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: qk.cashDocs(cid, query),
+    queryFn: () => api.listCashDocuments(query),
+    enabled,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useCashDocument(id: string | undefined) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: qk.cashDoc(cid, id),
+    queryFn: () => api.getCashDocument(id!),
+    enabled: enabled && !!id,
+  });
+}
+
+export function useSaveCashDocument() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: ({ id, input }: { id?: string; input: CashDocumentInput }) =>
+      id ? api.updateCashDocument(id, input) : api.createCashDocument(input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteCashDocument() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (id: string) => api.deleteCashDocument(id), onSuccess: invalidate });
+}
+
+/** Батлах нь журналын бичилт үүсгэдэг тул журнал, тайлан, үлдэгдэл бүгд шинэчлэгдэнэ (tenant бүхэлдээ) */
+export function usePostCashDocument() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (id: string) => api.postCashDocument(id), onSuccess: invalidate });
+}
+
+export function useCancelCashDocument() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: CancelCashDocumentInput }) => api.cancelCashDocument(id, input),
+    onSuccess: invalidate,
+  });
+}
+
+/** Хэд хэдэн бичилтийг id-аар (кассын дэвтэрт шилжүүлэг эсэхийг source-оор ялгахад) */
+export function useJournalEntriesById(ids: string[]) {
+  const { cid, enabled } = useTenant();
+  return useQueries({
+    queries: ids.map((id) => ({
+      queryKey: qk.entry(cid, id),
+      queryFn: () => api.getJournalEntry(id),
+      enabled,
+      staleTime: 60_000,
+    })),
   });
 }

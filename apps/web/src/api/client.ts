@@ -1,9 +1,20 @@
 import type {
   Account,
   AuthResponse,
+  CancelCashDocumentInput,
+  CashBankAccount,
+  CashBook,
+  CashDocStatus,
+  CashDocType,
+  CashDocument,
+  CashDocumentInput,
   CompanySummary,
   CreateAccountInput,
+  CreateCashBankAccountInput,
   CreateCompanyInput,
+  CreateFiscalYearInput,
+  CreatePartnerInput,
+  CreateTransactionTemplateInput,
   FiscalPeriod,
   GeneralLedger,
   JournalEntry,
@@ -12,10 +23,20 @@ import type {
   LoginInput,
   MeResponse,
   Paginated,
+  Partner,
+  PartnerBalanceReport,
+  PartnerType,
   RegisterInput,
+  RegistryLookupResult,
   ReverseInput,
+  ReverseTransferInput,
+  TransactionTemplate,
+  TransferInput,
   TrialBalance,
   UpdateAccountInput,
+  UpdateCashBankAccountInput,
+  UpdatePartnerInput,
+  UpdateTransactionTemplateInput,
   EntryStatus,
 } from '@sanhuu/shared';
 
@@ -29,10 +50,30 @@ export type JournalEntryListQuery = {
 
 export type DateRange = { from: string; to: string };
 export type GeneralLedgerParams = DateRange & { accountId: string };
+export type PartnerBalanceParams = DateRange & { accountId?: string; partnerId?: string };
+
+export type PartnerListQuery = {
+  search?: string;
+  type?: PartnerType;
+  role?: 'customer' | 'supplier';
+  isActive?: 'true' | 'false';
+  page?: number;
+  pageSize?: number;
+};
+
+export type CashDocumentListQuery = {
+  cashBankAccountId?: string;
+  type?: CashDocType;
+  status?: CashDocStatus;
+  from?: string;
+  to?: string;
+  page?: number;
+  pageSize?: number;
+};
 
 /**
  * API-ийн endpoint бүрт нэг method. Хоёр хэрэгжүүлэлттэй: http (жинхэнэ backend), mock (санах ойд).
- * Tenant (ledger) method-ууд сонгосон компанийг `companyStore`-оос авна (X-Company-Id).
+ * Tenant (ledger, partners, treasury) method-ууд сонгосон компанийг `companyStore`-оос авна (X-Company-Id).
  * Алдаа гарвал `ApiRequestError` шиднэ.
  */
 export interface ApiClient {
@@ -58,6 +99,8 @@ export interface ApiClient {
   listPeriods(year: number): Promise<FiscalPeriod[]>;
   closePeriod(id: string): Promise<FiscalPeriod>;
   reopenPeriod(id: string): Promise<FiscalPeriod>;
+  /** POST /ledger/periods/years — 12 үе үүсгэнэ, аль нэг нь байвал 409 */
+  createFiscalYear(input: CreateFiscalYearInput): Promise<FiscalPeriod[]>;
 
   // Ledger: journal entries
   listJournalEntries(query: JournalEntryListQuery): Promise<Paginated<JournalEntrySummary>>;
@@ -71,4 +114,38 @@ export interface ApiClient {
   // Ledger: reports
   getTrialBalance(range: DateRange): Promise<TrialBalance>;
   getGeneralLedger(params: GeneralLedgerParams): Promise<GeneralLedger>;
+  getPartnerBalances(params: PartnerBalanceParams): Promise<PartnerBalanceReport>;
+
+  // Partners
+  listPartners(query: PartnerListQuery): Promise<Paginated<Partner>>;
+  createPartner(input: CreatePartnerInput): Promise<Partner>;
+  getPartner(id: string): Promise<Partner>;
+  updatePartner(id: string, input: UpdatePartnerInput): Promise<Partner>;
+  /** Татварын нээлттэй мэдээллээс регистрээр хайна. Олдохгүй бол found=false (алдаа биш) */
+  lookupRegistry(regNo: string): Promise<RegistryLookupResult>;
+
+  // Treasury: касс, харилцах
+  listCashBankAccounts(): Promise<CashBankAccount[]>;
+  createCashBankAccount(input: CreateCashBankAccountInput): Promise<CashBankAccount>;
+  updateCashBankAccount(id: string, input: UpdateCashBankAccountInput): Promise<CashBankAccount>;
+  getCashBook(cashBankAccountId: string, range: DateRange): Promise<CashBook>;
+
+  // Treasury: гүйлгээний загвар
+  listTransactionTemplates(): Promise<TransactionTemplate[]>;
+  createTransactionTemplate(input: CreateTransactionTemplateInput): Promise<TransactionTemplate>;
+  updateTransactionTemplate(id: string, input: UpdateTransactionTemplateInput): Promise<TransactionTemplate>;
+
+  // Treasury: мөнгөн баримт
+  listCashDocuments(query: CashDocumentListQuery): Promise<Paginated<CashDocument>>;
+  createCashDocument(input: CashDocumentInput): Promise<CashDocument>;
+  getCashDocument(id: string): Promise<CashDocument>;
+  updateCashDocument(id: string, input: CashDocumentInput): Promise<CashDocument>;
+  deleteCashDocument(id: string): Promise<void>;
+  postCashDocument(id: string): Promise<CashDocument>;
+  cancelCashDocument(id: string, input: CancelCashDocumentInput): Promise<CashDocument>;
+
+  // Treasury: дотоод шилжүүлэг
+  createTransfer(input: TransferInput): Promise<JournalEntry>;
+  /** Шилжүүлгийг сторно хийнэ (зөвхөн мөнгөн баримтад холбогдоогүй treasury бичилт) */
+  reverseTransfer(entryId: string, input: ReverseTransferInput): Promise<JournalEntry>;
 }

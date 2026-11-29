@@ -5,10 +5,14 @@ import type {
   GeneralLedger,
   GeneralLedgerLine,
   NormalBalance,
+  Partner,
+  PartnerBalanceQuery,
+  PartnerBalanceReport,
+  PartnerBalanceRow,
   TrialBalance,
   TrialBalanceRow,
 } from '@sanhuu/shared';
-import { compareCode } from '@/lib/account-tree';
+import { compareCode, descendantIds } from '@/lib/account-tree';
 
 /**
  * Mock backend-ийн цэвэр (pure) тооцооллын логик. Тестлэгдсэн.
@@ -27,6 +31,8 @@ export type LedgerLine = {
   debit: string;
   credit: string;
   description: string;
+  /** Iteration 2: авлага/өглөгийн мөрийн харилцагч */
+  partnerId?: string | null;
 };
 
 export function defaultNormalBalance(type: AccountType): NormalBalance {
@@ -190,4 +196,73 @@ export function computeGeneralLedger(
     lines: out,
     closingBalance: running.toFixed(2),
   };
+}
+
+/**
+ * Авлага, өглөгийн товчоо: partnerId-тай мөрүүдийг данс × харилцагчаар нэгтгэнэ.
+ * - Эхний үлдэгдэл: from-оос өмнөх; гүйлгээ: from..to; эцсийн үлдэгдэл. Цэвэр дүнг Дт/Кт баганад хуваана.
+ * - accountId өгвөл (бүлэг бол үр удмыг нь хамруулна), partnerId өгвөл зөвхөн тэр харилцагч.
+ * - Эхний үлдэгдэл тэг бөгөөд тухайн хугацаанд гүйлгээгүй мөрийг гаргахгүй.
+ * - Дансны код, дараа нь харилцагчийн нэрээр эрэмбэлнэ. totals = бүх мөрийн нийлбэр.
+ */
+export function computePartnerBalances(
+  accounts: Account[],
+  partners: Pick<Partner, 'id' | 'name' | 'registrationNumber'>[],
+  lines: LedgerLine[],
+  query: PartnerBalanceQuery,
+): PartnerBalanceReport {
+  const { from, to } = query;
+  let accountIds: Set<string> | null = null;
+  if (query.accountId) {
+    const acc = accounts.find((a) => a.id === query.accountId);
+    accountIds = acc?.isGroup ? new Set([acc.id, ...descendantIds(accounts, acc.id)]) : new Set([query.accountId]);
+  }
+
+  type Acc = { accountId: string; partnerId: string; opening: Decimal; pd: Decimal; pc: Decimal };
+  const groups = new Map<string, Acc>();
+  for (const l of lines) {
+    if (!l.partnerId || l.date > to) continue;
+    if (accountIds && !accountIds.has(l.accountId)) continue;
+    if (query.partnerId && l.partnerId !== query.partnerId) continue;
+    const key = `${l.accountId}|${l.partnerId}`;
+    const cur = groups.get(key) ?? {
+      accountId: l.accountId,
+      partnerId: l.partnerId,
+      opening: new Decimal(0),
+      pd: new Decimal(0),
+      pc: new Decimal(0),
+    };
+    if (l.date < from) cur.opening = cur.opening.plus(l.debit).minus(l.credit);
+    else {
+      cur.pd = cur.pd.plus(l.debit);
+      cur.pc = cur.pc.plus(l.credit);
+    }
+    groups.set(key, cur);
+  }
+
+  const accById = new Map(accounts.map((a) => [a.id, a]));
+  const partnerById = new Map(partners.map((p) => [p.id, p]));
+  let totals = zeroCols();
+  const rows: PartnerBalanceRow[] = [];
+  for (const g of groups.values()) {
+    if (g.opening.isZero() && g.pd.isZero() && g.pc.isZero()) continue;
+    const closing = g.opening.plus(g.pd).minus(g.pc);
+    const [od, oc] = splitNet(g.opening);
+    const [cd, cc] = splitNet(closing);
+    const cols: Cols = { openingDebit: od, openingCredit: oc, periodDebit: g.pd, periodCredit: g.pc, closingDebit: cd, closingCredit: cc };
+    totals = addCols(totals, cols);
+    const acc = accById.get(g.accountId);
+    const partner = partnerById.get(g.partnerId);
+    rows.push({
+      partnerId: g.partnerId,
+      partnerName: partner?.name ?? '',
+      registrationNumber: partner?.registrationNumber ?? null,
+      accountId: g.accountId,
+      accountCode: acc?.code ?? '',
+      accountName: acc?.name ?? '',
+      ...colsToStrings(cols),
+    });
+  }
+  rows.sort((a, b) => compareCode({ code: a.accountCode }, { code: b.accountCode }) || a.partnerName.localeCompare(b.partnerName, 'mn'));
+  return { from, to, rows, totals: colsToStrings(totals) };
 }

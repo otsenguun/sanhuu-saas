@@ -1,5 +1,5 @@
 import Decimal from 'decimal.js';
-import { EntryStatusLabel, formatMoney, type EntryStatus } from '@sanhuu/shared';
+import { EntrySourceLabel, EntryStatusLabel, formatMoney, type EntrySource, type EntryStatus } from '@sanhuu/shared';
 import { cn } from '@/lib/cn';
 import { endOfMonthIso, endOfYear, startOfMonth, startOfYear, today } from '@/lib/dates';
 import { Badge, Input } from './ui';
@@ -86,4 +86,11 @@ export function DateRangeFields({
       </div>
     </div>
   );
+}
+
+/** Бичилтийн эх үүсвэр: зөвхөн касс, харилцахаас үүссэнийг тэмдэглэнэ (гар бичилт энгийн) */
+export function SourceBadge({ source, showManual = false }: { source: EntrySource | undefined; showManual?: boolean }) {
+  if (source === 'treasury') return <Badge tone="blue">{EntrySourceLabel.treasury}</Badge>;
+  if (showManual && source === 'manual') return <Badge tone="gray">{EntrySourceLabel.manual}</Badge>;
+  return null;
 }

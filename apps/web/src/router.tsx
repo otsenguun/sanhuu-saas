@@ -1,49 +1,94 @@
 import { createBrowserRouter } from 'react-router';
-import { PublicOnly, RequireAuth, RequireCompany } from '@/auth/guards';
+import { FullPageLoader, PublicOnly, RequireAuth, RequireCompany } from '@/auth/guards';
 import { AppLayout } from '@/layout/AppLayout';
-import { LoginPage } from '@/pages/auth/LoginPage';
-import { RegisterPage } from '@/pages/auth/RegisterPage';
-import { CompanySelectPage } from '@/pages/companies/CompanySelectPage';
-import { DashboardPage } from '@/pages/DashboardPage';
-import { AccountsPage } from '@/pages/accounts/AccountsPage';
-import { JournalListPage } from '@/pages/journal/JournalListPage';
-import { JournalEntryFormPage } from '@/pages/journal/JournalEntryFormPage';
-import { JournalEntryDetailPage } from '@/pages/journal/JournalEntryDetailPage';
-import { PeriodsPage } from '@/pages/periods/PeriodsPage';
-import { TrialBalancePage } from '@/pages/reports/TrialBalancePage';
-import { GeneralLedgerPage } from '@/pages/reports/GeneralLedgerPage';
 import { NotFoundPage, RouteErrorPage } from '@/pages/ErrorPages';
 
+/**
+ * Хуудсууд route-ийн `lazy`-гаар тусдаа chunk болж ачаалагдана (эхний bundle-ийг багасгана).
+ * Guard, layout нь үндсэн bundle-д үлдэнэ.
+ */
 export const router = createBrowserRouter([
   {
     errorElement: <RouteErrorPage />,
+    hydrateFallbackElement: <FullPageLoader />,
     children: [
       {
         element: <PublicOnly />,
         children: [
-          { path: '/login', element: <LoginPage /> },
-          { path: '/register', element: <RegisterPage /> },
+          { path: '/login', lazy: () => import('@/pages/auth/LoginPage').then((m) => ({ Component: m.LoginPage })) },
+          { path: '/register', lazy: () => import('@/pages/auth/RegisterPage').then((m) => ({ Component: m.RegisterPage })) },
         ],
       },
       {
         element: <RequireAuth />,
         children: [
-          { path: '/companies', element: <CompanySelectPage /> },
+          {
+            path: '/companies',
+            lazy: () => import('@/pages/companies/CompanySelectPage').then((m) => ({ Component: m.CompanySelectPage })),
+          },
           {
             element: <RequireCompany />,
             children: [
               {
                 element: <AppLayout />,
                 children: [
-                  { path: '/', element: <DashboardPage /> },
-                  { path: '/journal', element: <JournalListPage /> },
-                  { path: '/journal/new', element: <JournalEntryFormPage /> },
-                  { path: '/journal/:id', element: <JournalEntryDetailPage /> },
-                  { path: '/journal/:id/edit', element: <JournalEntryFormPage /> },
-                  { path: '/accounts', element: <AccountsPage /> },
-                  { path: '/periods', element: <PeriodsPage /> },
-                  { path: '/reports/trial-balance', element: <TrialBalancePage /> },
-                  { path: '/reports/general-ledger', element: <GeneralLedgerPage /> },
+                  { path: '/', lazy: () => import('@/pages/DashboardPage').then((m) => ({ Component: m.DashboardPage })) },
+                  { path: '/journal', lazy: () => import('@/pages/journal/JournalListPage').then((m) => ({ Component: m.JournalListPage })) },
+                  {
+                    path: '/journal/new',
+                    lazy: () => import('@/pages/journal/JournalEntryFormPage').then((m) => ({ Component: m.JournalEntryFormPage })),
+                  },
+                  {
+                    path: '/journal/:id',
+                    lazy: () => import('@/pages/journal/JournalEntryDetailPage').then((m) => ({ Component: m.JournalEntryDetailPage })),
+                  },
+                  {
+                    path: '/journal/:id/edit',
+                    lazy: () => import('@/pages/journal/JournalEntryFormPage').then((m) => ({ Component: m.JournalEntryFormPage })),
+                  },
+                  { path: '/accounts', lazy: () => import('@/pages/accounts/AccountsPage').then((m) => ({ Component: m.AccountsPage })) },
+                  { path: '/periods', lazy: () => import('@/pages/periods/PeriodsPage').then((m) => ({ Component: m.PeriodsPage })) },
+                  { path: '/partners', lazy: () => import('@/pages/partners/PartnersPage').then((m) => ({ Component: m.PartnersPage })) },
+                  {
+                    path: '/treasury/accounts',
+                    lazy: () => import('@/pages/treasury/CashAccountsPage').then((m) => ({ Component: m.CashAccountsPage })),
+                  },
+                  {
+                    path: '/treasury/documents',
+                    lazy: () => import('@/pages/treasury/CashDocumentsPage').then((m) => ({ Component: m.CashDocumentsPage })),
+                  },
+                  {
+                    path: '/treasury/documents/new',
+                    lazy: () => import('@/pages/treasury/CashDocumentFormPage').then((m) => ({ Component: m.CashDocumentFormPage })),
+                  },
+                  {
+                    path: '/treasury/documents/:id',
+                    lazy: () => import('@/pages/treasury/CashDocumentDetailPage').then((m) => ({ Component: m.CashDocumentDetailPage })),
+                  },
+                  {
+                    path: '/treasury/documents/:id/edit',
+                    lazy: () => import('@/pages/treasury/CashDocumentFormPage').then((m) => ({ Component: m.CashDocumentFormPage })),
+                  },
+                  {
+                    path: '/treasury/templates',
+                    lazy: () => import('@/pages/treasury/TemplatesPage').then((m) => ({ Component: m.TemplatesPage })),
+                  },
+                  {
+                    path: '/treasury/cash-book',
+                    lazy: () => import('@/pages/treasury/CashBookPage').then((m) => ({ Component: m.CashBookPage })),
+                  },
+                  {
+                    path: '/reports/trial-balance',
+                    lazy: () => import('@/pages/reports/TrialBalancePage').then((m) => ({ Component: m.TrialBalancePage })),
+                  },
+                  {
+                    path: '/reports/general-ledger',
+                    lazy: () => import('@/pages/reports/GeneralLedgerPage').then((m) => ({ Component: m.GeneralLedgerPage })),
+                  },
+                  {
+                    path: '/reports/partner-balances',
+                    lazy: () => import('@/pages/reports/PartnerBalancesPage').then((m) => ({ Component: m.PartnerBalancesPage })),
+                  },
                   { path: '*', element: <NotFoundPage /> },
                 ],
               },

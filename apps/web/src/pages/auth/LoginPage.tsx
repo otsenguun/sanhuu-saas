@@ -1,14 +1,14 @@
-import { useState } from 'react';
+import { lazy, Suspense, useCallback, useState } from 'react';
 import { Link } from 'react-router';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { LoginInput } from '@sanhuu/shared';
-import { isMockApi } from '@/api';
-import { resetMockData } from '@/api/mock/mock-api';
-import { DEMO_USER } from '@/api/mock/seed';
 import { useSession } from '@/auth/session-context';
-import { Button, ErrorAlert, Field, InfoAlert, Input } from '@/components/ui';
+import { Button, ErrorAlert, Field, Input } from '@/components/ui';
 import { AuthLayout } from './AuthLayout';
+
+/** Mock горимын тусламж — production build-д (VITE_API_MOCK!=true) огт орохгүй */
+const MockLoginHint = import.meta.env.VITE_API_MOCK === 'true' ? lazy(() => import('@/api/mock/MockLoginHint')) : null;
 
 export function LoginPage() {
   const { login } = useSession();
@@ -16,11 +16,19 @@ export function LoginPage() {
   const {
     register,
     handleSubmit,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<LoginInput>({
     resolver: zodResolver(LoginInput),
-    defaultValues: isMockApi ? { email: DEMO_USER.email, password: DEMO_USER.password } : { email: '', password: '' },
+    defaultValues: { email: '', password: '' },
   });
+  const fillDemo = useCallback(
+    (email: string, password: string) => {
+      setValue('email', email);
+      setValue('password', password);
+    },
+    [setValue],
+  );
 
   const onSubmit = handleSubmit(async (values) => {
     setError(null);
@@ -57,22 +65,10 @@ export function LoginPage() {
           Нэвтрэх
         </Button>
       </form>
-      {isMockApi && (
-        <InfoAlert className="mt-4 text-xs" tone="amber">
-          <div>
-            Туршилтын горим. Демо хэрэглэгч: <b>{DEMO_USER.email}</b> / <b>{DEMO_USER.password}</b>
-          </div>
-          <button
-            type="button"
-            className="mt-1 font-medium underline hover:no-underline"
-            onClick={() => {
-              resetMockData();
-              window.location.reload();
-            }}
-          >
-            Демо өгөгдлийг анхны байдалд оруулах
-          </button>
-        </InfoAlert>
+      {MockLoginHint && (
+        <Suspense fallback={null}>
+          <MockLoginHint onFill={fillDemo} />
+        </Suspense>
       )}
     </AuthLayout>
   );
