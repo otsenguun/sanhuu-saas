@@ -7,6 +7,8 @@ import {
   CancelInvoiceInput,
   CashDocumentInput,
   CheckoutInput,
+  EbarimtSettingsInput,
+  IssueReceiptInput,
   InvoiceKindLabel,
   InvoicingSettingsInput,
   PurchaseInvoiceInput,
@@ -42,6 +44,8 @@ import {
   type AccountMappingReport,
   type AccountMappingRow,
   type AccountStatementLineKind,
+  type EbarimtSettings,
+  type Receipt,
   type AgingReport,
   type AuthResponse,
   type Invoice,
@@ -115,6 +119,14 @@ import {
   planPrice,
   subscriptionInfo,
 } from './billing-logic';
+import {
+  DEFAULT_EBARIMT_SETTINGS,
+  isActiveReceipt,
+  resolveBuyer,
+  retryBlocker,
+  returnBlocker,
+  simulatePos,
+} from './ebarimt-logic';
 import {
   buildAgingReport,
   buildVatRegister,
@@ -274,6 +286,8 @@ type InvoicingState = {
   seq: Record<string, number>;
 };
 
+type EbarimtState = { settings: EbarimtSettings | null; receipts: Receipt[]; seq: number };
+
 type MockCompany = {
   id: string;
   name: string;
@@ -303,6 +317,8 @@ type MockCompany = {
   statementLines: Record<string, string>;
   /** Борлуулалт, худалдан авалт (хуучин өгөгдөлд байхгүй — invState() үүсгэнэ) */
   invoicing?: InvoicingState;
+  /** e-barimt тохиргоо, баримтууд (хуучин өгөгдөлд байхгүй — ebState() үүсгэнэ) */
+  ebarimt?: EbarimtState;
 };
 
 type MockUser = { id: string; email: string; fullName: string; password: string };
@@ -1236,11 +1252,98 @@ function cancelInvoiceIn(c: MockCompany, kind: InvoiceKind, id: string, input: C
     postedAt,
   );
   rev.reference = inv.number;
+  // Гэрээ: нэхэмжлэх цуцлагдахад e-barimt баримтыг автоматаар буцаана
+  for (const r of ebState(c).receipts) {
+    if (r.sourceId === inv.id && r.status !== 'returned') Object.assign(r, { status: 'returned', returnedAt: postedAt });
+  }
   inv.status = 'cancelled';
   inv.reversalEntryId = rev.id;
   inv.cancelDate = data.date;
   inv.cancelReason = reason || null;
   return inv;
+}
+
+/* ---------------- e-barimt ---------------- */
+
+function ebState(c: MockCompany): EbarimtState {
+  c.ebarimt ??= { settings: null, receipts: [], seq: 0 };
+  return c.ebarimt;
+}
+
+const ebSettingsOf = (c: MockCompany): EbarimtSettings => ebState(c).settings ?? { ...DEFAULT_EBARIMT_SETTINGS };
+
+/** PosAPI-д илгээж үр дүнг баримтад тусгана (хүрэхгүй бол failed + error) */
+function applyPosResult(c: MockCompany, r: Receipt, now: string): void {
+  const st = ebState(c);
+  st.seq += 1;
+  r.attempts += 1;
+  const res = simulatePos(ebSettingsOf(c), r.type, st.seq);
+  if (res.ok) {
+    Object.assign(r, { status: 'issued', ddtd: res.ddtd, lottery: res.lottery, qrData: res.qrData, error: null, issuedAt: now });
+  } else {
+    Object.assign(r, { status: 'failed', error: res.error });
+  }
+}
+
+function issueReceiptIn(c: MockCompany, input: IssueReceiptInput, now = nowIso()): Receipt {
+  const data = parse(IssueReceiptInput, input);
+  const st = ebState(c);
+  if (!ebSettingsOf(c).enabled) fail(409, 'e-barimt идэвхжээгүй байна — Тохиргоо хэсгээс идэвхжүүлнэ үү');
+  const inv = findInvoice(c, 'sales', data.invoiceId);
+  if (inv.status !== 'posted') fail(409, 'Зөвхөн батлагдсан борлуулалтын нэхэмжлэхэд баримт хэвлэнэ');
+  if (st.receipts.some((r) => r.sourceId === inv.id && isActiveReceipt(r))) {
+    fail(409, 'Энэ нэхэмжлэхэд идэвхтэй e-barimt баримт байна');
+  }
+  const buyer = resolveBuyer(c.partners.find((p) => p.id === inv.partnerId), data.customerTin);
+  const t = invoiceTotals(inv);
+  const r: Receipt = {
+    id: uid(),
+    sourceType: 'sales_invoice',
+    sourceId: inv.id,
+    sourceNumber: inv.number,
+    type: buyer.type,
+    customerTin: buyer.customerTin,
+    consumerNo: buyer.type === 'B2C_RECEIPT' ? data.consumerNo || null : null,
+    totalAmount: t.total,
+    vatAmount: t.vat,
+    cityTaxAmount: '0.00',
+    status: 'pending',
+    ddtd: null,
+    lottery: null,
+    qrData: null,
+    error: null,
+    attempts: 0,
+    issuedAt: null,
+    returnedAt: null,
+    createdAt: now,
+  };
+  applyPosResult(c, r, now);
+  st.receipts.unshift(r);
+  return r;
+}
+
+function findReceipt(c: MockCompany, id: string): Receipt {
+  const r = ebState(c).receipts.find((x) => x.id === id);
+  if (!r) fail(404, 'e-barimt баримт олдсонгүй');
+  return r;
+}
+
+function returnReceiptIn(c: MockCompany, id: string, now = nowIso()): Receipt {
+  const r = findReceipt(c, id);
+  const blocked = returnBlocker(r);
+  if (blocked) fail(409, blocked);
+  if (/fail/i.test(ebSettingsOf(c).posApiBaseUrl)) fail(502, 'PosAPI-д холбогдож чадсангүй');
+  r.status = 'returned';
+  r.returnedAt = now;
+  return r;
+}
+
+function retryReceiptIn(c: MockCompany, id: string, now = nowIso()): Receipt {
+  const r = findReceipt(c, id);
+  const blocked = retryBlocker(r);
+  if (blocked) fail(409, blocked);
+  applyPosResult(c, r, now);
+  return r;
 }
 
 function createAllocationIn(c: MockCompany, input: AllocationInput, createdAt = nowIso()): StoredAllocation {
@@ -2585,5 +2688,56 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     getAgingReport: (q) => run(() => agingIn(tenant().company, q)),
     getStatementOfAccount: (q) => run(() => statementIn(tenant().company, q)),
     getVatRegister: (q) => run(() => vatRegisterIn(tenant().company, q)),
+
+    /* e-barimt */
+    getEbarimtSettings: () => run(() => ebSettingsOf(tenant().company)),
+
+    updateEbarimtSettings: (input) =>
+      run(() => {
+        const company = writer(['owner', 'chief_accountant']);
+        const data = parse(EbarimtSettingsInput, input);
+        ebState(company).settings = { ...data, updatedAt: nowIso() };
+        return ebSettingsOf(company);
+      }, true),
+
+    listReceipts: (q) =>
+      run(() => {
+        const { company } = tenant();
+        const search = q.search?.trim().toLowerCase();
+        const items = ebState(company).receipts.filter(
+          (r) =>
+            (!q.status || r.status === q.status) &&
+            (!q.type || r.type === q.type) &&
+            (!q.sourceId || r.sourceId === q.sourceId) &&
+            (!q.from || r.createdAt.slice(0, 10) >= q.from) &&
+            (!q.to || r.createdAt.slice(0, 10) <= q.to) &&
+            (!search || [r.ddtd, r.sourceNumber, r.customerTin].some((v) => v?.toLowerCase().includes(search))),
+        );
+        return paginate(items, q.page, q.pageSize);
+      }),
+
+    getReceipt: (id) => run(() => findReceipt(tenant().company, id)),
+
+    issueReceipt: (input) => run(() => issueReceiptIn(writer(WRITERS), input), true),
+
+    returnReceipt: (id) => run(() => returnReceiptIn(writer(WRITERS), id), true),
+
+    retryReceipt: (id) => run(() => retryReceiptIn(writer(WRITERS), id), true),
+
+    getEbarimtStatus: () =>
+      run(() => {
+        const s = ebSettingsOf(tenant().company);
+        if (!s.enabled || /fail/i.test(s.posApiBaseUrl)) fail(502, `PosAPI-д холбогдож чадсангүй (${s.posApiBaseUrl})`);
+        const last = ebState(tenant().company).receipts.find((r) => r.issuedAt);
+        return { operatorName: 'Mock оператор', operatorTin: s.merchantTin, lastSentDate: last?.issuedAt ?? null, leftLotteries: 1000 };
+      }),
+
+    sendEbarimtData: () =>
+      run(() => {
+        const company = writer(WRITERS);
+        const s = ebSettingsOf(company);
+        if (!s.enabled || /fail/i.test(s.posApiBaseUrl)) fail(502, `PosAPI-д холбогдож чадсангүй (${s.posApiBaseUrl})`);
+        return { success: true, message: 'Өгөгдөл илгээгдлээ' };
+      }),
   };
 }

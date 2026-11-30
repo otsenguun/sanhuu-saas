@@ -1,4 +1,11 @@
 import type {
+  EbarimtSendDataResult,
+  EbarimtSettings,
+  EbarimtSettingsInput,
+  EbarimtStatus,
+  IssueReceiptInput,
+  Receipt,
+  ReceiptQuery,
   Account,
   AgingQuery,
   AgingReport,
@@ -98,6 +105,8 @@ export type PartnerListQuery = {
   page?: number;
   pageSize?: number;
 };
+
+export type ReceiptListQuery = Partial<Omit<ReceiptQuery, 'page' | 'pageSize'>> & { page?: number; pageSize?: number };
 
 export type CashDocumentListQuery = {
   cashBankAccountId?: string;
@@ -236,4 +245,20 @@ export interface ApiClient {
   getAgingReport(query: AgingQuery): Promise<AgingReport>;
   getStatementOfAccount(query: StatementQuery): Promise<StatementOfAccount>;
   getVatRegister(query: VatRegisterQuery): Promise<VatRegister>;
+
+  // e-barimt (ТЕГ PosAPI)
+  getEbarimtSettings(): Promise<EbarimtSettings>;
+  /** owner, chief_accountant */
+  updateEbarimtSettings(input: EbarimtSettingsInput): Promise<EbarimtSettings>;
+  listReceipts(query: ReceiptListQuery): Promise<Paginated<Receipt>>;
+  getReceipt(id: string): Promise<Receipt>;
+  /** Батлагдсан борлуулалтын нэхэмжлэхэд. PosAPI алдаа өгвөл ч 201 + status='failed' */
+  issueReceipt(input: IssueReceiptInput): Promise<Receipt>;
+  /** Зөвхөн issued */
+  returnReceipt(id: string): Promise<Receipt>;
+  /** Зөвхөн failed */
+  retryReceipt(id: string): Promise<Receipt>;
+  /** PosAPI хүрэхгүй бол 502 */
+  getEbarimtStatus(): Promise<EbarimtStatus>;
+  sendEbarimtData(): Promise<EbarimtSendDataResult>;
 }

@@ -25,6 +25,7 @@ import {
 import { Amount } from '@/components/ledger';
 import { InvoiceStatusBadge, PaymentStatusBadge } from '@/components/invoicing';
 import { invoiceListPath, isOverdue } from '@/lib/invoicing';
+import { InvoiceEbarimtCard } from './InvoiceEbarimtCard';
 import { CashDocStatusBadge } from '@/components/treasury';
 import { MoneyInput } from '@/components/MoneyInput';
 import { Button, Card, ConfirmDialog, ErrorAlert, Field, Input, LinkButton, Modal, PageHeader, PageLoader, Badge } from '@/components/ui';
@@ -650,6 +651,7 @@ function InvoiceDetailPage({ kind }: { kind: InvoiceKind }) {
             )}
           </Card>
         )}
+        {sales && inv.status !== 'draft' && <InvoiceEbarimtCard inv={inv} canEdit={canEdit} />}
       </div>
 
       {inv.status !== 'draft' && <InvoicePrint inv={inv} company={company} />}

@@ -161,6 +161,14 @@ export const router = createBrowserRouter([
                     path: '/settings/invoicing',
                     lazy: () => import('@/pages/invoicing/InvoicingSettingsPage').then((m) => ({ Component: m.InvoicingSettingsPage })),
                   },
+                  {
+                    path: '/settings/ebarimt',
+                    lazy: () => import('@/pages/ebarimt/EbarimtSettingsPage').then((m) => ({ Component: m.EbarimtSettingsPage })),
+                  },
+                  {
+                    path: '/ebarimt/receipts',
+                    lazy: () => import('@/pages/ebarimt/ReceiptsPage').then((m) => ({ Component: m.ReceiptsPage })),
+                  },
                   { path: '*', element: <NotFoundPage /> },
                 ],
               },

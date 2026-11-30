@@ -233,5 +233,16 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
     getAgingReport: (q) => request('GET', '/invoicing/reports/aging', { ...tenant, query: q }),
     getStatementOfAccount: (q) => request('GET', '/invoicing/reports/statement', { ...tenant, query: q }),
     getVatRegister: (q) => request('GET', '/invoicing/reports/vat-register', { ...tenant, query: q }),
+
+    // e-barimt
+    getEbarimtSettings: () => request('GET', '/ebarimt/settings', tenant),
+    updateEbarimtSettings: (input) => request('PUT', '/ebarimt/settings', { ...tenant, body: input }),
+    listReceipts: (q) => request('GET', '/ebarimt/receipts', { ...tenant, query: q }),
+    getReceipt: (id) => request('GET', `/ebarimt/receipts/${enc(id)}`, tenant),
+    issueReceipt: (input) => request('POST', '/ebarimt/receipts', { ...tenant, body: input }),
+    returnReceipt: (id) => request('POST', `/ebarimt/receipts/${enc(id)}/return`, tenant),
+    retryReceipt: (id) => request('POST', `/ebarimt/receipts/${enc(id)}/retry`, tenant),
+    getEbarimtStatus: () => request('GET', '/ebarimt/status', tenant),
+    sendEbarimtData: () => request('POST', '/ebarimt/send-data', tenant),
   };
 }

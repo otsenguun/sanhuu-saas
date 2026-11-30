@@ -58,7 +58,10 @@ const NAV: NavSection[] = [
   },
   {
     title: 'Борлуулалт',
-    items: [{ to: '/sales/invoices', label: 'Борлуулалтын нэхэмжлэх', icon: ReceiptText }],
+    items: [
+      { to: '/sales/invoices', label: 'Борлуулалтын нэхэмжлэх', icon: ReceiptText },
+      { to: '/ebarimt/receipts', label: 'e-barimt баримтууд', icon: Receipt },
+    ],
   },
   {
     title: 'Худалдан авалт',
@@ -92,6 +95,7 @@ const NAV: NavSection[] = [
     title: 'Тохиргоо',
     items: [
       { to: '/settings/invoicing', label: 'Борлуулалтын тохиргоо', icon: Settings2 },
+      { to: '/settings/ebarimt', label: 'e-barimt тохиргоо', icon: Settings2 },
       { to: '/settings/opening-balances', label: 'Эхний үлдэгдэл', icon: Coins },
       { to: '/settings/billing', label: 'Захиалга', icon: CreditCard },
     ],

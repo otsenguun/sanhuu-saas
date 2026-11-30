@@ -1,5 +1,7 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
+  EbarimtSettingsInput,
+  IssueReceiptInput,
   AgingQuery,
   AllocationInput,
   CancelInvoiceInput,
@@ -41,6 +43,7 @@ import type {
   JournalEntryListQuery,
   PartnerBalanceParams,
   PartnerListQuery,
+  ReceiptListQuery,
 } from './client';
 import { useSession } from '@/auth/session-context';
 
@@ -76,6 +79,9 @@ export const qk = {
   unallocated: (cid: string | null, q: UnallocatedPaymentsQuery) => ['tenant', cid, 'invoicing', 'unallocated', q] as const,
   aging: (cid: string | null, q: AgingQuery) => ['tenant', cid, 'invoicing', 'reports', 'aging', q] as const,
   statementOfAccount: (cid: string | null, q: StatementQuery) => ['tenant', cid, 'invoicing', 'reports', 'statement', q] as const,
+  ebarimtSettings: (cid: string | null) => ['tenant', cid, 'ebarimt', 'settings'] as const,
+  receipts: (cid: string | null, q: ReceiptListQuery) => ['tenant', cid, 'ebarimt', 'receipts', 'list', q] as const,
+  ebarimtStatus: (cid: string | null) => ['tenant', cid, 'ebarimt', 'status'] as const,
   vatRegister: (cid: string | null, q: VatRegisterQuery) => ['tenant', cid, 'invoicing', 'reports', 'vat-register', q] as const,
 };
 
@@ -669,5 +675,56 @@ export function useTaxRates(code = 'VAT') {
     queryFn: () => api.listTaxRates(code),
     enabled,
     staleTime: 10 * 60_000,
+  });
+}
+
+/* ---------------- e-barimt ---------------- */
+
+export function useEbarimtSettings() {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: qk.ebarimtSettings(cid), queryFn: () => api.getEbarimtSettings(), enabled });
+}
+
+export function useSaveEbarimtSettings() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: EbarimtSettingsInput) => api.updateEbarimtSettings(input), onSuccess: invalidate });
+}
+
+export function useReceipts(query: ReceiptListQuery, enabledQuery = true) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: qk.receipts(cid, query),
+    queryFn: () => api.listReceipts(query),
+    enabled: enabled && enabledQuery,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useIssueReceipt() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: IssueReceiptInput) => api.issueReceipt(input), onSuccess: invalidate });
+}
+
+export function useReturnReceipt() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (id: string) => api.returnReceipt(id), onSuccess: invalidate });
+}
+
+export function useRetryReceipt() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (id: string) => api.retryReceipt(id), onSuccess: invalidate });
+}
+
+export function useEbarimtStatus() {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: qk.ebarimtStatus(cid), queryFn: () => api.getEbarimtStatus(), enabled, retry: false });
+}
+
+export function useSendEbarimtData() {
+  const { cid } = useTenant();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.sendEbarimtData(),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.ebarimtStatus(cid) }),
   });
 }

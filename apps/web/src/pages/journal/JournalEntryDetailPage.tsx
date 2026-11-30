@@ -122,7 +122,7 @@ function ReverseDialog({ entry, open, onClose }: { entry: JournalEntry; open: bo
 const CASH_DOC_NUMBER = /^(КО|КЗ|БО|БЗ)-\d{4}-\d+$/;
 
 /** Касс, харилцахаас үүссэн бичилт: журналаас засахгүй, эх баримт руу нь чиглүүлнэ */
-const INVOICE_NUMBER = /(БН|ХН)-d{4}-d{6}/;
+const INVOICE_NUMBER = /(БН|ХН)-\d{4}-\d{6}/;
 
 /** Нэхэмжлэхээс үүссэн бичилт: нэхэмжлэхийн дугаарыг лавлагаа/утгаас таньж, нэхэмжлэх рүү холбоно */
 function InvoicingEntryNotice({ entry }: { entry: JournalEntry }) {
