@@ -9,6 +9,7 @@ import {
   type PosSendDataResult,
   TinLookupClient,
 } from './posapi.client';
+import { isPosApiUrlAllowed, POSAPI_URL_NOT_ALLOWED } from './url-policy';
 
 export const POSAPI_TIMEOUT_MS = 15_000;
 export const TIN_LOOKUP_TIMEOUT_MS = 5_000;
@@ -78,11 +79,15 @@ export class HttpPosApiClient extends PosApiClient {
   }
 
   private async call(cfg: PosApiConfig, method: string, path: string, body?: unknown): Promise<unknown> {
+    // Хуучин (allow-list-ээс өмнө хадгалсан) тохиргоог ч энд дахин шалгана
+    if (!isPosApiUrlAllowed(cfg.baseUrl)) throw new PosApiError(POSAPI_URL_NOT_ALLOWED, false);
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
     try {
       const res = await fetch(`${cfg.baseUrl.replace(/\/+$/, '')}${path}`, {
         method,
+        // Зөвшөөрөгдсөн host өөр (дотоод) хаяг руу redirect хийхээс сэргийлнэ
+        redirect: 'error',
         headers: { accept: 'application/json', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
         body: body !== undefined ? JSON.stringify(body) : undefined,
         signal: ctrl.signal,

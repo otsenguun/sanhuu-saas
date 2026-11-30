@@ -79,7 +79,24 @@ import type {
   UpdatePartnerInput,
   UpdateTransactionTemplateInput,
   EntryStatus,
+  AuditEntry,
+  AuditLogQuery,
+  CreateInvitationInput,
+  CreatedInvitation,
+  InvitationPreview,
+  LoginResponse,
+  MembersOverview,
+  MemberDto,
+  MfaCodeInput,
+  MfaDisableInput,
+  MfaLoginInput,
+  MfaRecoveryCodes,
+  MfaSetup,
+  MfaStatus,
+  CompanyRole,
 } from '@sanhuu/shared';
+
+export type AuditListQuery = Partial<Omit<AuditLogQuery, 'page' | 'pageSize'>> & { page?: number; pageSize?: number };
 
 export type JournalEntryListQuery = {
   from?: string;
@@ -126,7 +143,14 @@ export type CashDocumentListQuery = {
 export interface ApiClient {
   // Auth
   register(input: RegisterInput): Promise<AuthResponse>;
-  login(input: LoginInput): Promise<AuthResponse>;
+  /** 2FA идэвхтэй бол MfaChallenge (isMfaChallenge) */
+  login(input: LoginInput): Promise<LoginResponse>;
+  loginMfa(input: MfaLoginInput): Promise<AuthResponse>;
+  getMfaStatus(): Promise<MfaStatus>;
+  setupMfa(): Promise<MfaSetup>;
+  enableMfa(input: MfaCodeInput): Promise<MfaRecoveryCodes>;
+  disableMfa(input: MfaDisableInput): Promise<void>;
+  regenerateRecoveryCodes(input: MfaCodeInput): Promise<MfaRecoveryCodes>;
   /** Refresh cookie-гоор шинэ access token авна */
   refresh(): Promise<AuthResponse>;
   logout(): Promise<void>;
@@ -261,4 +285,16 @@ export interface ApiClient {
   /** PosAPI хүрэхгүй бол 502 */
   getEbarimtStatus(): Promise<EbarimtStatus>;
   sendEbarimtData(): Promise<EbarimtSendDataResult>;
+
+  // Members & invitations
+  listMembers(): Promise<MembersOverview>;
+  createInvitation(input: CreateInvitationInput): Promise<CreatedInvitation>;
+  revokeInvitation(id: string): Promise<void>;
+  updateMemberRole(userId: string, role: CompanyRole): Promise<MemberDto>;
+  removeMember(userId: string): Promise<void>;
+  getInvitationPreview(token: string): Promise<InvitationPreview>;
+  acceptInvitation(token: string): Promise<CompanySummary>;
+
+  // Audit log
+  listAuditLog(query: AuditListQuery): Promise<Paginated<AuditEntry>>;
 }

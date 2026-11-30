@@ -1,12 +1,15 @@
 import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common';
 import {
   LoginInput,
+  MfaLoginInput,
+  type LoginResponse,
   REFRESH_COOKIE,
   RegisterInput,
   type AuthResponse,
   type MeResponse,
 } from '@sanhuu/shared';
 import type { CookieOptions, Request, Response } from 'express';
+import { AuditService } from '../audit/audit.service';
 import { ZodPipe } from '../../common/zod.pipe';
 import { isProduction } from '../platform.config';
 import { AuthService, type AuthResult } from './auth.service';
@@ -48,9 +51,22 @@ export class AuthController {
   @HttpCode(200)
   async login(
     @Body(new ZodPipe(LoginInput)) body: LoginInput,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<LoginResponse> {
+    const result = await this.auth.login(body, AuditService.requestInfo(req));
+    if ('mfaRequired' in result) return result; // cookie тавихгүй
+    return this.respond(res, result);
+  }
+
+  @Post('login/mfa')
+  @HttpCode(200)
+  async loginMfa(
+    @Body(new ZodPipe(MfaLoginInput)) body: MfaLoginInput,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthResponse> {
-    return this.respond(res, await this.auth.login(body));
+    return this.respond(res, await this.auth.loginMfa(body, AuditService.requestInfo(req)));
   }
 
   @Post('refresh')

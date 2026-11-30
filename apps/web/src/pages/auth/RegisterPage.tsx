@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -15,6 +15,7 @@ const RegisterForm = RegisterInput.extend({ confirmPassword: z.string() }).refin
 type RegisterForm = z.infer<typeof RegisterForm>;
 
 export function RegisterPage() {
+  const location = useLocation();
   const { register: registerUser } = useSession();
   const [error, setError] = useState<unknown>(null);
   const {
@@ -43,7 +44,7 @@ export function RegisterPage() {
       footer={
         <>
           Бүртгэлтэй юу?{' '}
-          <Link to="/login" className="font-medium text-blue-700 hover:underline">
+          <Link to="/login" state={location.state} className="font-medium text-blue-700 hover:underline">
             Нэвтрэх
           </Link>
         </>

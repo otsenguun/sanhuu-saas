@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { LoginInput, RegisterInput, UserDto } from '@sanhuu/shared';
+import type { LoginInput, MfaChallenge, MfaLoginInput, RegisterInput, UserDto } from '@sanhuu/shared';
 
 export type SessionStatus = 'loading' | 'authenticated' | 'anonymous';
 
@@ -9,7 +9,9 @@ export type SessionValue = {
   /** Сонгосон компанийн id (localStorage-д хадгалагдана). Гишүүн эсэхийг useCurrentCompany шалгана. */
   companyId: string | null;
   selectCompany: (id: string | null) => void;
-  login: (input: LoginInput) => Promise<void>;
+  /** 2FA идэвхтэй бол MfaChallenge буцаана (нэвтрэлт дуусаагүй) */
+  login: (input: LoginInput) => Promise<MfaChallenge | null>;
+  loginMfa: (input: MfaLoginInput) => Promise<void>;
   register: (input: RegisterInput) => Promise<void>;
   logout: () => Promise<void>;
 };

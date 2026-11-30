@@ -24,3 +24,9 @@ export const canWriteInvoicing = (role: CompanyRole | undefined): boolean =>
 
 /** Борлуулалтын тохиргоо (авлага, өглөг, НӨАТ-ын данс) */
 export const canManageInvoicingSettings = (role: CompanyRole | undefined): boolean => role === 'owner' || role === 'chief_accountant';
+
+/** Гишүүд, урилга, үйлдлийн түүх харах */
+export const canViewMembers = (role: CompanyRole | undefined): boolean => role === 'owner' || role === 'chief_accountant';
+export const canViewAuditLog = canViewMembers;
+/** Гишүүн урих, эрх өөрчлөх, хасах */
+export const canManageMembers = (role: CompanyRole | undefined): boolean => role === 'owner';

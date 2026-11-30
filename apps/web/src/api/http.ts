@@ -1,4 +1,4 @@
-import { COMPANY_HEADER, InvoiceKindPath, type AuthResponse } from '@sanhuu/shared';
+import { COMPANY_HEADER, InvoiceKindPath, isMfaChallenge, type AuthResponse, type LoginResponse } from '@sanhuu/shared';
 import type { ApiClient } from './client';
 import { ApiRequestError, createApiError, defaultMessageForStatus, isPaymentRequired } from './errors';
 import { companyStore, sessionEvents, subscriptionEvents, tokenStore } from './session';
@@ -117,10 +117,20 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
       return data;
     },
     async login(input) {
-      const data = await request<AuthResponse>('POST', '/auth/login', { body: input, retryOn401: false });
+      const data = await request<LoginResponse>('POST', '/auth/login', { body: input, retryOn401: false });
+      if (!isMfaChallenge(data)) tokenStore.set(data.accessToken);
+      return data;
+    },
+    async loginMfa(input) {
+      const data = await request<AuthResponse>('POST', '/auth/login/mfa', { body: input, retryOn401: false });
       tokenStore.set(data.accessToken);
       return data;
     },
+    getMfaStatus: () => request('GET', '/auth/mfa'),
+    setupMfa: () => request('POST', '/auth/mfa/setup'),
+    enableMfa: (input) => request('POST', '/auth/mfa/enable', { body: input, retryOn401: false }),
+    disableMfa: (input) => request('POST', '/auth/mfa/disable', { body: input, retryOn401: false }),
+    regenerateRecoveryCodes: (input) => request('POST', '/auth/mfa/recovery-codes', { body: input, retryOn401: false }),
     refresh: () => refreshOnce(),
     async logout() {
       try {
@@ -244,5 +254,17 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
     retryReceipt: (id) => request('POST', `/ebarimt/receipts/${enc(id)}/retry`, tenant),
     getEbarimtStatus: () => request('GET', '/ebarimt/status', tenant),
     sendEbarimtData: () => request('POST', '/ebarimt/send-data', tenant),
+
+    // Members & invitations
+    listMembers: () => request('GET', '/members', tenant),
+    createInvitation: (input) => request('POST', '/members/invitations', { ...tenant, body: input }),
+    revokeInvitation: (id) => request('DELETE', `/members/invitations/${enc(id)}`, tenant),
+    updateMemberRole: (userId, role) => request('PATCH', `/members/${enc(userId)}`, { ...tenant, body: { role } }),
+    removeMember: (userId) => request('DELETE', `/members/${enc(userId)}`, tenant),
+    getInvitationPreview: (token) => request('GET', `/invitations/${enc(token)}`),
+    acceptInvitation: (token) => request('POST', `/invitations/${enc(token)}/accept`),
+
+    // Audit log
+    listAuditLog: (q) => request('GET', '/audit-log', { ...tenant, query: q }),
   };
 }

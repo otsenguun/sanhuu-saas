@@ -17,6 +17,10 @@ import type {
   CancelCashDocumentInput,
   CashDocumentInput,
   CompanySummary,
+  CompanyRole,
+  CreateInvitationInput,
+  MfaCodeInput,
+  MfaDisableInput,
   CreateAccountInput,
   CreateCashBankAccountInput,
   CreateCompanyInput,
@@ -34,6 +38,7 @@ import type {
 } from '@sanhuu/shared';
 import { api } from './index';
 import type {
+  AuditListQuery,
   AllocationListQuery,
   InvoiceInput,
   InvoiceListQuery,
@@ -82,6 +87,10 @@ export const qk = {
   ebarimtSettings: (cid: string | null) => ['tenant', cid, 'ebarimt', 'settings'] as const,
   receipts: (cid: string | null, q: ReceiptListQuery) => ['tenant', cid, 'ebarimt', 'receipts', 'list', q] as const,
   ebarimtStatus: (cid: string | null) => ['tenant', cid, 'ebarimt', 'status'] as const,
+  members: (cid: string | null) => ['tenant', cid, 'members'] as const,
+  audit: (cid: string | null, q: AuditListQuery) => ['tenant', cid, 'audit', q] as const,
+  mfaStatus: () => ['mfa', 'status'] as const,
+  invitation: (token: string) => ['invitation', token] as const,
   vatRegister: (cid: string | null, q: VatRegisterQuery) => ['tenant', cid, 'invoicing', 'reports', 'vat-register', q] as const,
 };
 
@@ -727,4 +736,88 @@ export function useSendEbarimtData() {
     mutationFn: () => api.sendEbarimtData(),
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.ebarimtStatus(cid) }),
   });
+}
+
+/* ---------------- 2FA ---------------- */
+
+export function useMfaStatus() {
+  const { status } = useSession();
+  return useQuery({ queryKey: qk.mfaStatus(), queryFn: () => api.getMfaStatus(), enabled: status === 'authenticated' });
+}
+
+export function useSetupMfa() {
+  return useMutation({ mutationFn: () => api.setupMfa() });
+}
+
+export function useEnableMfa() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: MfaCodeInput) => api.enableMfa(input),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.mfaStatus() }),
+  });
+}
+
+export function useDisableMfa() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: MfaDisableInput) => api.disableMfa(input),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.mfaStatus() }),
+  });
+}
+
+export function useRegenerateRecoveryCodes() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: MfaCodeInput) => api.regenerateRecoveryCodes(input),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.mfaStatus() }),
+  });
+}
+
+/* ---------------- Гишүүд, урилга ---------------- */
+
+export function useMembers(enabledFlag = true) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: qk.members(cid), queryFn: () => api.listMembers(), enabled: enabled && enabledFlag });
+}
+
+function useMembersMutation<TVars, TData>(fn: (v: TVars) => Promise<TData>) {
+  const qc = useQueryClient();
+  const { cid } = useTenant();
+  return useMutation({ mutationFn: fn, onSuccess: () => qc.invalidateQueries({ queryKey: qk.members(cid) }) });
+}
+
+export const useCreateInvitation = () => useMembersMutation((input: CreateInvitationInput) => api.createInvitation(input));
+export const useRevokeInvitation = () => useMembersMutation((id: string) => api.revokeInvitation(id));
+export const useUpdateMemberRole = () =>
+  useMembersMutation((v: { userId: string; role: CompanyRole }) => api.updateMemberRole(v.userId, v.role));
+export const useRemoveMember = () => useMembersMutation((userId: string) => api.removeMember(userId));
+
+export function useInvitationPreview(token: string | undefined) {
+  const { status } = useSession();
+  return useQuery({
+    queryKey: qk.invitation(token ?? ''),
+    queryFn: () => api.getInvitationPreview(token!),
+    enabled: status === 'authenticated' && !!token,
+    retry: false,
+  });
+}
+
+/** Урилга хүлээн авна: компанийн жагсаалтыг шинэчилж, тухайн компанийг сонгоно */
+export function useAcceptInvitation() {
+  const qc = useQueryClient();
+  const { user, selectCompany } = useSession();
+  return useMutation({
+    mutationFn: (token: string) => api.acceptInvitation(token),
+    onSuccess: async (company) => {
+      await qc.invalidateQueries({ queryKey: qk.companies(user?.id) });
+      selectCompany(company.id);
+    },
+  });
+}
+
+/* ---------------- Үйлдлийн түүх ---------------- */
+
+export function useAuditLog(q: AuditListQuery) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: qk.audit(cid, q), queryFn: () => api.listAuditLog(q), enabled, placeholderData: keepPreviousData });
 }

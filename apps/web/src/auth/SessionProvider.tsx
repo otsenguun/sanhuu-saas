@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { LoginInput, MeResponse, RegisterInput, UserDto } from '@sanhuu/shared';
+import { isMfaChallenge, type LoginInput, type MeResponse, type MfaChallenge, type MfaLoginInput, type RegisterInput, type UserDto } from '@sanhuu/shared';
 import { api } from '@/api';
 import { companyStore, sessionEvents, tokenStore } from '@/api/session';
 import { qk } from '@/api/hooks';
@@ -67,8 +67,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   const login = useCallback(
-    async (input: LoginInput) => {
+    async (input: LoginInput): Promise<MfaChallenge | null> => {
       const res = await api.login(input);
+      if (isMfaChallenge(res)) return res;
+      queryClient.clear();
+      setUser(res.user);
+      setStatus('authenticated');
+      return null;
+    },
+    [queryClient],
+  );
+
+  const loginMfa = useCallback(
+    async (input: MfaLoginInput) => {
+      const res = await api.loginMfa(input);
       queryClient.clear();
       setUser(res.user);
       setStatus('authenticated');
@@ -99,8 +111,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   const value = useMemo<SessionValue>(
-    () => ({ status, user, companyId, selectCompany, login, register, logout }),
-    [status, user, companyId, selectCompany, login, register, logout],
+    () => ({ status, user, companyId, selectCompany, login, loginMfa, register, logout }),
+    [status, user, companyId, selectCompany, login, loginMfa, register, logout],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

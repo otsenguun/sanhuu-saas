@@ -3,9 +3,11 @@ import { APP_INTERCEPTOR } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { AuditController } from './audit/audit.controller';
 import { AuditInterceptor } from './audit/audit.interceptor';
+import { AuditQueryService } from './audit/audit-query.service';
 import { AuditService } from './audit/audit.service';
 import { AuthController } from './auth/auth.controller';
 import { AuthService } from './auth/auth.service';
+import { MfaController } from './auth/mfa.controller';
 import { MfaService } from './auth/mfa.service';
 import { RefreshTokenService } from './auth/refresh-token.service';
 import { AuthGuard, CompanyGuard } from './auth/tenant';
@@ -36,7 +38,7 @@ import { accessTokenSecret, accessTokenTtl } from './platform.config';
       }),
     }),
   ],
-  controllers: [AuthController, CompaniesController, MembersController, InvitationsController, AuditController],
+  controllers: [AuthController, MfaController, CompaniesController, MembersController, InvitationsController, AuditController],
   providers: [
     AuthGuard,
     CompanyGuard,
@@ -49,6 +51,7 @@ import { accessTokenSecret, accessTokenTtl } from './platform.config';
     { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
     // --- members/audit агент (шинэ provider-оо зөвхөн энд нэмнэ) ---
     MembersService,
+    AuditQueryService,
     // --- mfa агент (шинэ provider-оо зөвхөн энд нэмнэ) ---
     MfaService,
   ],

@@ -1,5 +1,15 @@
 import Decimal from 'decimal.js';
 import {
+  AuditAction,
+  CreateInvitationInput,
+  MfaCodeInput,
+  MfaDisableInput,
+  MfaLoginInput,
+  UpdateMemberInput,
+  type AuditEntry,
+  type InvitationDto,
+  type MemberDto,
+  type MembersOverview,
   AccountTypeLabel,
   AgingQuery,
   AllocationInput,
@@ -106,6 +116,14 @@ import {
   formatCashDocNumber,
   type CashBookSourceLine,
 } from './treasury-logic';
+import {
+  checkMfaCode,
+  generateInviteToken,
+  generateMfaSecret,
+  generateRecoveryCodes,
+  inviteExpiry,
+  seatLimitReached,
+} from './iam-logic';
 import {
   DAY_MS,
   MOCK_PLANS,
@@ -295,7 +313,11 @@ type MockCompany = {
   isVatPayer: boolean;
   fiscalYearStartMonth: number;
   startYear: number;
-  members: { userId: string; role: CompanyRole }[];
+  members: { userId: string; role: CompanyRole; joinedAt?: string }[];
+  /** Урилгууд (хуучин өгөгдөлд байхгүй) */
+  invitations?: MockInvitation[];
+  /** Үйлдлийн түүх, шинэ нь эхэндээ (хуучин өгөгдөлд байхгүй) */
+  audit?: AuditEntry[];
   accounts: Account[];
   periods: FiscalPeriod[];
   entries: StoredEntry[];
@@ -321,7 +343,11 @@ type MockCompany = {
   ebarimt?: EbarimtState;
 };
 
-type MockUser = { id: string; email: string; fullName: string; password: string };
+type MockInvitation = InvitationDto & { token: string; status: 'pending' | 'accepted' | 'revoked' };
+
+type MockMfa = { secret: string; enabled: boolean; enabledAt: string | null; recoveryCodes: string[] };
+
+type MockUser = { id: string; email: string; fullName: string; password: string; mfa?: MockMfa };
 
 export type MockDb = {
   version: 3;
@@ -1908,6 +1934,11 @@ export type MockApiOptions = {
   payDelayMs?: number;
 };
 
+const pendingInvitations = (c: MockCompany, now: Date): MockInvitation[] =>
+  (c.invitations ?? []).filter((i) => i.status === 'pending' && new Date(i.expiresAt) > now);
+
+const publicInvitation = ({ token: _t, status: _s, ...rest }: MockInvitation): InvitationDto => rest;
+
 export function createMockApi(options: MockApiOptions = {}): ApiClient {
   const [minMs, maxMs] = options.latency ?? [120, 380];
   const persist = options.persist ?? true;
@@ -1935,6 +1966,45 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     tokenStore.set(token);
     safeStorage.set(SESSION_KEY, u.id);
     return { accessToken: token, user: userDto(u) };
+  };
+
+  /** mfaToken -> userId (mock: хугацаа дуусдаггүй) */
+  const mfaTokens = new Map<string, string>();
+  const mfaFailures = new Map<string, number>();
+
+  const pushAudit = (c: MockCompany | null, user: MockUser | null, action: string, extra: Partial<AuditEntry> = {}) => {
+    if (!c) return;
+    const list = (c.audit ??= []);
+    list.unshift({
+      id: uid(),
+      at: clock().toISOString(),
+      userId: user?.id ?? null,
+      userName: user?.fullName ?? null,
+      userEmail: user?.email ?? null,
+      action,
+      method: null,
+      path: null,
+      entityId: null,
+      statusCode: null,
+      ip: '127.0.0.1',
+      meta: null,
+      ...extra,
+    });
+    if (list.length > 500) list.length = 500;
+  };
+  /** Хэрэглэгчийн бүх компанид (company_id-тай түүх) */
+  const auditUser = (user: MockUser, action: string) => {
+    for (const c of db.companies) if (c.members.some((m) => m.userId === user.id)) pushAudit(c, user, action);
+  };
+
+  const findInvitation = (token: string): { company: MockCompany; inv: MockInvitation } => {
+    for (const company of db.companies) {
+      const inv = company.invitations?.find((i) => i.token === token);
+      if (!inv) continue;
+      if (inv.status !== 'pending' || new Date(inv.expiresAt) <= clock()) fail(410, 'Урилгын хугацаа дууссан, цуцлагдсан эсвэл аль хэдийн ашиглагдсан байна');
+      return { company, inv };
+    }
+    return fail(404, 'Урилга олдсонгүй');
   };
 
   const currentUser = (): MockUser => {
@@ -2027,8 +2097,86 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         const email = data.email.trim().toLowerCase();
         const user = db.users.find((u) => u.email === email && u.password === data.password);
         if (!user) fail(401, 'Имэйл эсвэл нууц үг буруу байна');
+        if (user.mfa?.enabled) {
+          const mfaToken = `mfa.${uid()}`;
+          mfaTokens.set(mfaToken, user.id);
+          return { mfaRequired: true as const, mfaToken };
+        }
+        auditUser(user, AuditAction.loginSuccess);
         return issueToken(user);
+      }, true),
+
+    loginMfa: (input) =>
+      run(() => {
+        const data = parse(MfaLoginInput, input);
+        const userId = mfaTokens.get(data.mfaToken);
+        const user = userId ? db.users.find((u) => u.id === userId) : undefined;
+        if (!user?.mfa?.enabled) fail(401, 'Баталгаажуулалтын хугацаа дууссан. Дахин нэвтэрнэ үү.');
+        if ((mfaFailures.get(user.id) ?? 0) >= 5) fail(429, 'Олон удаа буруу код оруулсан тул түр хаагдлаа. 15 минутын дараа дахин оролдоно уу.');
+        const res = checkMfaCode(data.code, user.mfa.recoveryCodes);
+        if (!res.ok) {
+          mfaFailures.set(user.id, (mfaFailures.get(user.id) ?? 0) + 1);
+          auditUser(user, AuditAction.mfaChallengeFailed);
+          save();
+          fail(401, 'Баталгаажуулах код буруу байна');
+        }
+        mfaFailures.delete(user.id);
+        mfaTokens.delete(data.mfaToken);
+        user.mfa.recoveryCodes = res.remaining;
+        if (res.recoveryUsed) auditUser(user, AuditAction.mfaRecoveryCodeUsed);
+        auditUser(user, AuditAction.loginSuccess);
+        return issueToken(user);
+      }, true),
+
+    getMfaStatus: () =>
+      run(() => {
+        const m = currentUser().mfa;
+        return { enabled: !!m?.enabled, enabledAt: m?.enabled ? m.enabledAt : null, recoveryCodesRemaining: m?.enabled ? m.recoveryCodes.length : 0 };
       }),
+
+    setupMfa: () =>
+      run(() => {
+        const user = currentUser();
+        if (user.mfa?.enabled) fail(409, '2FA аль хэдийн идэвхтэй байна');
+        const secret = generateMfaSecret();
+        user.mfa = { secret, enabled: false, enabledAt: null, recoveryCodes: [] };
+        return { secret, otpauthUrl: `otpauth://totp/Sanhuu:${encodeURIComponent(user.email)}?secret=${secret}&issuer=Sanhuu` };
+      }, true),
+
+    enableMfa: (input) =>
+      run(() => {
+        const user = currentUser();
+        const data = parse(MfaCodeInput, input);
+        if (!user.mfa || user.mfa.enabled) fail(409, '2FA тохируулаагүй байна эсвэл аль хэдийн идэвхтэй');
+        if (!/^\d{6}$/.test(data.code)) fail(401, 'Баталгаажуулах код буруу байна');
+        user.mfa.enabled = true;
+        user.mfa.enabledAt = clock().toISOString();
+        user.mfa.recoveryCodes = generateRecoveryCodes();
+        auditUser(user, AuditAction.mfaEnabled);
+        return { recoveryCodes: [...user.mfa.recoveryCodes] };
+      }, true),
+
+    disableMfa: (input) =>
+      run(() => {
+        const user = currentUser();
+        const data = parse(MfaDisableInput, input);
+        if (!user.mfa?.enabled) fail(409, '2FA идэвхгүй байна');
+        if (user.password !== data.password) fail(401, 'Нууц үг буруу байна');
+        if (!checkMfaCode(data.code, user.mfa.recoveryCodes).ok) fail(401, 'Баталгаажуулах код буруу байна');
+        delete user.mfa;
+        auditUser(user, AuditAction.mfaDisabled);
+      }, true),
+
+    regenerateRecoveryCodes: (input) =>
+      run(() => {
+        const user = currentUser();
+        const data = parse(MfaCodeInput, input);
+        if (!user.mfa?.enabled) fail(409, '2FA идэвхгүй байна');
+        if (!checkMfaCode(data.code, user.mfa.recoveryCodes).ok) fail(401, 'Баталгаажуулах код буруу байна');
+        user.mfa.recoveryCodes = generateRecoveryCodes();
+        auditUser(user, AuditAction.mfaRecoveryCodesRegenerated);
+        return { recoveryCodes: [...user.mfa.recoveryCodes] };
+      }, true),
 
     refresh: () =>
       run(() => {
@@ -2049,7 +2197,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     me: () =>
       run(() => {
         const user = currentUser();
-        return { user: userDto(user), companies: myCompanies(user) };
+        return { user: userDto(user), companies: myCompanies(user), mfaEnabled: !!user.mfa?.enabled };
       }),
 
     /* Companies */
@@ -2738,6 +2886,133 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         const s = ebSettingsOf(company);
         if (!s.enabled || /fail/i.test(s.posApiBaseUrl)) fail(502, `PosAPI-д холбогдож чадсангүй (${s.posApiBaseUrl})`);
         return { success: true, message: 'Өгөгдөл илгээгдлээ' };
+      }),
+
+    /* Members & invitations */
+    listMembers: () =>
+      run(() => {
+        const company = member(['owner', 'chief_accountant']);
+        const now = clock();
+        const members: MemberDto[] = company.members.map((m) => {
+          const u = db.users.find((x) => x.id === m.userId)!;
+          return { userId: u.id, email: u.email, fullName: u.fullName, role: m.role, joinedAt: m.joinedAt ?? now.toISOString() };
+        });
+        const invitations: InvitationDto[] = pendingInvitations(company, now).map(publicInvitation);
+        const overview: MembersOverview = {
+          members,
+          invitations,
+          seatLimit: company.subscription?.plan.maxUsers ?? null,
+          seatsUsed: members.length + invitations.length,
+        };
+        return overview;
+      }),
+
+    createInvitation: (input) =>
+      run(() => {
+        const company = member(['owner']);
+        const user = currentUser();
+        const data = parse(CreateInvitationInput, input);
+        const email = data.email.trim().toLowerCase();
+        if (company.members.some((m) => db.users.find((u) => u.id === m.userId)?.email === email))
+          fail(409, 'Энэ хэрэглэгч аль хэдийн компанийн гишүүн байна');
+        const now = clock();
+        const pending = pendingInvitations(company, now);
+        if (pending.some((i) => i.email === email)) fail(409, 'Энэ имэйлд хүчинтэй урилга аль хэдийн илгээгдсэн байна');
+        const limit = company.subscription?.plan.maxUsers ?? null;
+        if (seatLimitReached(company.members.length + pending.length, limit))
+          fail(409, `Багцын хэрэглэгчийн хязгаар (${limit}) хүрсэн байна. Багцаа ахиулна уу.`);
+        const inv: MockInvitation = {
+          id: uid(),
+          email,
+          role: data.role,
+          invitedByName: user.fullName,
+          createdAt: now.toISOString(),
+          expiresAt: inviteExpiry(now),
+          token: generateInviteToken(),
+          status: 'pending',
+        };
+        (company.invitations ??= []).push(inv);
+        pushAudit(company, user, 'POST /api/members/invitations', { method: 'POST', path: '/api/members/invitations', entityId: inv.id, statusCode: 201, meta: { role: inv.role } });
+        return { invitation: publicInvitation(inv), token: inv.token };
+      }, true),
+
+    revokeInvitation: (id) =>
+      run(() => {
+        const company = member(['owner']);
+        const inv = pendingInvitations(company, clock()).find((i) => i.id === id);
+        if (!inv) fail(404, 'Урилга олдсонгүй');
+        inv.status = 'revoked';
+        pushAudit(company, currentUser(), 'DELETE /api/members/invitations/:id', { method: 'DELETE', path: `/api/members/invitations/${id}`, entityId: id, statusCode: 204 });
+      }, true),
+
+    updateMemberRole: (userId, role) =>
+      run(() => {
+        const company = member(['owner']);
+        const data = parse(UpdateMemberInput, { role });
+        const m = company.members.find((x) => x.userId === userId);
+        if (!m) fail(404, 'Гишүүн олдсонгүй');
+        if (m.role === 'owner' && data.role !== 'owner' && company.members.filter((x) => x.role === 'owner').length <= 1)
+          fail(409, 'Компанид наад зах нь нэг эзэмшигч байх ёстой');
+        m.role = data.role;
+        pushAudit(company, currentUser(), 'PATCH /api/members/:userId', { method: 'PATCH', path: `/api/members/${userId}`, entityId: userId, statusCode: 200, meta: { role: data.role } });
+        const u = db.users.find((x) => x.id === userId)!;
+        return { userId, email: u.email, fullName: u.fullName, role: m.role, joinedAt: m.joinedAt ?? clock().toISOString() };
+      }, true),
+
+    removeMember: (userId) =>
+      run(() => {
+        const me = currentUser();
+        const { company, role } = tenant();
+        if (userId !== me.id) requireRole(role, ['owner']);
+        const m = company.members.find((x) => x.userId === userId);
+        if (!m) fail(404, 'Гишүүн олдсонгүй');
+        if (m.role === 'owner' && company.members.filter((x) => x.role === 'owner').length <= 1)
+          fail(409, 'Сүүлийн эзэмшигчийг хасах боломжгүй');
+        company.members = company.members.filter((x) => x.userId !== userId);
+        pushAudit(company, me, 'DELETE /api/members/:userId', { method: 'DELETE', path: `/api/members/${userId}`, entityId: userId, statusCode: 204 });
+      }, true),
+
+    getInvitationPreview: (token) =>
+      run(() => {
+        const user = currentUser();
+        const { company, inv } = findInvitation(token);
+        return {
+          companyName: company.name,
+          email: inv.email,
+          role: inv.role,
+          invitedByName: inv.invitedByName,
+          expiresAt: inv.expiresAt,
+          emailMatches: inv.email === user.email,
+        };
+      }),
+
+    acceptInvitation: (token) =>
+      run(() => {
+        const user = currentUser();
+        const { company, inv } = findInvitation(token);
+        if (inv.email !== user.email) fail(403, `Энэ урилга ${inv.email} хаягт зориулагдсан байна`);
+        if (!company.members.some((m) => m.userId === user.id)) company.members.push({ userId: user.id, role: inv.role, joinedAt: clock().toISOString() });
+        inv.status = 'accepted';
+        pushAudit(company, user, AuditAction.invitationAccepted, { meta: { role: inv.role } });
+        return summaryFor(company, user.id);
+      }, true),
+
+    /* Audit log */
+    listAuditLog: (q) =>
+      run(() => {
+        const company = member(['owner', 'chief_accountant']);
+        const search = q.search?.trim().toLowerCase();
+        // Улаанбаатарын өдрөөр (UTC+8) шүүнэ
+        const ubDay = (iso: string) => new Date(new Date(iso).getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
+        const items = (company.audit ?? []).filter(
+          (e) =>
+            (!q.from || ubDay(e.at) >= q.from) &&
+            (!q.to || ubDay(e.at) <= q.to) &&
+            (!q.userId || e.userId === q.userId) &&
+            (!q.method || e.method === q.method) &&
+            (!search || e.action.toLowerCase().includes(search) || (e.path ?? '').toLowerCase().includes(search)),
+        );
+        return paginate(items, q.page, q.pageSize);
       }),
   };
 }

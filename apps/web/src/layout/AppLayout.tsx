@@ -17,6 +17,9 @@ import {
   FileStack,
   Landmark,
   Link2,
+  History,
+  ShieldCheck,
+  UserCog,
   Coins,
   FileText,
   HandCoins,
@@ -29,16 +32,17 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
-import { CompanyRoleLabel } from '@sanhuu/shared';
+import { CompanyRoleLabel, type CompanyRole } from '@sanhuu/shared';
 import { useCompanies, useCurrentCompany } from '@/api/hooks';
 import { isMockApi } from '@/api';
 import { useSession } from '@/auth/session-context';
 import { cn } from '@/lib/cn';
+import { canViewAuditLog, canViewMembers } from '@/lib/permissions';
 import { Badge } from '@/components/ui';
 import { SubscriptionBadge, SubscriptionNotice } from '@/components/subscription';
 import { Logo } from './Logo';
 
-type NavItem = { to: string; label: string; icon: ComponentType<{ className?: string }>; end?: boolean };
+type NavItem = { to: string; label: string; icon: ComponentType<{ className?: string }>; end?: boolean; visible?: (role: CompanyRole | undefined) => boolean };
 type NavSection = { title?: string; items: NavItem[] };
 
 const NAV: NavSection[] = [
@@ -98,18 +102,22 @@ const NAV: NavSection[] = [
       { to: '/settings/ebarimt', label: 'e-barimt тохиргоо', icon: Settings2 },
       { to: '/settings/opening-balances', label: 'Эхний үлдэгдэл', icon: Coins },
       { to: '/settings/billing', label: 'Захиалга', icon: CreditCard },
+      { to: '/settings/members', label: 'Гишүүд', icon: UserCog, visible: canViewMembers },
+      { to: '/audit-log', label: 'Үйлдлийн түүх', icon: History, visible: canViewAuditLog },
     ],
   },
 ];
 
 function Sidebar() {
+  const { company } = useCurrentCompany();
+  const sections = NAV.map((s) => ({ ...s, items: s.items.filter((i) => !i.visible || i.visible(company?.role)) })).filter((s) => s.items.length > 0);
   return (
     <aside className="flex w-56 shrink-0 flex-col bg-slate-900 text-slate-300 print:hidden">
       <div className="flex h-14 items-center border-b border-slate-800 px-4">
         <Logo dark />
       </div>
       <nav className="flex-1 overflow-y-auto px-2 py-3">
-        {NAV.map((section, i) => (
+        {sections.map((section, i) => (
           <div key={i} className="mb-4">
             {section.title && (
               <div className="mb-1 px-2 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">{section.title}</div>
@@ -234,6 +242,14 @@ export function UserMenu() {
         <div className="text-sm font-medium text-slate-800">{user?.fullName}</div>
         <div className="text-xs text-slate-500">{user?.email}</div>
       </div>
+      <Link
+        to="/account/security"
+        className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+        title="Аюулгүй байдал (2FA)"
+      >
+        <ShieldCheck className="size-4" />
+        <span className="hidden lg:inline">Аюулгүй байдал</span>
+      </Link>
       <button
         type="button"
         onClick={async () => {

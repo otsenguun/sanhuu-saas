@@ -25,3 +25,10 @@ export function refreshTtlDays(): number {
 export function isProduction(): boolean {
   return process.env.NODE_ENV === 'production';
 }
+
+/** MFA_ENCRYPTION_KEY (2FA нууцын шифрлэлтийн түлхүүр). Production-д заавал. */
+export function mfaEncryptionKeyRaw(): string | undefined {
+  const raw = process.env.MFA_ENCRYPTION_KEY;
+  if (!raw && isProduction()) throw new Error('MFA_ENCRYPTION_KEY env production-д заавал тохируулах ёстой');
+  return raw || undefined;
+}

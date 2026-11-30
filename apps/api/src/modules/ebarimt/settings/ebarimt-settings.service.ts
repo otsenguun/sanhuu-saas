@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { isPosApiUrlAllowed, POSAPI_URL_NOT_ALLOWED } from '../posapi/url-policy';
 import type { EbarimtSettings, EbarimtSettingsInput } from '@sanhuu/shared';
 import { eq } from 'drizzle-orm';
 import { DbService, type Tx } from '../../../db/db.service';
@@ -43,6 +44,7 @@ export class EbarimtSettingsService {
   }
 
   update(companyId: string, input: EbarimtSettingsInput): Promise<EbarimtSettings> {
+    if (!isPosApiUrlAllowed(input.posApiBaseUrl)) throw new BadRequestException(POSAPI_URL_NOT_ALLOWED);
     return this.dbs.withTenant(companyId, async (tx) => {
       const values = { ...input, updatedAt: new Date() };
       const [row] = await tx

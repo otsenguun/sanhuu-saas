@@ -13,6 +13,11 @@ export const router = createBrowserRouter([
     hydrateFallbackElement: <FullPageLoader />,
     children: [
       {
+        // Нэвтэрсэн эсэхээс үл хамааран нээгдэнэ; хуудас өөрөө нэвтрэх шаардлагатайг шийднэ
+        path: '/invite/:token',
+        lazy: () => import('@/pages/members/InvitePage').then((m) => ({ Component: m.InvitePage })),
+      },
+      {
         element: <PublicOnly />,
         children: [
           { path: '/login', lazy: () => import('@/pages/auth/LoginPage').then((m) => ({ Component: m.LoginPage })) },
@@ -25,6 +30,16 @@ export const router = createBrowserRouter([
           {
             path: '/companies',
             lazy: () => import('@/pages/companies/CompanySelectPage').then((m) => ({ Component: m.CompanySelectPage })),
+          },
+          {
+            // Хэрэглэгчийн түвшин (компани сонгоогүй ч нээгдэнэ)
+            element: <AppLayout />,
+            children: [
+              {
+                path: '/account/security',
+                lazy: () => import('@/pages/account/SecurityPage').then((m) => ({ Component: m.SecurityPage })),
+              },
+            ],
           },
           {
             element: <RequireCompany />,
@@ -168,6 +183,14 @@ export const router = createBrowserRouter([
                   {
                     path: '/ebarimt/receipts',
                     lazy: () => import('@/pages/ebarimt/ReceiptsPage').then((m) => ({ Component: m.ReceiptsPage })),
+                  },
+                  {
+                    path: '/settings/members',
+                    lazy: () => import('@/pages/members/MembersPage').then((m) => ({ Component: m.MembersPage })),
+                  },
+                  {
+                    path: '/audit-log',
+                    lazy: () => import('@/pages/audit/AuditLogPage').then((m) => ({ Component: m.AuditLogPage })),
                   },
                   { path: '*', element: <NotFoundPage /> },
                 ],

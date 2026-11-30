@@ -1,10 +1,21 @@
 import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { hash, verify } from '@node-rs/argon2';
 import { eq } from 'drizzle-orm';
-import type { AuthResponse, LoginInput, MeResponse, RegisterInput, UserDto } from '@sanhuu/shared';
+import {
+  AuditAction,
+  type AuthResponse,
+  type LoginInput,
+  type MeResponse,
+  type MfaChallenge,
+  type MfaLoginInput,
+  type RegisterInput,
+  type UserDto,
+} from '@sanhuu/shared';
 import { DbService } from '../../db/db.service';
 import { users } from '../../db/schema/platform';
+import { AuditService } from '../audit/audit.service';
 import { MembershipService } from '../companies/membership.service';
+import { MfaService, type RequestInfo } from './mfa.service';
 import { RefreshTokenService, REFRESH_INVALID, type IssuedRefreshToken } from './refresh-token.service';
 import { TokenService } from './token.service';
 
@@ -35,6 +46,8 @@ export class AuthService {
     private readonly tokens: TokenService,
     private readonly refreshTokens: RefreshTokenService,
     private readonly membership: MembershipService,
+    private readonly mfa: MfaService,
+    private readonly audit: AuditService,
   ) {}
 
   async register(input: RegisterInput): Promise<AuthResult> {
@@ -53,15 +66,31 @@ export class AuthService {
     return this.issue(user);
   }
 
-  async login(input: LoginInput): Promise<AuthResult> {
+  /** 2FA идэвхтэй бол MfaChallenge (refresh token үүсгэхгүй), үгүй бол AuthResult */
+  async login(input: LoginInput, info: RequestInfo): Promise<AuthResult | MfaChallenge> {
     const email = normalizeEmail(input.email);
     const [row] = await this.dbs.db.select().from(users).where(eq(users.email, email)).limit(1);
     if (!row) {
       await verify(await this.getDummyHash(), input.password).catch(() => false);
+      await this.audit.record({ action: AuditAction.loginFailed, meta: { email }, ...info });
       throw new UnauthorizedException(INVALID_CREDENTIALS);
     }
     const ok = await verify(row.passwordHash, input.password).catch(() => false);
-    if (!ok || !row.isActive) throw new UnauthorizedException(INVALID_CREDENTIALS);
+    if (!ok || !row.isActive) {
+      await this.audit.record({ action: AuditAction.loginFailed, userId: row.id, meta: { email }, ...info });
+      throw new UnauthorizedException(INVALID_CREDENTIALS);
+    }
+    if (row.totpEnabledAt) {
+      return { mfaRequired: true, mfaToken: await this.mfa.signMfaToken(row.id) };
+    }
+    await this.audit.record({ action: AuditAction.loginSuccess, userId: row.id, ...info });
+    return this.issue({ id: row.id, email: row.email, fullName: row.fullName });
+  }
+
+  async loginMfa(input: MfaLoginInput, info: RequestInfo): Promise<AuthResult> {
+    const userId = await this.mfa.readMfaToken(input.mfaToken);
+    const row = await this.mfa.verifyLogin(userId, input.code, info);
+    await this.audit.record({ action: AuditAction.loginSuccess, userId, meta: { mfa: true }, ...info });
     return this.issue({ id: row.id, email: row.email, fullName: row.fullName });
   }
 
@@ -85,7 +114,12 @@ export class AuthService {
     const user = await this.findActiveUser(userId);
     if (!user) throw new UnauthorizedException('Нэвтрэх шаардлагатай');
     const companies = await this.membership.listCompanies(userId);
-    return { user, companies, mfaEnabled: false }; // TODO(mfa агент): бодит утга
+    const [flags] = await this.dbs.db
+      .select({ at: users.totpEnabledAt })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+    return { user, companies, mfaEnabled: flags?.at != null };
   }
 
   private async issue(user: UserDto): Promise<AuthResult> {
