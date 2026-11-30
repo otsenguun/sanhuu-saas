@@ -41,3 +41,18 @@ export const sessionEvents = {
     for (const fn of unauthorizedListeners) fn();
   },
 };
+
+const paymentRequiredListeners = new Set<Listener>();
+
+/** Бичих хүсэлт 402 (захиалга дууссан) буцаахад — глобал баннер/цонх сонсоно */
+export const subscriptionEvents = {
+  onPaymentRequired(fn: Listener): () => void {
+    paymentRequiredListeners.add(fn);
+    return () => {
+      paymentRequiredListeners.delete(fn);
+    };
+  },
+  emitPaymentRequired(): void {
+    for (const fn of paymentRequiredListeners) fn();
+  },
+};

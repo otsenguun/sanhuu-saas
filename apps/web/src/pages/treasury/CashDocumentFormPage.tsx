@@ -323,7 +323,11 @@ function CashDocumentForm({
             htmlFor="doc-amount"
             required
             error={err('amount')}
-            hint={overBalance ? `Анхааруулга: өнөөдрийн үлдэгдлээс (${formatMoney(cashAcc.balance)}) их байна` : undefined}
+            hint={
+              overBalance && cashAcc.kind === 'cash'
+                ? `Кассын үлдэгдэл (${formatMoney(cashAcc.balance)}) хүрэлцэхгүй — батлах үед татгалзана`
+                : undefined
+            }
           >
             <MoneyInput
               id="doc-amount"
@@ -354,6 +358,12 @@ function CashDocumentForm({
           </Field>
         </div>
 
+        {overBalance && cashAcc.kind === 'bank' && (
+          <InfoAlert tone="amber" className="mt-4">
+            <b>Харилцахын үлдэгдэл хасах болно.</b> Өнөөдрийн үлдэгдэл {formatMoney(cashAcc.balance)}, зарлагын дараа{' '}
+            {formatMoney(new Decimal(cashAcc.balance).minus(amount))}. Харилцах дансанд овердрафт зөвшөөрөгдөнө — батлах боломжтой.
+          </InfoAlert>
+        )}
         {period?.status === 'closed' && (
           <InfoAlert tone="amber" className="mt-4">
             Энэ огноо хаагдсан тайлант үед ({period.year} оны {monthName(period.month).toLowerCase()}) хамаарна. Ноорог хадгалж болно, гэхдээ

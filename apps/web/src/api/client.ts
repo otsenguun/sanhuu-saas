@@ -1,5 +1,19 @@
 import type {
   Account,
+  AccountMappingReport,
+  AccountMappingRow,
+  BillingInvoice,
+  BillingInvoiceDetail,
+  BillingPlan,
+  CheckoutInput,
+  FinancialPositionQuery,
+  FinancialPositionReport,
+  IncomeStatementQuery,
+  IncomeStatementReport,
+  OpeningBalances,
+  OpeningBalancesInput,
+  SubscriptionInfo,
+  UpdateAccountMappingInput,
   AuthResponse,
   CancelCashDocumentInput,
   CashBankAccount,
@@ -148,4 +162,25 @@ export interface ApiClient {
   createTransfer(input: TransferInput): Promise<JournalEntry>;
   /** Шилжүүлгийг сторно хийнэ (зөвхөн мөнгөн баримтад холбогдоогүй treasury бичилт) */
   reverseTransfer(entryId: string, input: ReverseTransferInput): Promise<JournalEntry>;
+
+  // Billing (захиалга, QPay)
+  /** Bearer л шаардлагатай (tenant биш) */
+  listBillingPlans(): Promise<BillingPlan[]>;
+  getSubscription(): Promise<SubscriptionInfo>;
+  /** owner. Ижил хүчинтэй pending нэхэмжлэх байвал түүнийг буцаана */
+  checkout(input: CheckoutInput): Promise<BillingInvoiceDetail>;
+  /** owner, chief_accountant */
+  listBillingInvoices(): Promise<BillingInvoice[]>;
+  /** owner, chief_accountant. pending бол QPay-ээр дахин шалгана (polling) */
+  getBillingInvoiceStatus(id: string): Promise<BillingInvoiceDetail>;
+
+  // Statements (СБТ, ОДТ, мөрийн холбоос, эхний үлдэгдэл)
+  getFinancialPosition(query: FinancialPositionQuery): Promise<FinancialPositionReport>;
+  getIncomeStatement(query: IncomeStatementQuery): Promise<IncomeStatementReport>;
+  getAccountMapping(): Promise<AccountMappingReport>;
+  /** owner, chief_accountant */
+  updateAccountMapping(accountId: string, input: UpdateAccountMappingInput): Promise<AccountMappingRow>;
+  getOpeningBalances(): Promise<OpeningBalances>;
+  /** owner, chief_accountant. Хуучныг сторнодож шинийг батлана; lines=[] бол цуцална */
+  saveOpeningBalances(input: OpeningBalancesInput): Promise<OpeningBalances>;
 }

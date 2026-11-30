@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { ArrowLeftRight, BookOpen, Pencil, Plus, Receipt, Wallet } from 'lucide-react';
+import { ArrowLeftRight, BookOpen, Pencil, Plus, Receipt, TriangleExclamationPoint, Wallet } from 'lucide-react';
+import Decimal from 'decimal.js';
 import { sumMoney, type CashBankAccount } from '@sanhuu/shared';
 import { useAccounts, useCashBankAccounts, useCurrentCompany, useSaveCashBankAccount } from '@/api/hooks';
 import { errorMessage } from '@/api/errors';
@@ -115,8 +116,17 @@ export function CashAccountsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {list.map((a) => (
-                  <tr key={a.id} className={cn('hover:bg-slate-50', !a.isActive && 'text-slate-400')}>
+                {list.map((a) => {
+                  const negative = new Decimal(a.balance).isNeg();
+                  return (
+                  <tr
+                    key={a.id}
+                    className={cn(
+                      'hover:bg-slate-50',
+                      !a.isActive && 'text-slate-400',
+                      negative && (a.kind === 'bank' ? 'bg-amber-50/70' : 'bg-red-50/60'),
+                    )}
+                  >
                     <td className="px-3 py-1.5">
                       <CashKindBadge kind={a.kind} />
                     </td>
@@ -135,7 +145,22 @@ export function CashAccountsPage() {
                       )}
                     </td>
                     <td className="px-3 py-1.5 text-right font-medium">
-                      <Amount value={a.balance} />
+                      <span className="inline-flex items-center justify-end gap-1.5">
+                        {negative && (
+                          <span
+                            role="img"
+                            title={a.kind === 'bank' ? 'Харилцахын үлдэгдэл хасах (овердрафт)' : 'Кассын үлдэгдэл хасах'}
+                            aria-label={a.kind === 'bank' ? 'Харилцахын үлдэгдэл хасах (овердрафт)' : 'Кассын үлдэгдэл хасах'}
+                          >
+                            <TriangleExclamationPoint
+                              className={cn('size-4', a.kind === 'bank' ? 'text-amber-600' : 'text-red-600')}
+                              aria-hidden
+                            />
+                          </span>
+                        )}
+                        <Amount value={a.balance} />
+                      </span>
+                      {negative && a.kind === 'bank' && <div className="text-[11px] font-normal text-amber-700">Овердрафт</div>}
                     </td>
                     <td className="px-3 py-1.5 text-center">
                       <Switch
@@ -175,7 +200,8 @@ export function CashAccountsPage() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

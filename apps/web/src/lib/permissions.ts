@@ -7,4 +7,13 @@ export const canWriteTreasury = (role: CompanyRole | undefined): boolean =>
 /** Тайлант жил нээх, үе хаах эрх */
 export const canManagePeriods = (role: CompanyRole | undefined): boolean => role === 'owner' || role === 'chief_accountant';
 
-export const NO_TREASURY_WRITE = 'Энэ үйлдлийг хийх эрх танд байхгүй (зөвхөн харах эрхтэй)';
+/** Захиалгын төлбөр төлөх (checkout) — зөвхөн эзэмшигч */
+export const canPayBilling = (role: CompanyRole | undefined): boolean => role === 'owner';
+
+/** Захиалгын нэхэмжлэх харах */
+export const canViewBillingInvoices = (role: CompanyRole | undefined): boolean => role === 'owner' || role === 'chief_accountant';
+
+/** Эхний үлдэгдэл оруулах, дансны тайлангийн мөр тохируулах */
+export const canManageStatements = (role: CompanyRole | undefined): boolean => role === 'owner' || role === 'chief_accountant';
+
+export const NO_TREASURY_WRITE ='Энэ үйлдлийг хийх эрх танд байхгүй (зөвхөн харах эрхтэй)';

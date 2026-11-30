@@ -1,7 +1,9 @@
 import Decimal from 'decimal.js';
 import {
+  AccountTypeLabel,
   CancelCashDocumentInput,
   CashDocumentInput,
+  CheckoutInput,
   CreateAccountInput,
   CreateCashBankAccountInput,
   CreateCompanyInput,
@@ -9,8 +11,13 @@ import {
   CreatePartnerInput,
   CreateTransactionTemplateInput,
   JournalEntryInput,
+  FinancialPositionQuery,
+  IncomeStatementQuery,
   LoginInput,
   ORG_REGNO_REGEX,
+  OpeningBalancesInput,
+  UpdateAccountMappingInput,
+  openingBalanceTotals,
   PERSON_REGNO_REGEX,
   RegisterInput,
   ReverseInput,
@@ -22,7 +29,14 @@ import {
   UpdateTransactionTemplateInput,
   formatMoney,
   type Account,
+  type AccountMappingReport,
+  type AccountMappingRow,
   type AuthResponse,
+  type BillingInvoice,
+  type BillingInvoiceDetail,
+  type CompanySubscription,
+  type OpeningBalances,
+  type SubscriptionInfo,
   type CashBankAccount,
   type CashBankKind,
   type CashDocStatus,
@@ -42,8 +56,8 @@ import {
 } from '@sanhuu/shared';
 import type { z } from 'zod';
 import type { ApiClient } from '../client';
-import { ApiRequestError } from '../errors';
-import { companyStore, tokenStore } from '../session';
+import { ApiRequestError, PaymentRequiredError } from '../errors';
+import { companyStore, subscriptionEvents, tokenStore } from '../session';
 import { safeStorage } from '@/lib/storage';
 import { endOfMonth, today } from '@/lib/dates';
 import { descendantIds } from '@/lib/account-tree';
@@ -62,6 +76,31 @@ import {
   formatCashDocNumber,
   type CashBookSourceLine,
 } from './treasury-logic';
+import {
+  DAY_MS,
+  MOCK_PLANS,
+  advanceSubscription,
+  extendSubscription,
+  fakeDeeplinks,
+  fakeQrImageBase64,
+  findPlan,
+  formatBillingInvoiceNumber,
+  newTrialSubscription,
+  planPrice,
+  subscriptionInfo,
+} from './billing-logic';
+import {
+  ALL_LINES,
+  LINE_BY_CODE,
+  addDaysIso,
+  comparativeRange,
+  computeFinancialPosition,
+  computeIncomeStatement,
+  previousFiscalYearEnd,
+  resolveMapping,
+  sectionAccepts,
+  type ResolvedMapping,
+} from './statements-logic';
 import {
   CASH_ACCOUNT_SEED,
   CHART_TEMPLATE,
@@ -165,14 +204,31 @@ type MockCompany = {
   cashDocs: StoredCashDoc[];
   /** "КО-2026" гэх мэт угтвар + оноор дугаарлалт */
   docSeq: Record<string, number>;
+  /** Захиалга (billing); null = billing-ээс өмнөх компани (хязгааргүй) */
+  subscription: CompanySubscription | null;
+  /** Шинэ нь эхэндээ */
+  billingInvoices: BillingInvoiceDetail[];
+  /** Дансанд шууд тохируулсан тайлангийн мөр: accountId → lineCode */
+  statementLines: Record<string, string>;
 };
 
 type MockUser = { id: string; email: string; fullName: string; password: string };
 
-export type MockDb = { version: 2; users: MockUser[]; companies: MockCompany[] };
+export type MockDb = {
+  version: 3;
+  users: MockUser[];
+  companies: MockCompany[];
+  /** Захиалгын нэхэмжлэхийн дугаарлалт (он тус бүр, платформын түвшинд) */
+  billingSeq: Record<string, number>;
+};
 
 const DB_KEY = 'sanhuu.mock.db.v2';
 const LEGACY_DB_KEYS = ['sanhuu.mock.db.v1'];
+/** QPay нэхэмжлэхийн хүчинтэй хугацаа (mock) */
+const INVOICE_TTL_MS = 15 * 60 * 1000;
+/** Mock: нэхэмжлэх үүссэнээс хойш энэ хугацааны дараах төлөв шалгалтад "төлөгдсөн" болно */
+const DEFAULT_PAY_DELAY_MS = 6000;
+const OPENING_DESCRIPTION = 'Эхний үлдэгдэл';
 /** Refresh cookie-г дуурайлгана: нэвтэрсэн хэрэглэгчийн id */
 const SESSION_KEY = 'sanhuu.mock.session';
 
@@ -400,6 +456,12 @@ function reverseEntry(c: MockCompany, id: string, input: ReverseInput, postedAt 
   return rev;
 }
 
+/**
+ * Тайлан, үлдэгдэлд тооцох огноо. Эхний үлдэгдлийн бичилт (болон түүний сторно) огнооныхоо ӨМНӨХ өдрийн
+ * эцсийн үлдэгдлийг илэрхийлнэ (гэрээ: 2026-01-01-ний эхний үлдэгдэл → 2025-12-31-ний СБТ, ГБ-ийн эхний үлдэгдэл).
+ */
+const ledgerDate = (e: StoredEntry): string => (e.source === 'opening' ? addDaysIso(e.date, -1) : e.date);
+
 function ledgerLines(c: MockCompany): LedgerLine[] {
   const out: LedgerLine[] = [];
   for (const e of c.entries) {
@@ -408,7 +470,7 @@ function ledgerLines(c: MockCompany): LedgerLine[] {
       out.push({
         entryId: e.id,
         entryNumber: e.number,
-        date: e.date,
+        date: ledgerDate(e),
         postSeq: e.postSeq ?? 0,
         lineNo: l.lineNo,
         accountId: l.accountId,
@@ -707,7 +769,7 @@ function cashBookSource(c: MockCompany): CashBookSourceLine[] {
       out.push({
         entryId: e.id,
         entryNumber: e.number,
-        date: e.date,
+        date: ledgerDate(e),
         postSeq: e.postSeq ?? 0,
         lineNo: l.lineNo,
         accountId: l.accountId,
@@ -763,7 +825,7 @@ function reverseTransferIn(c: MockCompany, entryId: string, input: ReverseTransf
 
 /* ---------------- Компани ---------------- */
 
-function newCompany(input: CreateCompanyInput, ownerId: string, role: CompanyRole = 'owner'): MockCompany {
+function newCompany(input: CreateCompanyInput, ownerId: string, role: CompanyRole = 'owner', now = new Date()): MockCompany {
   const c: MockCompany = {
     id: uid(),
     name: input.name.trim(),
@@ -783,21 +845,216 @@ function newCompany(input: CreateCompanyInput, ownerId: string, role: CompanyRol
     templates: [],
     cashDocs: [],
     docSeq: {},
+    // Гэрээ: компани үүсэхэд 30 хоногийн туршилт (Бизнес багц) автоматаар үүснэ
+    subscription: newTrialSubscription(uid(), now),
+    billingInvoices: [],
+    statementLines: {},
   };
   seedTemplates(c);
   return c;
+}
+
+/* ---------------- Эхний үлдэгдэл ---------------- */
+
+const activeOpeningEntry = (c: MockCompany): StoredEntry | undefined =>
+  c.entries.find((e) => e.source === 'opening' && e.status === 'posted' && !e.reversalOfId);
+
+function firstOpenPeriodStart(c: MockCompany): string | null {
+  const open = c.periods.filter((p) => p.status === 'open').sort((a, b) => a.startDate.localeCompare(b.startDate));
+  return open[0]?.startDate ?? null;
+}
+
+function openingBalancesOf(c: MockCompany): OpeningBalances {
+  const e = activeOpeningEntry(c);
+  const defaultDate = firstOpenPeriodStart(c);
+  const byId = new Map(c.accounts.map((a) => [a.id, a]));
+  const lines = (e?.lines ?? []).map((l) => ({
+    accountId: l.accountId,
+    accountCode: byId.get(l.accountId)?.code ?? '',
+    accountName: byId.get(l.accountId)?.name ?? '',
+    partnerId: l.partnerId,
+    partnerName: partnerNameOf(c, l.partnerId),
+    debit: l.debit,
+    credit: l.credit,
+  }));
+  const totals = openingBalanceTotals(lines);
+  return {
+    entry: e ? { id: e.id, number: e.number ?? '', date: e.date, postedAt: e.postedAt } : null,
+    defaultDate,
+    editable: e ? periodFor(c, e.date)?.status === 'open' : defaultDate !== null,
+    lines,
+    totalDebit: totals.totalDebit,
+    totalCredit: totals.totalCredit,
+  };
+}
+
+/**
+ * PUT /statements/opening-balances: бүх шалгалтыг эхэлж хийнэ (transaction-тэй адил — хагас өөрчлөлтгүй),
+ * дараа нь хуучныг сторнодож (огноо нь хуучин бичилтийн огноо) шинийг батална.
+ */
+export function saveOpeningBalancesIn(c: MockCompany, input: OpeningBalancesInput, postedAt = nowIso()): OpeningBalances {
+  const data = parse(OpeningBalancesInput, input);
+  const lines = data.lines.filter((l) => !new Decimal(l.debit).isZero() || !new Decimal(l.credit).isZero());
+  const byId = new Map(c.accounts.map((a) => [a.id, a]));
+  const errors: string[] = [];
+  lines.forEach((l, i) => {
+    const a = byId.get(l.accountId);
+    if (!a) errors.push(`${i + 1}-р мөр: данс олдсонгүй`);
+    else if (a.isGroup) errors.push(`${i + 1}-р мөр: ${a.code} бүлэг дансанд үлдэгдэл оруулах боломжгүй`);
+    else if (!a.isActive) errors.push(`${i + 1}-р мөр: ${a.code} данс идэвхгүй байна`);
+    if (l.partnerId) {
+      const p = c.partners.find((x) => x.id === l.partnerId);
+      if (!p) errors.push(`${i + 1}-р мөр: харилцагч олдсонгүй`);
+      else if (!p.isActive) errors.push(`${i + 1}-р мөр: «${p.name}» харилцагч идэвхгүй байна`);
+    }
+  });
+  if (errors.length) fail(400, errors);
+  const totals = openingBalanceTotals(lines);
+  if (!new Decimal(totals.difference).isZero()) {
+    fail(
+      400,
+      `Дебит (${formatMoney(totals.totalDebit)}), кредитийн (${formatMoney(totals.totalCredit)}) нийлбэр тэнцэхгүй байна. Зөрүү: ${formatMoney(totals.difference)}`,
+    );
+  }
+
+  const current = activeOpeningEntry(c);
+  if (!current && lines.length === 0) return openingBalancesOf(c);
+  const date = data.date ?? current?.date ?? firstOpenPeriodStart(c);
+  if (!date) fail(400, 'Нээлттэй тайлант үе алга. Тайлант үе цэснээс шинэ жил нээнэ үү.');
+  if (current) {
+    const p = periodFor(c, current.date);
+    if (!p || p.status === 'closed')
+      fail(409, `Одоогийн эхний үлдэгдлийн бичилтийн (${current.number}, ${current.date}) тайлант үе хаагдсан тул өөрчлөх боломжгүй`);
+  }
+  if (lines.length) {
+    const p = periodFor(c, date);
+    if (!p) fail(400, `${date} огноонд тохирох тайлант үе бүртгэгдээгүй байна. Тайлант үе цэснээс шинэ жил нээнэ үү.`);
+    if (p.status === 'closed') fail(409, `${p.year} оны ${p.month}-р сарын тайлант үе хаагдсан байна`);
+    const earlier = c.entries.find((e) => e.source !== 'opening' && e.status !== 'draft' && e.number && e.date < date);
+    if (earlier)
+      fail(409, `${date}-ээс өмнө батлагдсан бичилт (${earlier.number}, ${earlier.date}) байгаа тул энэ огноогоор эхний үлдэгдэл оруулах боломжгүй`);
+  }
+
+  if (current) {
+    reverseEntry(c, current.id, { date: current.date, description: `Сторно: ${current.number} — ${OPENING_DESCRIPTION}` }, postedAt);
+  }
+  if (lines.length) {
+    const entry: StoredEntry = {
+      id: uid(),
+      number: null,
+      date,
+      description: OPENING_DESCRIPTION,
+      reference: null,
+      status: 'draft',
+      createdAt: postedAt,
+      postedAt: null,
+      reversalOfId: null,
+      reversedById: null,
+      postSeq: null,
+      sourceDocumentId: null,
+      source: 'opening',
+      lines: lines.map((l, i) => ({
+        id: uid(),
+        lineNo: i + 1,
+        accountId: l.accountId,
+        debit: new Decimal(l.debit).toFixed(2),
+        credit: new Decimal(l.credit).toFixed(2),
+        description: null,
+        partnerId: l.partnerId ?? null,
+      })),
+    };
+    c.entries.push(entry);
+    postEntry(c, entry.id, postedAt);
+  }
+  return openingBalancesOf(c);
+}
+
+/* ---------------- Тайлангийн мөрийн холбоос ---------------- */
+
+function mappingRowOf(a: Account, own: string | null, r: ResolvedMapping | undefined): AccountMappingRow {
+  const line = r?.lineCode ? LINE_BY_CODE.get(r.lineCode) : undefined;
+  return {
+    accountId: a.id,
+    code: a.code,
+    name: a.name,
+    type: a.type,
+    isGroup: a.isGroup,
+    ownLineCode: own,
+    lineCode: r?.lineCode ?? null,
+    lineName: line?.name ?? null,
+    statement: line?.statement ?? null,
+    origin: r?.origin ?? null,
+  };
+}
+
+function accountMappingOf(c: MockCompany): AccountMappingReport {
+  const resolved = resolveMapping(c.accounts, c.statementLines);
+  return {
+    lines: ALL_LINES.map((l) => ({
+      code: l.code,
+      ref: l.ref,
+      name: l.name,
+      statement: l.statement,
+      kind: l.kind,
+      level: l.level,
+      nature: l.nature,
+      section: l.section,
+    })),
+    accounts: [...c.accounts]
+      .sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0))
+      .map((a) => mappingRowOf(a, c.statementLines[a.id] ?? null, resolved.get(a.id))),
+  };
+}
+
+/* ---------------- Захиалга ---------------- */
+
+const toBillingInvoice = (d: BillingInvoiceDetail): BillingInvoice => ({
+  id: d.id,
+  number: d.number,
+  planCode: d.planCode,
+  planName: d.planName,
+  period: d.period,
+  amount: d.amount,
+  status: d.status,
+  createdAt: d.createdAt,
+  expiresAt: d.expiresAt,
+  paidAt: d.paidAt,
+});
+
+/** Хугацаа нь дууссан төлөвийг хадгална (trialing → grace → read_only) */
+function refreshSubscription(c: MockCompany, now: Date): SubscriptionInfo {
+  if (c.subscription) c.subscription = advanceSubscription(c.subscription, now);
+  return subscriptionInfo(c.subscription, now);
+}
+
+/** pending нэхэмжлэхийг шалгана: mock-д `payDelayMs`-ийн дараа төлөгдсөнд тооцно, эс бөгөөс хугацаа дуусвал expired */
+function checkInvoice(c: MockCompany, inv: BillingInvoiceDetail, now: Date, payDelayMs: number): void {
+  if (inv.status !== 'pending') return;
+  if (now.getTime() - new Date(inv.createdAt).getTime() >= payDelayMs) {
+    const plan = findPlan(inv.planCode);
+    inv.status = 'paid';
+    inv.paidAt = now.toISOString();
+    if (plan) {
+      const sub = c.subscription ? advanceSubscription(c.subscription, now) : { ...newTrialSubscription(uid(), now, 0), period: null };
+      c.subscription = extendSubscription(sub, plan, inv.period, now);
+    }
+  } else if (inv.expiresAt && new Date(inv.expiresAt) <= now) {
+    inv.status = 'expired';
+  }
 }
 
 /* ------------------------------------------------------------------ */
 /* Seed                                                                */
 /* ------------------------------------------------------------------ */
 
-export function buildSeedDb(): MockDb {
+export function buildSeedDb(now = new Date()): MockDb {
   const user: MockUser = { id: uid(), ...DEMO_USER };
+  // Туршилт 25 хоногийн өмнө эхэлсэн → 5 хоног үлдсэн (толгойн badge анхааруулгын өнгөтэй)
   const demo = newCompany(
     { name: 'Сайн Сан ХХК', registrationNumber: '6543210', isVatPayer: true, fiscalYearStartMonth: 1, startYear: 2026 },
     user.id,
     'owner',
+    new Date(now.getTime() - 25 * DAY_MS),
   );
   const codeToId = new Map(demo.accounts.map((a) => [a.code, a.id]));
 
@@ -883,10 +1140,12 @@ export function buildSeedDb(): MockDb {
   // 1, 2-р сарыг хаасан
   for (const p of demo.periods) if (p.year === 2026 && p.month <= 2) p.status = 'closed';
 
+  // Туршилт 40 хоногийн өмнө эхэлсэн → туршилт + 7 хоногийн grace дууссан → read_only (402-ийг шалгахад)
   const second = newCompany(
     { name: 'Хөх Тэнгэр Трейд ХХК', registrationNumber: '5123456', isVatPayer: false, fiscalYearStartMonth: 1, startYear: 2026 },
     user.id,
     'accountant',
+    new Date(now.getTime() - 40 * DAY_MS),
   );
   const sId = new Map(second.accounts.map((a) => [a.code, a.id]));
   const e1 = createEntry(
@@ -904,7 +1163,18 @@ export function buildSeedDb(): MockDb {
   postEntry(second, e1.id, '2026-10-01T09:00:00.000Z');
   createCashAccountIn(second, { kind: 'cash', name: 'Касс', accountId: sId.get('1101')! });
 
-  return { version: 2, users: [user], companies: [demo, second] };
+  return { version: 3, users: [user], companies: [demo, second], billingSeq: {} };
+}
+
+/** v2 (billing, statements-ээс өмнөх) өгөгдлийг шинэ талбаруудаар нөхнө */
+function migrateDb(db: Omit<MockDb, 'version'> & { version: number }): MockDb {
+  for (const c of db.companies) {
+    c.subscription ??= newTrialSubscription(uid(), new Date());
+    c.billingInvoices ??= [];
+    c.statementLines ??= {};
+  }
+  db.billingSeq ??= {};
+  return { ...db, version: 3 };
 }
 
 function loadDb(): MockDb {
@@ -912,8 +1182,8 @@ function loadDb(): MockDb {
   const raw = safeStorage.get(DB_KEY);
   if (raw) {
     try {
-      const db = JSON.parse(raw) as MockDb;
-      if (db && db.version === 2 && Array.isArray(db.users) && Array.isArray(db.companies)) return db;
+      const db = JSON.parse(raw) as Omit<MockDb, 'version'> & { version: number };
+      if (db && (db.version === 2 || db.version === 3) && Array.isArray(db.users) && Array.isArray(db.companies)) return migrateDb(db);
     } catch {
       /* эвдэрсэн өгөгдөл — шинээр үүсгэнэ */
     }
@@ -937,12 +1207,18 @@ export type MockApiOptions = {
   /** localStorage-д хадгалах эсэх */
   persist?: boolean;
   db?: MockDb;
+  /** Billing-ийн цаг (тестэд удирдана) */
+  now?: () => Date;
+  /** Нэхэмжлэх үүссэнээс хэдэн ms-ийн дараа төлөв шалгалтад "төлөгдсөн" болох */
+  payDelayMs?: number;
 };
 
 export function createMockApi(options: MockApiOptions = {}): ApiClient {
   const [minMs, maxMs] = options.latency ?? [120, 380];
   const persist = options.persist ?? true;
-  const db: MockDb = options.db ?? (persist ? loadDb() : buildSeedDb());
+  const clock = options.now ?? (() => new Date());
+  const payDelayMs = options.payDelayMs ?? DEFAULT_PAY_DELAY_MS;
+  const db: MockDb = options.db ?? (persist ? loadDb() : buildSeedDb(clock()));
   const tokens = new Map<string, string>();
 
   const save = () => {
@@ -1006,9 +1282,21 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
   /** Харилцагч, мөнгөн хөрөнгө: кассчин мөн бичнэ */
   const TREASURY_WRITERS: CompanyRole[] = ['owner', 'chief_accountant', 'accountant', 'cashier'];
 
-  /** Бичих эрхтэй tenant */
+  /** Тодорхой үүрэгтэй гишүүн (захиалгын хоригоос үл хамаарна — billing endpoint) */
+  const member = (allowed: CompanyRole[]): MockCompany => {
+    const { company, role } = tenant();
+    requireRole(role, allowed);
+    return company;
+  };
+
+  /** Бичих эрхтэй tenant. read_only/cancelled захиалгатай бол 402 (гэрээ: GET-ээс бусад tenant хүсэлт) */
   const writer = (allowed: CompanyRole[]): MockCompany => {
     const { company, role } = tenant();
+    if (!refreshSubscription(company, clock()).canWrite) {
+      save();
+      subscriptionEvents.emitPaymentRequired();
+      throw new PaymentRequiredError();
+    }
     requireRole(role, allowed);
     return company;
   };
@@ -1078,7 +1366,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         const data = parse(CreateCompanyInput, input);
         if (db.companies.some((c) => c.registrationNumber === data.registrationNumber))
           fail(409, 'Энэ регистрийн дугаартай компани бүртгэлтэй байна');
-        const c = newCompany(data, user.id, 'owner');
+        const c = newCompany(data, user.id, 'owner', clock());
         db.companies.push(c);
         return summaryFor(c, user.id);
       }, true),
@@ -1239,6 +1527,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         const e = findEntry(company, id);
         if (e.source === 'treasury')
           fail(409, 'Касс, харилцахын бичилтийг мөнгөн баримт эсвэл кассын дэвтрээс (шилжүүлэг) буцаана уу');
+        if (e.source === 'opening') fail(409, 'Эхний үлдэгдлийн бичилтийг «Эхний үлдэгдэл» хуудаснаас өөрчилнө үү');
         return hydrate(company, reverseEntry(company, id, input));
       }, true),
 
@@ -1485,5 +1774,122 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         const company = writer(TREASURY_WRITERS);
         return hydrate(company, reverseTransferIn(company, entryId, input));
       }, true),
+
+    /* Billing */
+    listBillingPlans: () =>
+      run(() => {
+        currentUser();
+        return MOCK_PLANS;
+      }),
+
+    getSubscription: () => run(() => refreshSubscription(tenant().company, clock()), true),
+
+    checkout: (input) =>
+      run(() => {
+        const company = member(['owner']);
+        const data = parse(CheckoutInput, input);
+        const plan = findPlan(data.planCode);
+        if (!plan) fail(404, 'Багц олдсонгүй');
+        const now = clock();
+        const amount = planPrice(plan, data.period);
+        for (const inv of company.billingInvoices)
+          if (inv.status === 'pending' && inv.expiresAt && new Date(inv.expiresAt) <= now) inv.status = 'expired';
+        const existing = company.billingInvoices.find(
+          (i) => i.status === 'pending' && i.planCode === plan.code && i.period === data.period && i.amount === amount,
+        );
+        if (existing) return existing;
+        const year = String(now.getUTCFullYear());
+        const seq = (db.billingSeq[year] ?? 0) + 1;
+        db.billingSeq[year] = seq;
+        const id = uid();
+        const qrText = `0002010102121531MOCKQPAY${id.replaceAll('-', '').slice(0, 16)}5303496540${amount}`;
+        const invoice: BillingInvoiceDetail = {
+          id,
+          number: formatBillingInvoiceNumber(year, seq),
+          planCode: plan.code,
+          planName: plan.name,
+          period: data.period,
+          amount,
+          status: 'pending',
+          createdAt: now.toISOString(),
+          expiresAt: new Date(now.getTime() + INVOICE_TTL_MS).toISOString(),
+          paidAt: null,
+          qrText,
+          qrImage: fakeQrImageBase64(id),
+          paymentUrl: null,
+          deeplinks: fakeDeeplinks(qrText),
+        };
+        company.billingInvoices.unshift(invoice);
+        return invoice;
+      }, true),
+
+    listBillingInvoices: () =>
+      run(() => member(['owner', 'chief_accountant']).billingInvoices.slice(0, 100).map(toBillingInvoice)),
+
+    getBillingInvoiceStatus: (id) =>
+      run(() => {
+        const company = member(['owner', 'chief_accountant']);
+        const inv = company.billingInvoices.find((i) => i.id === id);
+        if (!inv) fail(404, 'Нэхэмжлэх олдсонгүй');
+        checkInvoice(company, inv, clock(), payDelayMs);
+        return inv;
+      }, true),
+
+    /* Statements */
+    getFinancialPosition: (q) =>
+      run(() => {
+        const { company } = tenant();
+        const { date } = parse(FinancialPositionQuery, q);
+        return computeFinancialPosition({
+          accounts: company.accounts,
+          lines: ledgerLines(company),
+          mapping: resolveMapping(company.accounts, company.statementLines),
+          date,
+          comparativeDate: previousFiscalYearEnd(date, company.fiscalYearStartMonth),
+        });
+      }),
+
+    getIncomeStatement: (q) =>
+      run(() => {
+        const { company } = tenant();
+        const { from, to } = parse(IncomeStatementQuery, q);
+        checkRange(from, to);
+        const comp = comparativeRange(from, to);
+        return computeIncomeStatement({
+          accounts: company.accounts,
+          lines: ledgerLines(company),
+          mapping: resolveMapping(company.accounts, company.statementLines),
+          from,
+          to,
+          comparativeFrom: comp.from,
+          comparativeTo: comp.to,
+        });
+      }),
+
+    getAccountMapping: () => run(() => accountMappingOf(tenant().company)),
+
+    updateAccountMapping: (accountId, input) =>
+      run(() => {
+        const company = writer(['owner', 'chief_accountant']);
+        const { lineCode } = parse(UpdateAccountMappingInput, input);
+        const account = company.accounts.find((a) => a.id === accountId);
+        if (!account) fail(404, 'Данс олдсонгүй');
+        if (lineCode) {
+          const line = LINE_BY_CODE.get(lineCode);
+          if (!line || line.kind !== 'line') fail(400, `${lineCode} мөр олдсонгүй эсвэл данс холбох боломжгүй мөр байна`);
+          if (!sectionAccepts(line.section, account.type))
+            fail(400, `«${line.ref} ${line.name}» мөр ${AccountTypeLabel[account.type].toLowerCase()}ийн дансанд тохирохгүй`);
+          company.statementLines[account.id] = lineCode;
+        } else {
+          delete company.statementLines[account.id];
+        }
+        const resolved = resolveMapping(company.accounts, company.statementLines);
+        return mappingRowOf(account, company.statementLines[account.id] ?? null, resolved.get(account.id));
+      }, true),
+
+    getOpeningBalances: () => run(() => openingBalancesOf(tenant().company)),
+
+    saveOpeningBalances: (input) =>
+      run(() => saveOpeningBalancesIn(writer(['owner', 'chief_accountant']), input), true),
   };
 }

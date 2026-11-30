@@ -1,5 +1,9 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
+  BillingInvoiceDetail,
+  CheckoutInput,
+  OpeningBalancesInput,
+  UpdateAccountMappingInput,
   CancelCashDocumentInput,
   CashDocumentInput,
   CompanySummary,
@@ -47,6 +51,14 @@ export const qk = {
   templates: (cid: string | null) => ['tenant', cid, 'treasury', 'templates'] as const,
   cashDocs: (cid: string | null, q: CashDocumentListQuery) => ['tenant', cid, 'treasury', 'documents', 'list', q] as const,
   cashDoc: (cid: string | null, id: string | undefined) => ['tenant', cid, 'treasury', 'documents', 'detail', id] as const,
+  billingPlans: () => ['billing', 'plans'] as const,
+  subscription: (cid: string | null) => ['tenant', cid, 'billing', 'subscription'] as const,
+  billingInvoices: (cid: string | null) => ['tenant', cid, 'billing', 'invoices', 'list'] as const,
+  billingInvoice: (cid: string | null, id: string | null) => ['tenant', cid, 'billing', 'invoices', 'detail', id] as const,
+  financialPosition: (cid: string | null, date: string) => ['tenant', cid, 'statements', 'financial-position', date] as const,
+  incomeStatement: (cid: string | null, r: DateRange) => ['tenant', cid, 'statements', 'income', r] as const,
+  accountMapping: (cid: string | null) => ['tenant', cid, 'statements', 'account-mapping'] as const,
+  openingBalances: (cid: string | null) => ['tenant', cid, 'statements', 'opening-balances'] as const,
 };
 
 /* ---------------- Компани ---------------- */
@@ -390,4 +402,127 @@ export function useJournalEntriesById(ids: string[]) {
       staleTime: 60_000,
     })),
   });
+}
+
+/* ---------------- Захиалга (billing) ---------------- */
+
+/** Захиалгын төлөв: толгойн badge, read-only баннер. 402 ирэхэд AppLayout invalidate хийнэ. */
+export function useSubscription() {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: qk.subscription(cid),
+    queryFn: () => api.getSubscription(),
+    enabled,
+    staleTime: 60_000,
+    refetchInterval: 10 * 60_000,
+  });
+}
+
+export function useBillingPlans() {
+  const { status } = useSession();
+  return useQuery({
+    queryKey: qk.billingPlans(),
+    queryFn: () => api.listBillingPlans(),
+    enabled: status === 'authenticated',
+    staleTime: 10 * 60_000,
+  });
+}
+
+/** owner, chief_accountant (бусад үүрэгт `enabled=false`) */
+export function useBillingInvoices(enabledForRole = true) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: qk.billingInvoices(cid),
+    queryFn: () => api.listBillingInvoices(),
+    enabled: enabled && enabledForRole,
+  });
+}
+
+export function useCheckout() {
+  const qc = useQueryClient();
+  const { cid } = useTenant();
+  return useMutation({
+    mutationFn: (input: CheckoutInput) => api.checkout(input),
+    onSuccess: (invoice) => {
+      qc.setQueryData(qk.billingInvoice(cid, invoice.id), invoice);
+      return qc.invalidateQueries({ queryKey: qk.billingInvoices(cid) });
+    },
+  });
+}
+
+/** Гэрээ: QR харуулж байх хугацаанд ~5 секунд тутам төлөв шалгана */
+export const INVOICE_POLL_MS = 5000;
+
+/**
+ * Нэхэмжлэхийн төлөв (pending үед polling). paid болмогц захиалга, нэхэмжлэхийн жагсаалт шинэчлэгдэнэ
+ * (canWrite сэргэж баннер алга болно).
+ */
+export function useBillingInvoiceStatus(id: string | null) {
+  const { cid, enabled } = useTenant();
+  const qc = useQueryClient();
+  return useQuery({
+    queryKey: qk.billingInvoice(cid, id),
+    queryFn: async () => {
+      const prev = qc.getQueryData<BillingInvoiceDetail>(qk.billingInvoice(cid, id));
+      const invoice = await api.getBillingInvoiceStatus(id!);
+      if (invoice.status !== 'pending' && prev?.status !== invoice.status) {
+        void qc.invalidateQueries({ queryKey: qk.subscription(cid) });
+        void qc.invalidateQueries({ queryKey: qk.billingInvoices(cid) });
+      }
+      return invoice;
+    },
+    enabled: enabled && !!id,
+    staleTime: 0,
+    refetchInterval: (q) => (q.state.data?.status === 'pending' ? INVOICE_POLL_MS : false),
+    refetchIntervalInBackground: true,
+  });
+}
+
+/* ---------------- Санхүүгийн тайлан ---------------- */
+
+export function useFinancialPosition(date: string | null) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: qk.financialPosition(cid, date ?? ''),
+    queryFn: () => api.getFinancialPosition({ date: date! }),
+    enabled: enabled && !!date,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useIncomeStatement(range: DateRange | null) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: qk.incomeStatement(cid, range ?? { from: '', to: '' }),
+    queryFn: () => api.getIncomeStatement(range!),
+    enabled: enabled && !!range,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useAccountMapping() {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: qk.accountMapping(cid), queryFn: () => api.getAccountMapping(), enabled });
+}
+
+/** Мөрийн холбоос зөвхөн санхүүгийн тайланд нөлөөлнө */
+export function useUpdateAccountMapping() {
+  const qc = useQueryClient();
+  const { cid } = useTenant();
+  return useMutation({
+    mutationFn: ({ accountId, input }: { accountId: string; input: UpdateAccountMappingInput }) =>
+      api.updateAccountMapping(accountId, input),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['tenant', cid, 'statements'] }),
+  });
+}
+
+export function useOpeningBalances() {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: qk.openingBalances(cid), queryFn: () => api.getOpeningBalances(), enabled });
+}
+
+/** Эхний үлдэгдэл журнал, гүйлгээ баланс, СБТ, касс/харилцахын үлдэгдэлд нөлөөлнө — tenant бүхэлдээ шинэчлэгдэнэ */
+export function useSaveOpeningBalances() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: OpeningBalancesInput) => api.saveOpeningBalances(input), onSuccess: invalidate });
 }

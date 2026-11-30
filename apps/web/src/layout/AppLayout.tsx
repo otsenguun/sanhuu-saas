@@ -5,9 +5,14 @@ import {
   BookText,
   Building,
   CalendarDays,
+  ChartColumn,
   Check,
   ChevronsUpDown,
+  CreditCard,
   FileStack,
+  Landmark,
+  Link2,
+  Coins,
   FileText,
   HandCoins,
   LayoutDashboard,
@@ -25,6 +30,7 @@ import { isMockApi } from '@/api';
 import { useSession } from '@/auth/session-context';
 import { cn } from '@/lib/cn';
 import { Badge } from '@/components/ui';
+import { SubscriptionBadge, SubscriptionNotice } from '@/components/subscription';
 import { Logo } from './Logo';
 
 type NavItem = { to: string; label: string; icon: ComponentType<{ className?: string }>; end?: boolean };
@@ -60,6 +66,16 @@ const NAV: NavSection[] = [
       { to: '/reports/trial-balance', label: 'Гүйлгээ баланс', icon: Scale },
       { to: '/reports/general-ledger', label: 'Ерөнхий дэвтэр', icon: BookText },
       { to: '/reports/partner-balances', label: 'Авлага, өглөгийн товчоо', icon: HandCoins },
+      { to: '/reports/financial-position', label: 'Санхүүгийн байдлын тайлан', icon: Landmark },
+      { to: '/reports/income-statement', label: 'Орлогын дэлгэрэнгүй тайлан', icon: ChartColumn },
+      { to: '/reports/statement-mapping', label: 'Дансны тайлангийн мөр', icon: Link2 },
+    ],
+  },
+  {
+    title: 'Тохиргоо',
+    items: [
+      { to: '/settings/opening-balances', label: 'Эхний үлдэгдэл', icon: Coins },
+      { to: '/settings/billing', label: 'Захиалга', icon: CreditCard },
     ],
   },
 ];
@@ -225,9 +241,11 @@ export function AppLayout() {
           <div className="flex items-center gap-3">
             <CompanySwitcher />
             {company?.isVatPayer && <Badge tone="blue">НӨАТ төлөгч</Badge>}
+            <SubscriptionBadge />
           </div>
           <UserMenu />
         </header>
+        <SubscriptionNotice key={company?.id ?? 'none'} />
         <main className="flex-1 overflow-auto px-6 py-5 print:overflow-visible print:p-0">
           <Outlet />
         </main>

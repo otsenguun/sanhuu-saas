@@ -10,6 +10,7 @@ import {
   useReverseJournalEntry,
 } from '@/api/hooks';
 import { Amount, SourceBadge, StatusBadge } from '@/components/ledger';
+import { isSystemSource } from '@/lib/entry-source';
 import {
   Button,
   Card,
@@ -169,7 +170,10 @@ export function JournalEntryDetailPage() {
   const totalDebit = sumMoney(lines.map((l) => l.debit));
   const totalCredit = sumMoney(lines.map((l) => l.credit));
   const isTreasury = entry.source === 'treasury';
-  const canReverse = entry.status === 'posted' && !entry.reversalOfId && !isTreasury;
+  const isOpening = entry.source === 'opening';
+  // Автоматаар үүссэн (касс/харилцах, эхний үлдэгдэл) бичилтэд журналын гар үйлдэл байхгүй
+  const isSystem = isSystemSource(entry.source);
+  const canReverse = entry.status === 'posted' && !entry.reversalOfId && !isSystem;
   const hasPartners = lines.some((l) => l.partnerName);
 
   const doPost = async () => {
@@ -210,7 +214,7 @@ export function JournalEntryDetailPage() {
         }
         actions={
           <>
-            {entry.status === 'draft' && !isTreasury && (
+            {entry.status === 'draft' && !isSystem && (
               <>
                 <Button
                   variant="danger"
@@ -247,6 +251,17 @@ export function JournalEntryDetailPage() {
       />
 
       {isTreasury && <TreasuryEntryNotice entry={entry} />}
+      {isOpening && (
+        <InfoAlert className="mb-4">
+          {entry.reversalOfId
+            ? 'Энэ бол эхний үлдэгдлийг солих/цуцлах үед үүссэн сторно бичилт. Журналаас өөрчлөх боломжгүй.'
+            : 'Энэ бичилт эхний үлдэгдлээс үүссэн тул журналаас засах, устгах, буцаах боломжгүй.'}{' '}
+          <Link to="/settings/opening-balances" className="font-medium underline hover:no-underline">
+            Эхний үлдэгдэл
+          </Link>{' '}
+          хуудаснаас өөрчилнө үү.
+        </InfoAlert>
+      )}
 
       <Card className="p-4">
         <dl className="grid grid-cols-2 gap-4 md:grid-cols-3 lg:grid-cols-6">

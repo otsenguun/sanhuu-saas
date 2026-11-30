@@ -1,3 +1,5 @@
+import { PAYMENT_REQUIRED_STATUS, SUBSCRIPTION_READ_ONLY_MESSAGE } from '@sanhuu/shared';
+
 /** API-ийн алдаа. `message` нь хэрэглэгчид харуулах монгол текст. */
 export class ApiRequestError extends Error {
   readonly status: number;
@@ -16,6 +18,7 @@ export function defaultMessageForStatus(status: number): string {
   if (status === 0) return 'Сервертэй холбогдож чадсангүй. Интернэт холболтоо шалгана уу.';
   if (status === 400) return 'Илгээсэн мэдээлэл буруу байна';
   if (status === 401) return 'Нэвтрэх шаардлагатай';
+  if (status === PAYMENT_REQUIRED_STATUS) return SUBSCRIPTION_READ_ONLY_MESSAGE;
   if (status === 403) return 'Энэ үйлдлийг хийх эрх танд байхгүй';
   if (status === 404) return 'Хайсан мэдээлэл олдсонгүй';
   if (status === 409) return 'Мэдээлэл давхцаж байна';
@@ -35,3 +38,19 @@ export function errorMessage(err: unknown): string {
 
 export const isApiError = (err: unknown, status?: number): err is ApiRequestError =>
   err instanceof ApiRequestError && (status === undefined || err.status === status);
+
+/** 402: захиалгын хугацаа дууссан — компани зөвхөн унших горимд (бичих хүсэлт хориглогдсон) */
+export class PaymentRequiredError extends ApiRequestError {
+  constructor(message: string | string[] = SUBSCRIPTION_READ_ONLY_MESSAGE) {
+    super(PAYMENT_REQUIRED_STATUS, message);
+    this.name = 'PaymentRequiredError';
+  }
+}
+
+/** HTTP статус + серверийн мессежээс төрөлжсөн алдаа (402 → PaymentRequiredError) */
+export function createApiError(status: number, message: string | string[]): ApiRequestError {
+  return status === PAYMENT_REQUIRED_STATUS ? new PaymentRequiredError(message) : new ApiRequestError(status, message);
+}
+
+export const isPaymentRequired = (err: unknown): err is ApiRequestError =>
+  err instanceof ApiRequestError && err.status === PAYMENT_REQUIRED_STATUS;

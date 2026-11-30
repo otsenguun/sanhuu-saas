@@ -89,6 +89,26 @@ export const router = createBrowserRouter([
                     path: '/reports/partner-balances',
                     lazy: () => import('@/pages/reports/PartnerBalancesPage').then((m) => ({ Component: m.PartnerBalancesPage })),
                   },
+                  {
+                    path: '/reports/financial-position',
+                    lazy: () => import('@/pages/statements/FinancialPositionPage').then((m) => ({ Component: m.FinancialPositionPage })),
+                  },
+                  {
+                    path: '/reports/income-statement',
+                    lazy: () => import('@/pages/statements/IncomeStatementPage').then((m) => ({ Component: m.IncomeStatementPage })),
+                  },
+                  {
+                    path: '/reports/statement-mapping',
+                    lazy: () => import('@/pages/statements/AccountMappingPage').then((m) => ({ Component: m.AccountMappingPage })),
+                  },
+                  {
+                    path: '/settings/opening-balances',
+                    lazy: () => import('@/pages/statements/OpeningBalancesPage').then((m) => ({ Component: m.OpeningBalancesPage })),
+                  },
+                  {
+                    path: '/settings/billing',
+                    lazy: () => import('@/pages/billing/BillingPage').then((m) => ({ Component: m.BillingPage })),
+                  },
                   { path: '*', element: <NotFoundPage /> },
                 ],
               },

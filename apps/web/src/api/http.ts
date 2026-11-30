@@ -1,7 +1,7 @@
 import { COMPANY_HEADER, type AuthResponse } from '@sanhuu/shared';
 import type { ApiClient } from './client';
-import { ApiRequestError, defaultMessageForStatus } from './errors';
-import { companyStore, sessionEvents, tokenStore } from './session';
+import { ApiRequestError, createApiError, defaultMessageForStatus, isPaymentRequired } from './errors';
+import { companyStore, sessionEvents, subscriptionEvents, tokenStore } from './session';
 
 type Query = Record<string, string | number | undefined | null>;
 
@@ -40,7 +40,7 @@ async function toApiError(res: Response): Promise<ApiRequestError> {
   } catch {
     /* JSON биш хариу */
   }
-  return new ApiRequestError(res.status, message);
+  return createApiError(res.status, message);
 }
 
 export function createHttpApi(baseUrl = '/api'): ApiClient {
@@ -96,7 +96,11 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
       }
       res = await rawFetch(method, path, opts);
     }
-    if (!res.ok) throw await toApiError(res);
+    if (!res.ok) {
+      const err = await toApiError(res);
+      if (isPaymentRequired(err)) subscriptionEvents.emitPaymentRequired();
+      throw err;
+    }
     if (res.status === 204) return undefined as T;
     const text = await res.text();
     return (text ? JSON.parse(text) : undefined) as T;
@@ -192,5 +196,21 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
     createTransfer: (input) => request('POST', '/treasury/transfers', { ...tenant, body: input }),
     reverseTransfer: (entryId, input) =>
       request('POST', `/treasury/transfers/${enc(entryId)}/reverse`, { ...tenant, body: input }),
+
+    // Billing
+    listBillingPlans: () => request('GET', '/billing/plans'),
+    getSubscription: () => request('GET', '/billing/subscription', tenant),
+    checkout: (input) => request('POST', '/billing/checkout', { ...tenant, body: input }),
+    listBillingInvoices: () => request('GET', '/billing/invoices', tenant),
+    getBillingInvoiceStatus: (id) => request('GET', `/billing/invoices/${enc(id)}/status`, tenant),
+
+    // Statements
+    getFinancialPosition: (q) => request('GET', '/statements/financial-position', { ...tenant, query: q }),
+    getIncomeStatement: (q) => request('GET', '/statements/income', { ...tenant, query: q }),
+    getAccountMapping: () => request('GET', '/statements/account-mapping', tenant),
+    updateAccountMapping: (accountId, input) =>
+      request('PUT', `/statements/account-mapping/${enc(accountId)}`, { ...tenant, body: input }),
+    getOpeningBalances: () => request('GET', '/statements/opening-balances', tenant),
+    saveOpeningBalances: (input) => request('PUT', '/statements/opening-balances', { ...tenant, body: input }),
   };
 }

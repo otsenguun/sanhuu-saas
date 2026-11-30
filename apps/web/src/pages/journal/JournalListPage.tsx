@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, FileText, Plus } from 'lucide-react';
 import { EntryStatus, EntryStatusLabel, sumMoney } from '@sanhuu/shared';
 import { useJournalEntries } from '@/api/hooks';
 import { Amount, DateRangeFields, SourceBadge, StatusBadge } from '@/components/ledger';
+import { isSystemSource } from '@/lib/entry-source';
 import { Button, Card, EmptyState, ErrorAlert, LinkButton, PageHeader, PageLoader, Select } from '@/components/ui';
 import { formatDate, isValidIsoDate } from '@/lib/dates';
 import { cn } from '@/lib/cn';
@@ -107,7 +108,7 @@ export function JournalListPage() {
                       <Link to={`/journal/${e.id}`} onClick={(ev) => ev.stopPropagation()} className="hover:text-blue-700 hover:underline">
                         {e.description}
                       </Link>
-                      {e.source === 'treasury' && (
+                      {isSystemSource(e.source) && (
                         <span className="ml-2">
                           <SourceBadge source={e.source} />
                         </span>
