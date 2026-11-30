@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
   type CancelInvoiceInput,
   type Invoice,
@@ -17,6 +18,7 @@ import Decimal from 'decimal.js';
 import { and, asc, count, desc, eq, gte, ilike, lte, or, type SQL, sql } from 'drizzle-orm';
 import { DbService, type Tx } from '../../../db/db.service';
 import { accounts, invoiceLines, invoiceNumberSequences, invoices, journalEntries, partners, paymentAllocations } from '../../../db/schema';
+import { SALES_INVOICE_CANCELLED, SALES_INVOICE_POSTED } from '../../ebarimt/ebarimt.constants';
 import { JournalService } from '../../ledger/journal/journal.service';
 import { assertDate } from '../../ledger/ledger.common';
 import { PartnersService } from '../../partners/partners.service';
@@ -57,6 +59,7 @@ export class InvoicesService {
     private readonly partnersService: PartnersService,
     private readonly settings: InvoicingSettingsService,
     private readonly rates: TaxRatesService,
+    private readonly events: EventEmitter2,
   ) {}
 
   // ---------------------------------------------------------------- queries
@@ -149,7 +152,14 @@ export class InvoicesService {
    * Батлах (нэг transaction): харилцагч, данс, НӨАТ-ын ангилал, хувийг дахин шалгаж дүнг дахин тооцно; цувралын
    * завсаргүй дугаар + source='invoicing' батлагдсан журналын бичилт. Алдаа гарвал (жишээ нь хаалттай үе) бүгд буцна.
    */
-  post(companyId: string, kind: InvoiceKind, id: string, userId: string): Promise<Invoice> {
+  async post(companyId: string, kind: InvoiceKind, id: string, userId: string): Promise<Invoice> {
+    const result = await this.postTx(companyId, kind, id, userId);
+    // e-barimt (ebarimt модуль) — commit-ийн дараа; listener алдааг өөрөө барина
+    if (kind === 'sales') await this.events.emitAsync(SALES_INVOICE_POSTED, { companyId, invoiceId: id, userId });
+    return result;
+  }
+
+  private postTx(companyId: string, kind: InvoiceKind, id: string, userId: string): Promise<Invoice> {
     return this.dbs.withTenant(companyId, async (tx) => {
       const inv = await this.lock(tx, companyId, kind, id);
       if (inv.status !== 'draft') throw new ConflictException('Зөвхөн ноорог нэхэмжлэхийг батлах боломжтой');
@@ -214,7 +224,13 @@ export class InvoicesService {
   }
 
   /** Цуцлах: өгсөн огноонд сторно. Хүчинтэй (цуцлагдаагүй мөнгөн баримтын) тулгалттай бол 409. */
-  cancel(companyId: string, kind: InvoiceKind, id: string, userId: string, input: CancelInvoiceInput): Promise<Invoice> {
+  async cancel(companyId: string, kind: InvoiceKind, id: string, userId: string, input: CancelInvoiceInput): Promise<Invoice> {
+    const result = await this.cancelTx(companyId, kind, id, userId, input);
+    if (kind === 'sales') await this.events.emitAsync(SALES_INVOICE_CANCELLED, { companyId, invoiceId: id, userId });
+    return result;
+  }
+
+  private cancelTx(companyId: string, kind: InvoiceKind, id: string, userId: string, input: CancelInvoiceInput): Promise<Invoice> {
     assertDate(input.date);
     return this.dbs.withTenant(companyId, async (tx) => {
       const inv = await this.lock(tx, companyId, kind, id);
