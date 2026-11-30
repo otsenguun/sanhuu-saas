@@ -109,6 +109,58 @@ export const router = createBrowserRouter([
                     path: '/settings/billing',
                     lazy: () => import('@/pages/billing/BillingPage').then((m) => ({ Component: m.BillingPage })),
                   },
+                  {
+                    path: '/sales/invoices',
+                    lazy: () => import('@/pages/invoicing/InvoicesPage').then((m) => ({ Component: m.SalesInvoicesPage })),
+                  },
+                  {
+                    path: '/sales/invoices/new',
+                    lazy: () => import('@/pages/invoicing/InvoiceFormPage').then((m) => ({ Component: m.SalesInvoiceFormPage })),
+                  },
+                  {
+                    path: '/sales/invoices/:id',
+                    lazy: () => import('@/pages/invoicing/InvoiceDetailPage').then((m) => ({ Component: m.SalesInvoiceDetailPage })),
+                  },
+                  {
+                    path: '/sales/invoices/:id/edit',
+                    lazy: () => import('@/pages/invoicing/InvoiceFormPage').then((m) => ({ Component: m.SalesInvoiceFormPage })),
+                  },
+                  {
+                    path: '/purchases/invoices',
+                    lazy: () => import('@/pages/invoicing/InvoicesPage').then((m) => ({ Component: m.PurchaseInvoicesPage })),
+                  },
+                  {
+                    path: '/purchases/invoices/new',
+                    lazy: () => import('@/pages/invoicing/InvoiceFormPage').then((m) => ({ Component: m.PurchaseInvoiceFormPage })),
+                  },
+                  {
+                    path: '/purchases/invoices/:id',
+                    lazy: () => import('@/pages/invoicing/InvoiceDetailPage').then((m) => ({ Component: m.PurchaseInvoiceDetailPage })),
+                  },
+                  {
+                    path: '/purchases/invoices/:id/edit',
+                    lazy: () => import('@/pages/invoicing/InvoiceFormPage').then((m) => ({ Component: m.PurchaseInvoiceFormPage })),
+                  },
+                  {
+                    path: '/reports/receivables-aging',
+                    lazy: () => import('@/pages/reports/AgingPage').then((m) => ({ Component: m.ReceivablesAgingPage })),
+                  },
+                  {
+                    path: '/reports/payables-aging',
+                    lazy: () => import('@/pages/reports/AgingPage').then((m) => ({ Component: m.PayablesAgingPage })),
+                  },
+                  {
+                    path: '/reports/statement',
+                    lazy: () => import('@/pages/reports/StatementOfAccountPage').then((m) => ({ Component: m.StatementOfAccountPage })),
+                  },
+                  {
+                    path: '/reports/vat-register',
+                    lazy: () => import('@/pages/reports/VatRegisterPage').then((m) => ({ Component: m.VatRegisterPage })),
+                  },
+                  {
+                    path: '/settings/invoicing',
+                    lazy: () => import('@/pages/invoicing/InvoicingSettingsPage').then((m) => ({ Component: m.InvoicingSettingsPage })),
+                  },
                   { path: '*', element: <NotFoundPage /> },
                 ],
               },

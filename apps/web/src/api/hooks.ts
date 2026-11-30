@@ -1,5 +1,13 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
+  AgingQuery,
+  AllocationInput,
+  CancelInvoiceInput,
+  InvoiceKind,
+  InvoicingSettingsInput,
+  StatementQuery,
+  UnallocatedPaymentsQuery,
+  VatRegisterQuery,
   BillingInvoiceDetail,
   CheckoutInput,
   OpeningBalancesInput,
@@ -24,6 +32,9 @@ import type {
 } from '@sanhuu/shared';
 import { api } from './index';
 import type {
+  AllocationListQuery,
+  InvoiceInput,
+  InvoiceListQuery,
   CashDocumentListQuery,
   DateRange,
   GeneralLedgerParams,
@@ -59,6 +70,13 @@ export const qk = {
   incomeStatement: (cid: string | null, r: DateRange) => ['tenant', cid, 'statements', 'income', r] as const,
   accountMapping: (cid: string | null) => ['tenant', cid, 'statements', 'account-mapping'] as const,
   openingBalances: (cid: string | null) => ['tenant', cid, 'statements', 'opening-balances'] as const,
+  invoicingSettings: (cid: string | null) => ['tenant', cid, 'invoicing', 'settings'] as const,
+  invoices: (cid: string | null, kind: InvoiceKind, q: InvoiceListQuery) => ['tenant', cid, 'invoicing', 'invoices', kind, 'list', q] as const,
+  invoice: (cid: string | null, kind: InvoiceKind, id: string | undefined) => ['tenant', cid, 'invoicing', 'invoices', kind, 'detail', id] as const,
+  unallocated: (cid: string | null, q: UnallocatedPaymentsQuery) => ['tenant', cid, 'invoicing', 'unallocated', q] as const,
+  aging: (cid: string | null, q: AgingQuery) => ['tenant', cid, 'invoicing', 'reports', 'aging', q] as const,
+  statementOfAccount: (cid: string | null, q: StatementQuery) => ['tenant', cid, 'invoicing', 'reports', 'statement', q] as const,
+  vatRegister: (cid: string | null, q: VatRegisterQuery) => ['tenant', cid, 'invoicing', 'reports', 'vat-register', q] as const,
 };
 
 /* ---------------- Компани ---------------- */
@@ -525,4 +543,131 @@ export function useOpeningBalances() {
 export function useSaveOpeningBalances() {
   const invalidate = useInvalidateTenant();
   return useMutation({ mutationFn: (input: OpeningBalancesInput) => api.saveOpeningBalances(input), onSuccess: invalidate });
+}
+
+/* ---------------- Борлуулалт, худалдан авалт (invoicing) ---------------- */
+
+export function useInvoicingSettings() {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: qk.invoicingSettings(cid), queryFn: () => api.getInvoicingSettings(), enabled });
+}
+
+export function useSaveInvoicingSettings() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: InvoicingSettingsInput) => api.updateInvoicingSettings(input), onSuccess: invalidate });
+}
+
+export function useInvoices(kind: InvoiceKind, query: InvoiceListQuery) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: qk.invoices(cid, kind, query),
+    queryFn: () => api.listInvoices(kind, query),
+    enabled,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useInvoice(kind: InvoiceKind, id: string | undefined) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: qk.invoice(cid, kind, id),
+    queryFn: () => api.getInvoice(kind, id!),
+    enabled: enabled && !!id,
+  });
+}
+
+export function useSaveInvoice(kind: InvoiceKind) {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: ({ id, input }: { id?: string; input: InvoiceInput }) =>
+      id ? api.updateInvoice(kind, id, input) : api.createInvoice(kind, input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteInvoice(kind: InvoiceKind) {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (id: string) => api.deleteInvoice(kind, id), onSuccess: invalidate });
+}
+
+/** Батлах/цуцлах нь журнал, тайлан, үлдэгдэл, тооцоо нийлсэн актад нөлөөлнө — tenant бүхэлдээ шинэчлэгдэнэ */
+export function usePostInvoice(kind: InvoiceKind) {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (id: string) => api.postInvoice(kind, id), onSuccess: invalidate });
+}
+
+export function useCancelInvoice(kind: InvoiceKind) {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: CancelInvoiceInput }) => api.cancelInvoice(kind, id, input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useAllocations(query: AllocationListQuery | null) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: ['tenant', cid, 'invoicing', 'allocations', query],
+    queryFn: () => api.listAllocations(query!),
+    enabled: enabled && !!query,
+  });
+}
+
+export function useUnallocatedPayments(query: UnallocatedPaymentsQuery | null) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: qk.unallocated(cid, query ?? { partnerId: '', kind: 'sales' }),
+    queryFn: () => api.listUnallocatedPayments(query!),
+    enabled: enabled && !!query,
+  });
+}
+
+export function useCreateAllocation() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: AllocationInput) => api.createAllocation(input), onSuccess: invalidate });
+}
+
+export function useDeleteAllocation() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (id: string) => api.deleteAllocation(id), onSuccess: invalidate });
+}
+
+export function useAgingReport(query: AgingQuery | null) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: qk.aging(cid, query ?? { kind: 'sales', asOf: '' }),
+    queryFn: () => api.getAgingReport(query!),
+    enabled: enabled && !!query,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useStatementOfAccount(query: StatementQuery | null) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: qk.statementOfAccount(cid, query ?? { partnerId: '', accountId: '', from: '', to: '' }),
+    queryFn: () => api.getStatementOfAccount(query!),
+    enabled: enabled && !!query,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useVatRegister(query: VatRegisterQuery | null) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: qk.vatRegister(cid, query ?? { year: 0, month: 0 }),
+    queryFn: () => api.getVatRegister(query!),
+    enabled: enabled && !!query,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useTaxRates(code = 'VAT') {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: ['tenant', cid, 'invoicing', 'tax-rates', code],
+    queryFn: () => api.listTaxRates(code),
+    enabled,
+    staleTime: 10 * 60_000,
+  });
 }

@@ -1,4 +1,4 @@
-import { COMPANY_HEADER, type AuthResponse } from '@sanhuu/shared';
+import { COMPANY_HEADER, InvoiceKindPath, type AuthResponse } from '@sanhuu/shared';
 import type { ApiClient } from './client';
 import { ApiRequestError, createApiError, defaultMessageForStatus, isPaymentRequired } from './errors';
 import { companyStore, sessionEvents, subscriptionEvents, tokenStore } from './session';
@@ -212,5 +212,26 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
       request('PUT', `/statements/account-mapping/${enc(accountId)}`, { ...tenant, body: input }),
     getOpeningBalances: () => request('GET', '/statements/opening-balances', tenant),
     saveOpeningBalances: (input) => request('PUT', '/statements/opening-balances', { ...tenant, body: input }),
+
+    // Invoicing
+    getInvoicingSettings: () => request('GET', '/invoicing/settings', tenant),
+    updateInvoicingSettings: (input) => request('PUT', '/invoicing/settings', { ...tenant, body: input }),
+    listTaxRates: (code) => request('GET', '/invoicing/tax-rates', { ...tenant, query: { code } }),
+    listInvoices: (kind, q) => request('GET', `/invoicing/${InvoiceKindPath[kind]}`, { ...tenant, query: q }),
+    createInvoice: (kind, input) => request('POST', `/invoicing/${InvoiceKindPath[kind]}`, { ...tenant, body: input }),
+    getInvoice: (kind, id) => request('GET', `/invoicing/${InvoiceKindPath[kind]}/${enc(id)}`, tenant),
+    updateInvoice: (kind, id, input) =>
+      request('PUT', `/invoicing/${InvoiceKindPath[kind]}/${enc(id)}`, { ...tenant, body: input }),
+    deleteInvoice: (kind, id) => request('DELETE', `/invoicing/${InvoiceKindPath[kind]}/${enc(id)}`, tenant),
+    postInvoice: (kind, id) => request('POST', `/invoicing/${InvoiceKindPath[kind]}/${enc(id)}/post`, tenant),
+    cancelInvoice: (kind, id, input) =>
+      request('POST', `/invoicing/${InvoiceKindPath[kind]}/${enc(id)}/cancel`, { ...tenant, body: input }),
+    listAllocations: (q) => request('GET', '/invoicing/allocations', { ...tenant, query: q }),
+    createAllocation: (input) => request('POST', '/invoicing/allocations', { ...tenant, body: input }),
+    deleteAllocation: (id) => request('DELETE', `/invoicing/allocations/${enc(id)}`, tenant),
+    listUnallocatedPayments: (q) => request('GET', '/invoicing/unallocated-payments', { ...tenant, query: q }),
+    getAgingReport: (q) => request('GET', '/invoicing/reports/aging', { ...tenant, query: q }),
+    getStatementOfAccount: (q) => request('GET', '/invoicing/reports/statement', { ...tenant, query: q }),
+    getVatRegister: (q) => request('GET', '/invoicing/reports/vat-register', { ...tenant, query: q }),
   };
 }

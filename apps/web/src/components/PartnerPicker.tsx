@@ -24,6 +24,8 @@ type Props = {
   disabled?: boolean;
   /** Жагсаалтын төгсгөлд "Шинэ харилцагч" (эрхтэй үед) */
   allowCreate?: boolean;
+  /** Зөвхөн худалдан авагч / нийлүүлэгчийг хайна */
+  role?: 'customer' | 'supplier';
 };
 
 /**
@@ -42,6 +44,7 @@ export function PartnerPicker({
   dataCell,
   disabled,
   allowCreate = true,
+  role,
 }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -57,7 +60,7 @@ export function PartnerPicker({
   const { company } = useCurrentCompany();
   const canCreate = allowCreate && canWriteTreasury(company?.role);
   const search = useDebouncedValue((query ?? '').trim(), 200);
-  const { data, isFetching } = usePartners({ search: search || undefined, isActive: 'true', pageSize: 20 }, { enabled: open });
+  const { data, isFetching } = usePartners({ search: search || undefined, isActive: 'true', role, pageSize: 20 }, { enabled: open });
   const results = open ? (data?.items ?? []) : [];
 
   const knownLabel = picked?.id === value ? picked.name : label || null;
@@ -105,7 +108,7 @@ export function PartnerPicker({
         : { name: text };
     setOpen(false);
     setQuery(null);
-    setDialog({ mode: 'create', initial });
+    setDialog({ mode: 'create', initial: role ? { ...initial, isCustomer: role === 'customer', isSupplier: role === 'supplier' } : initial });
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {

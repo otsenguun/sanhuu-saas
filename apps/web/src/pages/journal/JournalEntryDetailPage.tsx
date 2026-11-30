@@ -5,11 +5,13 @@ import { formatMoney, sumMoney, type JournalEntry } from '@sanhuu/shared';
 import {
   useCashDocuments,
   useDeleteJournalEntry,
+  useInvoices,
   useJournalEntry,
   usePostJournalEntry,
   useReverseJournalEntry,
 } from '@/api/hooks';
 import { Amount, SourceBadge, StatusBadge } from '@/components/ledger';
+import { invoiceKindFromNumber, invoicePath } from '@/lib/invoicing';
 import { isSystemSource } from '@/lib/entry-source';
 import {
   Button,
@@ -120,6 +122,35 @@ function ReverseDialog({ entry, open, onClose }: { entry: JournalEntry; open: bo
 const CASH_DOC_NUMBER = /^(КО|КЗ|БО|БЗ)-\d{4}-\d+$/;
 
 /** Касс, харилцахаас үүссэн бичилт: журналаас засахгүй, эх баримт руу нь чиглүүлнэ */
+const INVOICE_NUMBER = /(БН|ХН)-d{4}-d{6}/;
+
+/** Нэхэмжлэхээс үүссэн бичилт: нэхэмжлэхийн дугаарыг лавлагаа/утгаас таньж, нэхэмжлэх рүү холбоно */
+function InvoicingEntryNotice({ entry }: { entry: JournalEntry }) {
+  const number = INVOICE_NUMBER.exec(entry.reference ?? '')?.[0] ?? INVOICE_NUMBER.exec(entry.description)?.[0] ?? null;
+  const kind = invoiceKindFromNumber(number);
+  const q = useInvoices(kind ?? 'sales', kind ? { search: number!, pageSize: 5 } : { pageSize: 1, page: 1 });
+  const invoice = kind ? q.data?.items.find((i) => i.number === number) : undefined;
+  return (
+    <InfoAlert className="mb-4">
+      {number ? (
+        <>
+          Энэ бичилт {entry.reversalOfId ? 'нэхэмжлэхийн цуцлалтаас' : 'нэхэмжлэхээс'}{' '}
+          {invoice && kind ? (
+            <Link to={invoicePath(kind, invoice.id)} className="font-mono font-medium underline hover:no-underline">
+              {number}
+            </Link>
+          ) : (
+            <span className="font-mono font-medium">{number}</span>
+          )}{' '}
+          автоматаар үүссэн тул журналаас засах, буцаах боломжгүй. Нэхэмжлэхийг цуцлах замаар буцаана.
+        </>
+      ) : (
+        <>Энэ бичилт нэхэмжлэхээс автоматаар үүссэн тул журналаас засах, буцаах боломжгүй. Нэхэмжлэхийг цуцлах замаар буцаана.</>
+      )}
+    </InfoAlert>
+  );
+}
+
 function TreasuryEntryNotice({ entry }: { entry: JournalEntry }) {
   const docNumber = entry.reference && CASH_DOC_NUMBER.test(entry.reference) ? entry.reference : null;
   // Гэрээнд бичилтээс баримтын id байхгүй тул тухайн өдрийн баримтуудаас дугаараар нь олно
@@ -251,6 +282,7 @@ export function JournalEntryDetailPage() {
       />
 
       {isTreasury && <TreasuryEntryNotice entry={entry} />}
+      {entry.source === 'invoicing' && <InvoicingEntryNotice entry={entry} />}
       {isOpening && (
         <InfoAlert className="mb-4">
           {entry.reversalOfId

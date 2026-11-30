@@ -1,5 +1,25 @@
 import type {
   Account,
+  AgingQuery,
+  AgingReport,
+  AllocationInput,
+  CancelInvoiceInput,
+  Invoice,
+  InvoiceKind,
+  InvoiceQuery,
+  InvoiceSummary,
+  InvoicingSettings,
+  InvoicingSettingsInput,
+  PaymentAllocation,
+  PurchaseInvoiceInput,
+  SalesInvoiceInput,
+  StatementOfAccount,
+  StatementQuery,
+  TaxRate,
+  UnallocatedPayment,
+  UnallocatedPaymentsQuery,
+  VatRegister,
+  VatRegisterQuery,
   AccountMappingReport,
   AccountMappingRow,
   BillingInvoice,
@@ -61,6 +81,10 @@ export type JournalEntryListQuery = {
   page?: number;
   pageSize?: number;
 };
+
+export type InvoiceListQuery = Partial<Omit<InvoiceQuery, 'page' | 'pageSize'>> & { page?: number; pageSize?: number };
+export type InvoiceInput = SalesInvoiceInput | PurchaseInvoiceInput;
+export type AllocationListQuery = { invoiceId?: string; cashDocumentId?: string };
 
 export type DateRange = { from: string; to: string };
 export type GeneralLedgerParams = DateRange & { accountId: string };
@@ -183,4 +207,33 @@ export interface ApiClient {
   getOpeningBalances(): Promise<OpeningBalances>;
   /** owner, chief_accountant. Хуучныг сторнодож шинийг батлана; lines=[] бол цуцална */
   saveOpeningBalances(input: OpeningBalancesInput): Promise<OpeningBalances>;
+
+  // Invoicing: тохиргоо
+  getInvoicingSettings(): Promise<InvoicingSettings>;
+  /** owner, chief_accountant */
+  updateInvoicingSettings(input: InvoicingSettingsInput): Promise<InvoicingSettings>;
+  listTaxRates(code?: string): Promise<TaxRate[]>;
+
+  // Invoicing: борлуулалт (sales) / худалдан авалтын (purchase) нэхэмжлэх
+  listInvoices(kind: InvoiceKind, query: InvoiceListQuery): Promise<Paginated<InvoiceSummary>>;
+  createInvoice(kind: InvoiceKind, input: InvoiceInput): Promise<Invoice>;
+  getInvoice(kind: InvoiceKind, id: string): Promise<Invoice>;
+  /** Зөвхөн ноорог */
+  updateInvoice(kind: InvoiceKind, id: string, input: InvoiceInput): Promise<Invoice>;
+  deleteInvoice(kind: InvoiceKind, id: string): Promise<void>;
+  /** Дугаар олгож, source='invoicing' журналын бичилт үүсгэнэ */
+  postInvoice(kind: InvoiceKind, id: string): Promise<Invoice>;
+  /** Сторно; хүчинтэй тулгалттай бол 409 */
+  cancelInvoice(kind: InvoiceKind, id: string, input: CancelInvoiceInput): Promise<Invoice>;
+
+  // Invoicing: төлбөрийн тулгалт
+  listAllocations(query: AllocationListQuery): Promise<PaymentAllocation[]>;
+  createAllocation(input: AllocationInput): Promise<PaymentAllocation>;
+  deleteAllocation(id: string): Promise<void>;
+  listUnallocatedPayments(query: UnallocatedPaymentsQuery): Promise<UnallocatedPayment[]>;
+
+  // Invoicing: тайлан
+  getAgingReport(query: AgingQuery): Promise<AgingReport>;
+  getStatementOfAccount(query: StatementQuery): Promise<StatementOfAccount>;
+  getVatRegister(query: VatRegisterQuery): Promise<VatRegister>;
 }

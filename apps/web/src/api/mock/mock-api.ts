@@ -1,9 +1,19 @@
 import Decimal from 'decimal.js';
 import {
   AccountTypeLabel,
+  AgingQuery,
+  AllocationInput,
   CancelCashDocumentInput,
+  CancelInvoiceInput,
   CashDocumentInput,
   CheckoutInput,
+  InvoiceKindLabel,
+  InvoicingSettingsInput,
+  PurchaseInvoiceInput,
+  SalesInvoiceInput,
+  StatementQuery,
+  VatRegisterQuery,
+  sumMoney,
   CreateAccountInput,
   CreateCashBankAccountInput,
   CreateCompanyInput,
@@ -31,7 +41,23 @@ import {
   type Account,
   type AccountMappingReport,
   type AccountMappingRow,
+  type AccountStatementLineKind,
+  type AgingReport,
   type AuthResponse,
+  type Invoice,
+  type InvoiceKind,
+  type InvoiceLineInput,
+  type InvoiceStatus,
+  type InvoiceSummary,
+  type InvoicingSettings,
+  type PaymentAllocation,
+  type SettingsAccount,
+  type StatementLine,
+  type StatementOfAccount,
+  type TaxRate,
+  type UnallocatedPayment,
+  type VatRegister,
+  type VatTreatment,
   type BillingInvoice,
   type BillingInvoiceDetail,
   type CompanySubscription,
@@ -89,6 +115,17 @@ import {
   planPrice,
   subscriptionInfo,
 } from './billing-logic';
+import {
+  buildAgingReport,
+  buildVatRegister,
+  computeLines,
+  formatInvoiceNumber,
+  invoicePrefix,
+  paymentStatusOf,
+  vatRateOn,
+  type AgingSource,
+  type VatSourceInvoice,
+} from './invoicing-logic';
 import {
   ALL_LINES,
   LINE_BY_CODE,
@@ -183,6 +220,60 @@ type StoredCashDoc = {
   createdAt: string;
 };
 
+type StoredInvoiceLine = {
+  id: string;
+  description: string;
+  accountId: string;
+  quantity: string;
+  unitPrice: string;
+  vatTreatment: VatTreatment;
+  vatRate: string;
+  net: string;
+  vat: string;
+  total: string;
+};
+
+type StoredInvoice = {
+  id: string;
+  kind: InvoiceKind;
+  number: string | null;
+  status: InvoiceStatus;
+  partnerId: string;
+  date: string;
+  dueDate: string;
+  reference: string | null;
+  description: string | null;
+  supplierInvoiceNumber: string | null;
+  lines: StoredInvoiceLine[];
+  journalEntryId: string | null;
+  partyAccountId: string | null;
+  vatDeductible: boolean;
+  reversalEntryId: string | null;
+  cancelDate: string | null;
+  cancelReason: string | null;
+  postedAt: string | null;
+  createdAt: string;
+};
+
+type StoredAllocation = { id: string; cashDocumentId: string; invoiceId: string; amount: string; createdAt: string };
+
+type StoredInvoicingSettings = {
+  arAccountId: string | null;
+  apAccountId: string | null;
+  outputVatAccountId: string | null;
+  inputVatAccountId: string | null;
+  defaultRevenueAccountId: string | null;
+  defaultExpenseAccountId: string | null;
+};
+
+type InvoicingState = {
+  invoices: StoredInvoice[];
+  allocations: StoredAllocation[];
+  settings: StoredInvoicingSettings | null;
+  /** "БН-2026" гэх мэт угтвар + оноор дугаарлалт */
+  seq: Record<string, number>;
+};
+
 type MockCompany = {
   id: string;
   name: string;
@@ -210,6 +301,8 @@ type MockCompany = {
   billingInvoices: BillingInvoiceDetail[];
   /** Дансанд шууд тохируулсан тайлангийн мөр: accountId → lineCode */
   statementLines: Record<string, string>;
+  /** Борлуулалт, худалдан авалт (хуучин өгөгдөлд байхгүй — invState() үүсгэнэ) */
+  invoicing?: InvoicingState;
 };
 
 type MockUser = { id: string; email: string; fullName: string; password: string };
@@ -821,6 +914,505 @@ function reverseTransferIn(c: MockCompany, entryId: string, input: ReverseTransf
   const receivingAcc = receiving ? c.cashAccounts.find((a) => a.accountId === receiving.accountId) : undefined;
   if (receiving && receivingAcc) assertSufficientFunds(c, receivingAcc, data.date, receiving.debit);
   return reverseEntry(c, e.id, { date: data.date, description: data.description?.trim() || `Шилжүүлгийн сторно: ${e.number} — ${e.description}`.slice(0, 500) }, postedAt);
+}
+
+/* ---------------- Борлуулалт, худалдан авалт (invoicing) ---------------- */
+
+const MOCK_TAX_RATES: TaxRate[] = [
+  { id: '00000000-0000-4000-8000-000000000010', code: 'VAT', rate: '10.00', effectiveFrom: '2000-01-01', note: 'Нэмэгдсэн өртгийн албан татвар' },
+];
+
+/** Mock chart-д НӨАТ-ын данс: 3111 (өглөг), 1203 (авлага) */
+const DEFAULT_SETTING_CODES = {
+  arAccountId: '1201',
+  apAccountId: '3101',
+  outputVatAccountId: '3111',
+  inputVatAccountId: '1203',
+  defaultRevenueAccountId: '6101',
+  defaultExpenseAccountId: '7001',
+} as const;
+
+function invState(c: MockCompany): InvoicingState {
+  c.invoicing ??= { invoices: [], allocations: [], settings: null, seq: {} };
+  return c.invoicing;
+}
+
+function settingsAccountOf(c: MockCompany, id: string | null | undefined): SettingsAccount | null {
+  const a = id ? c.accounts.find((x) => x.id === id) : undefined;
+  return a ? { id: a.id, code: a.code, name: a.name } : null;
+}
+
+function invoicingSettingsIn(c: MockCompany): StoredInvoicingSettings {
+  const st = invState(c);
+  if (!st.settings) {
+    const byCode = new Map(c.accounts.map((a) => [a.code, a.id]));
+    st.settings = Object.fromEntries(
+      Object.entries(DEFAULT_SETTING_CODES).map(([k, code]) => [k, byCode.get(code) ?? null]),
+    ) as StoredInvoicingSettings;
+  }
+  return st.settings;
+}
+
+function hydrateSettings(c: MockCompany): InvoicingSettings {
+  const s = invoicingSettingsIn(c);
+  return {
+    arAccount: settingsAccountOf(c, s.arAccountId),
+    apAccount: settingsAccountOf(c, s.apAccountId),
+    outputVatAccount: settingsAccountOf(c, s.outputVatAccountId),
+    inputVatAccount: settingsAccountOf(c, s.inputVatAccountId),
+    defaultRevenueAccount: settingsAccountOf(c, s.defaultRevenueAccountId),
+    defaultExpenseAccount: settingsAccountOf(c, s.defaultExpenseAccountId),
+    companyIsVatPayer: c.isVatPayer,
+  };
+}
+
+function saveInvoicingSettingsIn(c: MockCompany, input: InvoicingSettingsInput): InvoicingSettings {
+  const data = parse(InvoicingSettingsInput, input);
+  const check = (id: string | null, label: string, types: string[]) => {
+    if (!id) return;
+    const a = c.accounts.find((x) => x.id === id);
+    if (!a) fail(400, `${label}: данс олдсонгүй`);
+    if (a.isGroup || !a.isActive) fail(400, `${label}: «${a.code}» данс идэвхгүй эсвэл бүлэг данс байна`);
+    if (!types.includes(a.type)) fail(400, `${label}: «${a.code} ${a.name}» дансны төрөл тохирохгүй`);
+  };
+  check(data.arAccountId, 'Авлагын данс', ['asset']);
+  check(data.apAccountId, 'Өглөгийн данс', ['liability']);
+  check(data.outputVatAccountId, 'НӨАТ-ын өглөг', ['liability']);
+  check(data.inputVatAccountId, 'НӨАТ-ын авлага', ['asset']);
+  check(data.defaultRevenueAccountId, 'Анхдагч орлогын данс', ['revenue']);
+  check(data.defaultExpenseAccountId, 'Анхдагч зардлын данс', ['expense', 'asset']);
+  invState(c).settings = { ...data };
+  return hydrateSettings(c);
+}
+
+function findInvoice(c: MockCompany, kind: InvoiceKind, id: string): StoredInvoice {
+  const inv = invState(c).invoices.find((x) => x.id === id && x.kind === kind);
+  if (!inv) fail(404, 'Нэхэмжлэх олдсонгүй');
+  return inv;
+}
+
+const activeAllocations = (c: MockCompany, invoiceId: string): StoredAllocation[] =>
+  invState(c).allocations.filter(
+    (a) => a.invoiceId === invoiceId && c.cashDocs.find((d) => d.id === a.cashDocumentId)?.status === 'posted',
+  );
+
+function hydrateAllocation(c: MockCompany, a: StoredAllocation): PaymentAllocation {
+  const doc = findCashDoc(c, a.cashDocumentId);
+  const inv = invState(c).invoices.find((x) => x.id === a.invoiceId)!;
+  return {
+    id: a.id,
+    cashDocumentId: doc.id,
+    cashDocumentNumber: doc.number,
+    cashDocumentDate: doc.date,
+    cashDocumentType: doc.type,
+    cashDocumentStatus: doc.status,
+    invoiceId: inv.id,
+    invoiceKind: inv.kind,
+    invoiceNumber: inv.number,
+    invoiceDate: inv.date,
+    partnerId: inv.partnerId,
+    amount: a.amount,
+    isActive: doc.status === 'posted',
+    createdAt: a.createdAt,
+  };
+}
+
+function invoiceTotals(inv: StoredInvoice) {
+  return {
+    net: sumMoney(inv.lines.map((l) => l.net)),
+    vat: sumMoney(inv.lines.map((l) => l.vat)),
+    total: sumMoney(inv.lines.map((l) => l.total)),
+  };
+}
+
+function summarizeInvoice(c: MockCompany, inv: StoredInvoice): InvoiceSummary {
+  const t = invoiceTotals(inv);
+  const paid = sumMoney(activeAllocations(c, inv.id).map((a) => a.amount));
+  const partner = c.partners.find((p) => p.id === inv.partnerId);
+  const entry = inv.journalEntryId ? c.entries.find((e) => e.id === inv.journalEntryId) : undefined;
+  const posted = inv.status === 'posted';
+  return {
+    id: inv.id,
+    kind: inv.kind,
+    number: inv.number,
+    status: inv.status,
+    partnerId: inv.partnerId,
+    partnerName: partner?.name ?? '',
+    partnerRegistrationNumber: partner?.registrationNumber ?? null,
+    date: inv.date,
+    dueDate: inv.dueDate,
+    reference: inv.reference,
+    supplierInvoiceNumber: inv.supplierInvoiceNumber,
+    netAmount: t.net,
+    vatAmount: t.vat,
+    totalAmount: t.total,
+    paidAmount: paid,
+    outstanding: posted ? new Decimal(t.total).minus(paid).toFixed(2) : '0.00',
+    paymentStatus: posted ? paymentStatusOf(t.total, paid) : 'unpaid',
+    journalEntryId: inv.journalEntryId,
+    journalEntryNumber: entry?.number ?? null,
+    createdAt: inv.createdAt,
+  };
+}
+
+function hydrateInvoice(c: MockCompany, inv: StoredInvoice): Invoice {
+  const byId = new Map(c.accounts.map((a) => [a.id, a]));
+  return {
+    ...summarizeInvoice(c, inv),
+    description: inv.description,
+    lines: inv.lines.map((l, i) => ({
+      id: l.id,
+      lineNo: i + 1,
+      description: l.description,
+      accountId: l.accountId,
+      accountCode: byId.get(l.accountId)?.code ?? '',
+      accountName: byId.get(l.accountId)?.name ?? '',
+      quantity: l.quantity,
+      unitPrice: l.unitPrice,
+      vatTreatment: l.vatTreatment,
+      vatRate: l.vatRate,
+      netAmount: l.net,
+      vatAmount: l.vat,
+      totalAmount: l.total,
+    })),
+    partyAccountId: inv.partyAccountId,
+    vatDeductible: inv.vatDeductible,
+    reversalEntryId: inv.reversalEntryId,
+    cancelDate: inv.cancelDate,
+    cancelReason: inv.cancelReason,
+    postedAt: inv.postedAt,
+    allocations: invState(c)
+      .allocations.filter((a) => a.invoiceId === inv.id)
+      .map((a) => hydrateAllocation(c, a)),
+  };
+}
+
+/** Мөрүүдийг гэрээний дүрмээр шалгаж, дүнг тооцно */
+function buildInvoiceLines(c: MockCompany, kind: InvoiceKind, date: string, lines: InvoiceLineInput[]): StoredInvoiceLine[] {
+  const errors: string[] = [];
+  lines.forEach((l, i) => {
+    const a = c.accounts.find((x) => x.id === l.accountId);
+    const n = `${i + 1}-р мөр`;
+    if (!a) errors.push(`${n}: данс олдсонгүй`);
+    else if (a.isGroup || !a.isActive) errors.push(`${n}: ${a.code} данс идэвхгүй эсвэл бүлэг данс байна`);
+    else if (kind === 'sales' && a.type !== 'revenue') errors.push(`${n}: ${a.code} данс орлогын данс биш байна`);
+    else if (kind === 'purchase' && a.type !== 'expense' && a.type !== 'asset')
+      errors.push(`${n}: ${a.code} данс зардал эсвэл хөрөнгийн данс биш байна`);
+    if (!c.isVatPayer && l.vatTreatment !== 'none') errors.push(`${n}: НӨАТ төлөгч биш компанид зөвхөн «НӨАТ-гүй» сонгоно`);
+  });
+  const rate = vatRateOn(MOCK_TAX_RATES, date);
+  if (lines.some((l) => l.vatTreatment === 'standard') && rate === null) errors.push(`${date} огноонд хүчинтэй НӨАТ-ын хувь олдсонгүй`);
+  if (errors.length) fail(400, errors);
+  const calc = computeLines(lines, rate);
+  return lines.map((l, i) => ({
+    id: uid(),
+    description: l.description.trim(),
+    accountId: l.accountId,
+    quantity: new Decimal(l.quantity).toFixed(4).replace(/\.?0+$/, ''),
+    unitPrice: new Decimal(l.unitPrice).toFixed(2),
+    vatTreatment: l.vatTreatment,
+    vatRate: calc.lines[i].vatRate,
+    net: calc.lines[i].net,
+    vat: calc.lines[i].vat,
+    total: calc.lines[i].total,
+  }));
+}
+
+function invoiceFields(c: MockCompany, kind: InvoiceKind, input: SalesInvoiceInput | PurchaseInvoiceInput) {
+  const data = parse(kind === 'sales' ? SalesInvoiceInput : PurchaseInvoiceInput, input) as PurchaseInvoiceInput;
+  const partner = c.partners.find((p) => p.id === data.partnerId);
+  if (!partner) fail(400, 'Харилцагч олдсонгүй');
+  if (!partner.isActive) fail(400, `«${partner.name}» харилцагч идэвхгүй байна`);
+  if (kind === 'sales' && !partner.isCustomer) fail(400, `«${partner.name}» харилцагч худалдан авагч биш байна`);
+  if (kind === 'purchase' && !partner.isSupplier) fail(400, `«${partner.name}» харилцагч нийлүүлэгч биш байна`);
+  const dueDate = data.dueDate || data.date;
+  if (dueDate < data.date) fail(400, 'Төлөх хугацаа нэхэмжлэхийн огнооноос өмнө байж болохгүй');
+  return {
+    partnerId: data.partnerId,
+    date: data.date,
+    dueDate,
+    reference: data.reference?.trim() || null,
+    description: data.description?.trim() || null,
+    supplierInvoiceNumber: kind === 'purchase' ? data.supplierInvoiceNumber?.trim() || null : null,
+    lines: buildInvoiceLines(c, kind, data.date, data.lines),
+  };
+}
+
+function createInvoiceIn(c: MockCompany, kind: InvoiceKind, input: SalesInvoiceInput | PurchaseInvoiceInput, createdAt = nowIso()): StoredInvoice {
+  const inv: StoredInvoice = {
+    id: uid(),
+    kind,
+    number: null,
+    status: 'draft',
+    ...invoiceFields(c, kind, input),
+    journalEntryId: null,
+    partyAccountId: null,
+    vatDeductible: kind === 'sales' ? true : c.isVatPayer,
+    reversalEntryId: null,
+    cancelDate: null,
+    cancelReason: null,
+    postedAt: null,
+    createdAt,
+  };
+  invState(c).invoices.push(inv);
+  return inv;
+}
+
+function postInvoiceIn(c: MockCompany, kind: InvoiceKind, id: string, postedAt = nowIso()): StoredInvoice {
+  const inv = findInvoice(c, kind, id);
+  if (inv.status !== 'draft') fail(409, 'Зөвхөн ноорог нэхэмжлэхийг батлах боломжтой');
+  const st = invState(c);
+  const settings = invoicingSettingsIn(c);
+  const partyId = kind === 'sales' ? settings.arAccountId : settings.apAccountId;
+  const vatId = kind === 'sales' ? settings.outputVatAccountId : settings.inputVatAccountId;
+  if (!partyId || !vatId) fail(400, 'Борлуулалтын тохиргоо дутуу байна — авлага, өглөг, НӨАТ-ын дансыг тохируулна уу');
+  // Хувь, дүнг батлах огноогоор дахин тооцно
+  const lines = buildInvoiceLines(
+    c,
+    kind,
+    inv.date,
+    inv.lines.map((l) => ({ description: l.description, accountId: l.accountId, quantity: l.quantity, unitPrice: l.unitPrice, vatTreatment: l.vatTreatment })),
+  );
+  inv.lines = lines;
+  assertOpenPeriod(c, inv.date);
+  const t = invoiceTotals(inv);
+  const vat = new Decimal(t.vat);
+  const partnerName = partnerNameOf(c, inv.partnerId) ?? '';
+  const year = inv.date.slice(0, 4);
+  const seqKey = `${invoicePrefix(kind)}-${year}`;
+  const number = formatInvoiceNumber(kind, year, (st.seq[seqKey] ?? 0) + 1);
+  inv.vatDeductible = kind === 'sales' ? true : c.isVatPayer;
+
+  const entryLines: JournalEntryInput['lines'] =
+    kind === 'sales'
+      ? [
+          { accountId: partyId, debit: t.total, credit: '0.00', partnerId: inv.partnerId, description: `${number} ${partnerName}` },
+          ...inv.lines.map((l) => ({ accountId: l.accountId, debit: '0.00', credit: l.net, description: l.description })),
+          ...(vat.gt(0) ? [{ accountId: vatId, debit: '0.00', credit: t.vat, description: `НӨАТ ${number}` }] : []),
+        ]
+      : [
+          ...inv.lines.map((l) => ({
+            accountId: l.accountId,
+            debit: inv.vatDeductible ? l.net : new Decimal(l.net).plus(l.vat).toFixed(2),
+            credit: '0.00',
+            description: l.description,
+          })),
+          ...(vat.gt(0) && inv.vatDeductible ? [{ accountId: vatId, debit: t.vat, credit: '0.00', description: `НӨАТ ${number}` }] : []),
+          { accountId: partyId, debit: '0.00', credit: t.total, partnerId: inv.partnerId, description: `${number} ${partnerName}` },
+        ];
+  const entry = createEntry(
+    c,
+    { date: inv.date, description: `${InvoiceKindLabel[kind]} ${number} — ${partnerName}`.slice(0, 500), reference: number, lines: entryLines },
+    postedAt,
+  );
+  entry.source = 'invoicing';
+  entry.sourceDocumentId = inv.id;
+  postEntry(c, entry.id, postedAt);
+
+  st.seq[seqKey] = (st.seq[seqKey] ?? 0) + 1;
+  inv.number = number;
+  inv.status = 'posted';
+  inv.journalEntryId = entry.id;
+  inv.partyAccountId = partyId;
+  inv.postedAt = postedAt;
+  return inv;
+}
+
+function cancelInvoiceIn(c: MockCompany, kind: InvoiceKind, id: string, input: CancelInvoiceInput, postedAt = nowIso()): StoredInvoice {
+  const data = parse(CancelInvoiceInput, input);
+  const inv = findInvoice(c, kind, id);
+  if (inv.status === 'draft') fail(409, 'Ноорог нэхэмжлэхийг цуцлах боломжгүй — устгана уу');
+  if (inv.status === 'cancelled') fail(409, 'Нэхэмжлэх аль хэдийн цуцлагдсан байна');
+  if (data.date < inv.date) fail(400, 'Цуцлах огноо нэхэмжлэхийн огнооноос өмнө байж болохгүй');
+  if (activeAllocations(c, inv.id).length > 0) {
+    fail(409, 'Төлбөрийн тулгалттай нэхэмжлэхийг цуцлах боломжгүй. Эхлээд тулгалтыг хасна уу');
+  }
+  if (!inv.journalEntryId) fail(409, 'Нэхэмжлэхэд холбогдсон журналын бичилт олдсонгүй');
+  const reason = data.reason?.trim();
+  const rev = reverseEntry(
+    c,
+    inv.journalEntryId,
+    { date: data.date, description: `Цуцлалт: ${inv.number}${reason ? ` — ${reason}` : ''}`.slice(0, 500) },
+    postedAt,
+  );
+  rev.reference = inv.number;
+  inv.status = 'cancelled';
+  inv.reversalEntryId = rev.id;
+  inv.cancelDate = data.date;
+  inv.cancelReason = reason || null;
+  return inv;
+}
+
+function createAllocationIn(c: MockCompany, input: AllocationInput, createdAt = nowIso()): StoredAllocation {
+  const data = parse(AllocationInput, input);
+  const st = invState(c);
+  const inv = st.invoices.find((x) => x.id === data.invoiceId);
+  if (!inv) fail(404, 'Нэхэмжлэх олдсонгүй');
+  const doc = c.cashDocs.find((d) => d.id === data.cashDocumentId);
+  if (!doc) fail(404, 'Мөнгөн баримт олдсонгүй');
+  if (inv.status !== 'posted') fail(409, 'Зөвхөн батлагдсан нэхэмжлэхэд төлбөр тулгана');
+  if (doc.status !== 'posted') fail(409, 'Зөвхөн батлагдсан мөнгөн баримтыг тулгана');
+  if (!doc.partnerId || doc.partnerId !== inv.partnerId) fail(400, 'Мөнгөн баримт, нэхэмжлэхийн харилцагч ижил байх ёстой');
+  if ((inv.kind === 'sales') !== (doc.type === 'receipt')) {
+    fail(400, inv.kind === 'sales' ? 'Борлуулалтын нэхэмжлэхэд зөвхөн орлогын баримт тулгана' : 'Худалдан авалтын нэхэмжлэхэд зөвхөн зарлагын баримт тулгана');
+  }
+  if (doc.counterAccountId !== inv.partyAccountId) {
+    fail(400, 'Мөнгөн баримтын харьцсан данс нэхэмжлэхийн авлага/өглөгийн дансаас өөр байна');
+  }
+  const docAllocated = sumMoney(st.allocations.filter((a) => a.cashDocumentId === doc.id).map((a) => a.amount));
+  const unallocated = new Decimal(doc.amount).minus(docAllocated);
+  const outstanding = new Decimal(summarizeInvoice(c, inv).outstanding);
+  const amount = new Decimal(data.amount);
+  if (amount.gt(unallocated)) fail(400, `Дүн баримтын тулгагдаагүй үлдэгдлээс (${formatMoney(unallocated)}) их байна`);
+  if (amount.gt(outstanding)) fail(400, `Дүн нэхэмжлэхийн үлдэгдлээс (${formatMoney(outstanding)}) их байна`);
+  const alloc: StoredAllocation = { id: uid(), cashDocumentId: doc.id, invoiceId: inv.id, amount: amount.toFixed(2), createdAt };
+  st.allocations.push(alloc);
+  return alloc;
+}
+
+function unallocatedPaymentsIn(c: MockCompany, partnerId: string, kind: InvoiceKind): UnallocatedPayment[] {
+  const st = invState(c);
+  const type = kind === 'sales' ? 'receipt' : 'payment';
+  return c.cashDocs
+    .filter((d) => d.status === 'posted' && d.type === type && d.partnerId === partnerId)
+    .map((d) => {
+      const allocated = sumMoney(st.allocations.filter((a) => a.cashDocumentId === d.id).map((a) => a.amount));
+      return {
+        cashDocumentId: d.id,
+        number: d.number ?? '',
+        date: d.date,
+        type: d.type,
+        cashBankAccountName: c.cashAccounts.find((a) => a.id === d.cashBankAccountId)?.name ?? '',
+        counterAccountId: d.counterAccountId,
+        description: d.description,
+        amount: d.amount,
+        allocatedAmount: allocated,
+        unallocatedAmount: new Decimal(d.amount).minus(allocated).toFixed(2),
+      };
+    })
+    .filter((p) => new Decimal(p.unallocatedAmount).gt(0))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.number.localeCompare(b.number));
+}
+
+function agingIn(c: MockCompany, q: AgingQuery): AgingReport {
+  const data = parse(AgingQuery, q);
+  const sources: AgingSource[] = [];
+  for (const inv of invState(c).invoices) {
+    if (inv.kind !== data.kind || inv.status !== 'posted') continue;
+    if (data.partnerId && inv.partnerId !== data.partnerId) continue;
+    const s = summarizeInvoice(c, inv);
+    sources.push({
+      invoiceId: inv.id,
+      number: inv.number ?? '',
+      partnerId: inv.partnerId,
+      partnerName: s.partnerName,
+      registrationNumber: s.partnerRegistrationNumber,
+      date: inv.date,
+      dueDate: inv.dueDate,
+      totalAmount: s.totalAmount,
+      outstanding: s.outstanding,
+    });
+  }
+  return buildAgingReport(data.kind, data.asOf, sources);
+}
+
+function vatRegisterIn(c: MockCompany, q: VatRegisterQuery): VatRegister {
+  const data = parse(VatRegisterQuery, q);
+  const from = `${data.year}-${String(data.month).padStart(2, '0')}-01`;
+  const to = endOfMonth(data.year, data.month);
+  const sources: VatSourceInvoice[] = invState(c)
+    .invoices.filter((i) => i.status !== 'draft')
+    .map((i) => {
+      const p = c.partners.find((x) => x.id === i.partnerId);
+      return {
+        invoiceId: i.id,
+        kind: i.kind,
+        number: i.number ?? '',
+        date: i.date,
+        partnerName: p?.name ?? '',
+        partnerRegistrationNumber: p?.registrationNumber ?? null,
+        supplierInvoiceNumber: i.supplierInvoiceNumber,
+        status: i.status as 'posted' | 'cancelled',
+        cancelDate: i.cancelDate,
+        vatDeductible: i.vatDeductible,
+        lines: i.lines.map((l) => ({ vatTreatment: l.vatTreatment, net: l.net, vat: l.vat })),
+      };
+    });
+  return buildVatRegister(data.year, data.month, from, to, sources);
+}
+
+function statementIn(c: MockCompany, q: StatementQuery): StatementOfAccount {
+  const data = parse(StatementQuery, q);
+  const partner = c.partners.find((p) => p.id === data.partnerId);
+  if (!partner) fail(404, 'Харилцагч олдсонгүй');
+  const account = c.accounts.find((a) => a.id === data.accountId);
+  if (!account) fail(404, 'Данс олдсонгүй');
+  if (data.from > data.to) fail(400, 'Эхлэх огноо дуусах огнооноос хойш байж болохгүй');
+  const st = invState(c);
+  type Row = { e: StoredEntry; l: StoredLine; date: string };
+  const rows: Row[] = [];
+  for (const e of c.entries) {
+    if (e.status === 'draft' || !e.number) continue;
+    for (const l of e.lines) {
+      if (l.accountId === data.accountId && l.partnerId === data.partnerId) rows.push({ e, l, date: ledgerDate(e) });
+    }
+  }
+  rows.sort((a, b) => a.date.localeCompare(b.date) || (a.e.postSeq ?? 0) - (b.e.postSeq ?? 0) || a.l.lineNo - b.l.lineNo);
+  const net = (r: Row) => new Decimal(r.l.debit).minus(r.l.credit);
+  const opening = rows.filter((r) => r.date < data.from).reduce((a, r) => a.plus(net(r)), new Decimal(0));
+  let running = opening;
+  const lines: StatementLine[] = [];
+  for (const r of rows.filter((x) => x.date >= data.from && x.date <= data.to)) {
+    running = running.plus(net(r));
+    const src = r.e.source;
+    const reversal = !!r.e.reversalOfId;
+    const kind: AccountStatementLineKind =
+      src === 'invoicing' ? (reversal ? 'invoice_cancel' : 'invoice') : src === 'treasury' ? (reversal ? 'payment_cancel' : 'payment') : src === 'opening' ? 'opening' : 'journal';
+    let documentNumber: string | null = null;
+    let allocatedInvoices: string[] = [];
+    if (kind === 'invoice' || kind === 'invoice_cancel') {
+      documentNumber = st.invoices.find((i) => i.id === r.e.sourceDocumentId)?.number ?? null;
+    } else if (kind === 'payment' || kind === 'payment_cancel') {
+      documentNumber = c.cashDocs.find((d) => d.id === r.e.sourceDocumentId)?.number ?? null;
+      allocatedInvoices = [
+        ...new Set(
+          st.allocations
+            .filter((a) => a.cashDocumentId === r.e.sourceDocumentId)
+            .map((a) => st.invoices.find((i) => i.id === a.invoiceId)?.number)
+            .filter((n): n is string => !!n),
+        ),
+      ];
+    }
+    lines.push({
+      date: r.date,
+      entryId: r.e.id,
+      entryNumber: r.e.number!,
+      kind,
+      documentId: kind === 'journal' || kind === 'opening' ? null : r.e.sourceDocumentId,
+      documentNumber,
+      description: r.l.description ?? r.e.description,
+      debit: r.l.debit,
+      credit: r.l.credit,
+      balance: running.toFixed(2),
+      allocatedInvoices,
+    });
+  }
+  const split = (v: Decimal) => ({ debit: v.gt(0) ? v.toFixed(2) : '0.00', credit: v.lt(0) ? v.abs().toFixed(2) : '0.00' });
+  const o = split(opening);
+  const cl = split(running);
+  return {
+    partner: { id: partner.id, name: partner.name, registrationNumber: partner.registrationNumber },
+    account: { id: account.id, code: account.code, name: account.name },
+    from: data.from,
+    to: data.to,
+    openingDebit: o.debit,
+    openingCredit: o.credit,
+    lines,
+    totalDebit: sumMoney(lines.map((l) => l.debit)),
+    totalCredit: sumMoney(lines.map((l) => l.credit)),
+    closingDebit: cl.debit,
+    closingCredit: cl.credit,
+  };
 }
 
 /* ---------------- Компани ---------------- */
@@ -1891,5 +2483,107 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
 
     saveOpeningBalances: (input) =>
       run(() => saveOpeningBalancesIn(writer(['owner', 'chief_accountant']), input), true),
+
+    /* Invoicing: тохиргоо */
+    getInvoicingSettings: () => run(() => hydrateSettings(tenant().company), true),
+
+    updateInvoicingSettings: (input) =>
+      run(() => saveInvoicingSettingsIn(writer(['owner', 'chief_accountant']), input), true),
+
+    listTaxRates: (code) => run(() => MOCK_TAX_RATES.filter((r) => !code || r.code === code)),
+
+    /* Invoicing: нэхэмжлэх */
+    listInvoices: (kind, q) =>
+      run(() => {
+        const { company } = tenant();
+        const search = q.search?.trim().toLowerCase();
+        const items = invState(company)
+          .invoices.filter((i) => i.kind === kind)
+          .map((i) => summarizeInvoice(company, i))
+          .filter(
+            (s) =>
+              (!q.partnerId || s.partnerId === q.partnerId) &&
+              (!q.status || s.status === q.status) &&
+              (!q.paymentStatus || (s.status === 'posted' && s.paymentStatus === q.paymentStatus)) &&
+              (!q.from || s.date >= q.from) &&
+              (!q.to || s.date <= q.to) &&
+              (!search || [s.number, s.reference, s.supplierInvoiceNumber, s.partnerName].some((v) => v?.toLowerCase().includes(search))),
+          )
+          .sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : b.createdAt.localeCompare(a.createdAt)));
+        return paginate(items, q.page, q.pageSize);
+      }),
+
+    createInvoice: (kind, input) =>
+      run(() => {
+        const company = writer(WRITERS);
+        return hydrateInvoice(company, createInvoiceIn(company, kind, input));
+      }, true),
+
+    getInvoice: (kind, id) =>
+      run(() => {
+        const { company } = tenant();
+        return hydrateInvoice(company, findInvoice(company, kind, id));
+      }),
+
+    updateInvoice: (kind, id, input) =>
+      run(() => {
+        const company = writer(WRITERS);
+        const inv = findInvoice(company, kind, id);
+        if (inv.status !== 'draft') fail(409, 'Зөвхөн ноорог нэхэмжлэхийг засах боломжтой');
+        Object.assign(inv, invoiceFields(company, kind, input));
+        return hydrateInvoice(company, inv);
+      }, true),
+
+    deleteInvoice: (kind, id) =>
+      run(() => {
+        const company = writer(WRITERS);
+        const inv = findInvoice(company, kind, id);
+        if (inv.status !== 'draft') fail(409, 'Зөвхөн ноорог нэхэмжлэхийг устгах боломжтой');
+        const st = invState(company);
+        st.invoices = st.invoices.filter((i) => i.id !== id);
+      }, true),
+
+    postInvoice: (kind, id) =>
+      run(() => {
+        const company = writer(WRITERS);
+        return hydrateInvoice(company, postInvoiceIn(company, kind, id));
+      }, true),
+
+    cancelInvoice: (kind, id, input) =>
+      run(() => {
+        const company = writer(WRITERS);
+        return hydrateInvoice(company, cancelInvoiceIn(company, kind, id, input));
+      }, true),
+
+    /* Invoicing: төлбөрийн тулгалт */
+    listAllocations: (q) =>
+      run(() => {
+        const { company } = tenant();
+        if (!q.invoiceId && !q.cashDocumentId) fail(400, 'invoiceId эсвэл cashDocumentId заавал');
+        return invState(company)
+          .allocations.filter((a) => (!q.invoiceId || a.invoiceId === q.invoiceId) && (!q.cashDocumentId || a.cashDocumentId === q.cashDocumentId))
+          .map((a) => hydrateAllocation(company, a));
+      }),
+
+    createAllocation: (input) =>
+      run(() => {
+        const company = writer(WRITERS);
+        return hydrateAllocation(company, createAllocationIn(company, input));
+      }, true),
+
+    deleteAllocation: (id) =>
+      run(() => {
+        const company = writer(WRITERS);
+        const st = invState(company);
+        if (!st.allocations.some((a) => a.id === id)) fail(404, 'Тулгалт олдсонгүй');
+        st.allocations = st.allocations.filter((a) => a.id !== id);
+      }, true),
+
+    listUnallocatedPayments: (q) => run(() => unallocatedPaymentsIn(tenant().company, q.partnerId, q.kind)),
+
+    /* Invoicing: тайлан */
+    getAgingReport: (q) => run(() => agingIn(tenant().company, q)),
+    getStatementOfAccount: (q) => run(() => statementIn(tenant().company, q)),
+    getVatRegister: (q) => run(() => vatRegisterIn(tenant().company, q)),
   };
 }

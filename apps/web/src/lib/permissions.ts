@@ -17,3 +17,10 @@ export const canViewBillingInvoices = (role: CompanyRole | undefined): boolean =
 export const canManageStatements = (role: CompanyRole | undefined): boolean => role === 'owner' || role === 'chief_accountant';
 
 export const NO_TREASURY_WRITE ='Энэ үйлдлийг хийх эрх танд байхгүй (зөвхөн харах эрхтэй)';
+
+/** Нэхэмжлэх, төлбөрийн тулгалт бичих (кассчин биш) */
+export const canWriteInvoicing = (role: CompanyRole | undefined): boolean =>
+  role === 'owner' || role === 'chief_accountant' || role === 'accountant';
+
+/** Борлуулалтын тохиргоо (авлага, өглөг, НӨАТ-ын данс) */
+export const canManageInvoicingSettings = (role: CompanyRole | undefined): boolean => role === 'owner' || role === 'chief_accountant';

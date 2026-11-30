@@ -7,6 +7,11 @@ import {
   CalendarDays,
   ChartColumn,
   Check,
+  Clock,
+  Percent,
+  ReceiptText,
+  ShoppingCart,
+  Settings2,
   ChevronsUpDown,
   CreditCard,
   FileStack,
@@ -52,6 +57,14 @@ const NAV: NavSection[] = [
     ],
   },
   {
+    title: 'Борлуулалт',
+    items: [{ to: '/sales/invoices', label: 'Борлуулалтын нэхэмжлэх', icon: ReceiptText }],
+  },
+  {
+    title: 'Худалдан авалт',
+    items: [{ to: '/purchases/invoices', label: 'Худалдан авалтын нэхэмжлэх', icon: ShoppingCart }],
+  },
+  {
     title: 'Мөнгөн хөрөнгө',
     items: [
       { to: '/treasury/accounts', label: 'Касс, харилцах', icon: Wallet },
@@ -66,6 +79,10 @@ const NAV: NavSection[] = [
       { to: '/reports/trial-balance', label: 'Гүйлгээ баланс', icon: Scale },
       { to: '/reports/general-ledger', label: 'Ерөнхий дэвтэр', icon: BookText },
       { to: '/reports/partner-balances', label: 'Авлага, өглөгийн товчоо', icon: HandCoins },
+      { to: '/reports/receivables-aging', label: 'Авлагын насжилт', icon: Clock },
+      { to: '/reports/payables-aging', label: 'Өглөгийн насжилт', icon: Clock },
+      { to: '/reports/statement', label: 'Тооцоо нийлсэн акт', icon: Scale },
+      { to: '/reports/vat-register', label: 'НӨАТ-ын бүртгэл', icon: Percent },
       { to: '/reports/financial-position', label: 'Санхүүгийн байдлын тайлан', icon: Landmark },
       { to: '/reports/income-statement', label: 'Орлогын дэлгэрэнгүй тайлан', icon: ChartColumn },
       { to: '/reports/statement-mapping', label: 'Дансны тайлангийн мөр', icon: Link2 },
@@ -74,6 +91,7 @@ const NAV: NavSection[] = [
   {
     title: 'Тохиргоо',
     items: [
+      { to: '/settings/invoicing', label: 'Борлуулалтын тохиргоо', icon: Settings2 },
       { to: '/settings/opening-balances', label: 'Эхний үлдэгдэл', icon: Coins },
       { to: '/settings/billing', label: 'Захиалга', icon: CreditCard },
     ],
