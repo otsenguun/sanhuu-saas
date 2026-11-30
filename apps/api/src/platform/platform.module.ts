@@ -1,19 +1,28 @@
 import { Global, Module } from '@nestjs/common';
+import { APP_INTERCEPTOR } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
+import { AuditController } from './audit/audit.controller';
+import { AuditInterceptor } from './audit/audit.interceptor';
+import { AuditService } from './audit/audit.service';
 import { AuthController } from './auth/auth.controller';
 import { AuthService } from './auth/auth.service';
+import { MfaService } from './auth/mfa.service';
 import { RefreshTokenService } from './auth/refresh-token.service';
 import { AuthGuard, CompanyGuard } from './auth/tenant';
 import { TokenService } from './auth/token.service';
 import { CompaniesController } from './companies/companies.controller';
 import { CompaniesService } from './companies/companies.service';
 import { MembershipService } from './companies/membership.service';
+import { InvitationsController } from './members/invitations.controller';
+import { MembersController } from './members/members.controller';
+import { MembersService } from './members/members.service';
 import { accessTokenSecret, accessTokenTtl } from './platform.config';
 
 /**
- * Эзэмшигч: platform агент. Auth, companies, membership, RLS setup.
- * Global: AuthGuard/CompanyGuard (+ тэдгээрийн хамаарал TokenService, MembershipService)-ийг
- * бусад модуль import хийлгүйгээр `@TenantScoped()` / `@Authenticated()`-аар ашиглана.
+ * Эзэмшигч: platform агент. Auth (+2FA), companies, membership, members/invitations, audit, RLS setup.
+ * Global: AuthGuard/CompanyGuard (+ тэдгээрийн хамаарал TokenService, MembershipService), AuditService-ийг
+ * бусад модуль import хийлгүйгээр ашиглана.
+ * AuditInterceptor app-wide (APP_INTERCEPTOR): компанийн хүрээний амжилттай mutating хүсэлтийг бичнэ.
  * Шаардлага: DbModule болон EventEmitterModule.forRoot() app-д бүртгэгдсэн байх.
  */
 @Global()
@@ -27,7 +36,7 @@ import { accessTokenSecret, accessTokenTtl } from './platform.config';
       }),
     }),
   ],
-  controllers: [AuthController, CompaniesController],
+  controllers: [AuthController, CompaniesController, MembersController, InvitationsController, AuditController],
   providers: [
     AuthGuard,
     CompanyGuard,
@@ -36,7 +45,13 @@ import { accessTokenSecret, accessTokenTtl } from './platform.config';
     RefreshTokenService,
     AuthService,
     CompaniesService,
+    AuditService,
+    { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
+    // --- members/audit агент (шинэ provider-оо зөвхөн энд нэмнэ) ---
+    MembersService,
+    // --- mfa агент (шинэ provider-оо зөвхөн энд нэмнэ) ---
+    MfaService,
   ],
-  exports: [AuthGuard, CompanyGuard, TokenService, MembershipService],
+  exports: [AuthGuard, CompanyGuard, TokenService, MembershipService, AuditService],
 })
 export class PlatformModule {}

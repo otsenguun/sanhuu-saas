@@ -41,5 +41,10 @@ export const CompanySummary = z.object({
 });
 export type CompanySummary = z.infer<typeof CompanySummary>;
 
-export const MeResponse = z.object({ user: UserDto, companies: z.array(CompanySummary) });
+export const MeResponse = z.object({
+  user: UserDto,
+  companies: z.array(CompanySummary),
+  /** 2FA идэвхтэй эсэх */
+  mfaEnabled: z.boolean(),
+});
 export type MeResponse = z.infer<typeof MeResponse>;

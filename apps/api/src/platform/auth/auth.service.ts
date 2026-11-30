@@ -85,7 +85,7 @@ export class AuthService {
     const user = await this.findActiveUser(userId);
     if (!user) throw new UnauthorizedException('Нэвтрэх шаардлагатай');
     const companies = await this.membership.listCompanies(userId);
-    return { user, companies };
+    return { user, companies, mfaEnabled: false }; // TODO(mfa агент): бодит утга
   }
 
   private async issue(user: UserDto): Promise<AuthResult> {

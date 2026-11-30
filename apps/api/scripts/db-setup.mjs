@@ -20,6 +20,8 @@ import dotenv from 'dotenv';
 import pg from 'pg';
 
 export const DEFAULT_APP_ROLE = 'sanhuu_app';
+/** Апп role-оос UPDATE/DELETE/TRUNCATE эрхийг хасах (зөвхөн нэмэгдэх) хүснэгтүүд */
+const APPEND_ONLY_TABLES = ['platform.audit_log'];
 export const DEFAULT_APP_PASSWORD = 'sanhuu_app_dev';
 export const TENANT_POLICY = 'tenant_isolation';
 /** RLS тавихгүй schema-ууд (platform хүснэгтүүд хэрэглэгчийн олон компанийг харуулна) */
@@ -107,6 +109,16 @@ export async function setupDatabase(client, options = {}) {
       await client.query(`alter default privileges in schema ${schema} grant usage, select on sequences to ${role}`);
     }
     log(`grants: ${role} -> schemas [${schemas.join(', ')}]`);
+
+    // 2b. Append-only хүснэгтүүд: апп role зөвхөн select/insert хийнэ
+    for (const t of APPEND_ONLY_TABLES) {
+      const exists = await client.query('select to_regclass($1) as reg', [t]);
+      if (!exists.rows[0].reg) continue;
+      const [s, n] = t.split('.');
+      const qualified = `${client.escapeIdentifier(s)}.${client.escapeIdentifier(n)}`;
+      await client.query(`revoke update, delete, truncate on ${qualified} from ${role}`);
+    }
+    log(`append-only: [${APPEND_ONLY_TABLES.join(', ')}]`);
 
     // 3. RLS
     const tables = await listTenantTables(client, excludeSchemas);
