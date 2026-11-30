@@ -15,6 +15,13 @@
       "when": 1795964410532,
       "tag": "0001_billing_statements",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796047719537,
+      "tag": "0002_invoicing",
+      "breakpoints": true
     }
   ]
 }
