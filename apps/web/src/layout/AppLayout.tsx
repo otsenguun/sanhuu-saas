@@ -2,6 +2,10 @@ import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { Link, NavLink, Outlet, useNavigate, useNavigation } from 'react-router';
 import {
   BookOpen,
+  Boxes,
+  ClipboardList,
+  Package,
+  Warehouse,
   BookText,
   Building,
   CalendarDays,
@@ -72,6 +76,17 @@ const NAV: NavSection[] = [
     items: [{ to: '/purchases/invoices', label: 'Худалдан авалтын нэхэмжлэх', icon: ShoppingCart }],
   },
   {
+    title: 'Бараа материал',
+    items: [
+      { to: '/inventory/items', label: 'Бараа', icon: Package },
+      { to: '/inventory/warehouses', label: 'Агуулах', icon: Warehouse },
+      { to: '/inventory/documents', label: 'Бараа материалын баримт', icon: Boxes },
+      { to: '/inventory/reports/balance', label: 'Барааны үлдэгдэл', icon: ClipboardList },
+      { to: '/inventory/reports/summary', label: 'Барааны товчоо', icon: ClipboardList },
+      { to: '/inventory/reports/item-card', label: 'Барааны карт', icon: ClipboardList },
+    ],
+  },
+  {
     title: 'Мөнгөн хөрөнгө',
     items: [
       { to: '/treasury/accounts', label: 'Касс, харилцах', icon: Wallet },
@@ -99,6 +114,7 @@ const NAV: NavSection[] = [
     title: 'Тохиргоо',
     items: [
       { to: '/settings/invoicing', label: 'Борлуулалтын тохиргоо', icon: Settings2 },
+      { to: '/settings/inventory', label: 'Бараа материалын тохиргоо', icon: Settings2 },
       { to: '/settings/ebarimt', label: 'e-barimt тохиргоо', icon: Settings2 },
       { to: '/settings/opening-balances', label: 'Эхний үлдэгдэл', icon: Coins },
       { to: '/settings/billing', label: 'Захиалга', icon: CreditCard },

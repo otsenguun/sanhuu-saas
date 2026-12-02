@@ -1,8 +1,9 @@
-import { Injectable } from '@nestjs/common';
-import { and, eq, inArray } from 'drizzle-orm';
-import type { Tx } from '../../../db/db.service';
-import { accounts, inventorySettings, warehouses } from '../../../db/schema';
-
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
+import type { InventorySettings, InventorySettingsInput } from '@sanhuu/shared';
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import { DbService, type Tx } from '../../../db/db.service';
+import { accounts, inventorySettings, stockMovements, warehouses } from '../../../db/schema';
+import { assertAccounts } from '../../invoicing/invoicing.common';
 /** Стандарт дансны кодууд (Сангийн яамны жишиг дансны төлөвлөгөө) */
 export const DEFAULT_INVENTORY_ACCOUNT_CODES = {
   inventoryAccountId: '1504',
@@ -23,6 +24,75 @@ export type InventorySettingsRow = typeof inventorySettings.$inferSelect;
  */
 @Injectable()
 export class InventorySettingsService {
+  constructor(private readonly dbs: DbService) {}
+
+  get(companyId: string): Promise<InventorySettings> {
+    return this.dbs.withTenant(companyId, async (tx) => this.toDto(tx, companyId, await this.ensure(tx, companyId)));
+  }
+
+  update(companyId: string, input: InventorySettingsInput): Promise<InventorySettings> {
+    return this.dbs.withTenant(companyId, async (tx) => {
+      await assertAccounts(tx, companyId, [
+        { accountId: input.inventoryAccountId, label: 'Бараа материалын данс', types: ['asset'], noCashBank: true },
+        { accountId: input.cogsAccountId, label: 'Борлуулсан барааны өртгийн данс', types: ['expense'] },
+        { accountId: input.shortageAccountId, label: 'Тооллогын дутагдлын данс', types: ['expense'] },
+        { accountId: input.surplusAccountId, label: 'Тооллогын илүүдлийн данс', types: ['revenue'] },
+      ]);
+      if (input.defaultWarehouseId) {
+        const [w] = await tx
+          .select({ isActive: warehouses.isActive })
+          .from(warehouses)
+          .where(and(eq(warehouses.companyId, companyId), eq(warehouses.id, input.defaultWarehouseId)));
+        if (!w) throw new BadRequestException('Анхдагч агуулах олдсонгүй');
+        if (!w.isActive) throw new BadRequestException('Анхдагч агуулах идэвхгүй байна');
+      }
+      const cur = await this.ensure(tx, companyId);
+      if (cur.costingMethod !== input.costingMethod && (await this.hasMovements(tx, companyId))) {
+        throw new ConflictException('Хөдөлгөөн гарсан тул өртөг тооцоолох аргыг өөрчлөх боломжгүй');
+      }
+      const [row] = await tx
+        .update(inventorySettings)
+        .set({
+          costingMethod: input.costingMethod,
+          inventoryAccountId: input.inventoryAccountId,
+          cogsAccountId: input.cogsAccountId,
+          shortageAccountId: input.shortageAccountId,
+          surplusAccountId: input.surplusAccountId,
+          defaultWarehouseId: input.defaultWarehouseId,
+          updatedAt: new Date(),
+        })
+        .where(eq(inventorySettings.companyId, companyId))
+        .returning();
+      return this.toDto(tx, companyId, row);
+    });
+  }
+
+  private async hasMovements(tx: Tx, companyId: string): Promise<boolean> {
+    const r = await tx.execute(sql`select 1 from ${stockMovements} where company_id = ${companyId} limit 1`);
+    return r.rows.length > 0;
+  }
+
+  private async toDto(tx: Tx, companyId: string, row: InventorySettingsRow): Promise<InventorySettings> {
+    const ids = [row.inventoryAccountId, row.cogsAccountId, row.shortageAccountId, row.surplusAccountId].filter((x): x is string => !!x);
+    const accs = ids.length
+      ? await tx
+          .select({ id: accounts.id, code: accounts.code, name: accounts.name })
+          .from(accounts)
+          .where(and(eq(accounts.companyId, companyId), inArray(accounts.id, ids)))
+      : [];
+    const byId = new Map(accs.map((a) => [a.id, a]));
+    const ref = (id: string | null) => (id ? (byId.get(id) ?? null) : null);
+    return {
+      costingMethod: row.costingMethod,
+      hasMovements: await this.hasMovements(tx, companyId),
+      inventoryAccount: ref(row.inventoryAccountId),
+      cogsAccount: ref(row.cogsAccountId),
+      shortageAccount: ref(row.shortageAccountId),
+      surplusAccount: ref(row.surplusAccountId),
+      defaultWarehouseId: row.defaultWarehouseId,
+    };
+  }
+
   async ensure(tx: Tx, companyId: string): Promise<InventorySettingsRow> {
     const [existing] = await tx
       .select()

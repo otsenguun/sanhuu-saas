@@ -99,6 +99,30 @@ import type {
   CompanyRole,
 } from '@sanhuu/shared';
 
+import type {
+  CancelInventoryDocumentInput,
+  InventoryDocument,
+  InventoryDocumentInput,
+  InventoryDocumentListQuery,
+  InventoryDocumentSummary,
+  InventorySettings,
+  InventorySettingsInput,
+  Item,
+  ItemCardQuery,
+  ItemCardReport,
+  ItemInput,
+  ItemListQuery,
+  StockBalanceQuery,
+  StockBalanceReport,
+  StockSummaryQuery,
+  StockSummaryReport,
+  Warehouse,
+  WarehouseInput,
+} from '@sanhuu/shared';
+
+export type InventoryItemListQuery = Partial<Omit<ItemListQuery, 'page' | 'pageSize'>> & { page?: number; pageSize?: number };
+export type InventoryDocListQuery = Partial<Omit<InventoryDocumentListQuery, 'page' | 'pageSize'>> & { page?: number; pageSize?: number };
+
 export type AuditListQuery = Partial<Omit<AuditLogQuery, 'page' | 'pageSize'>> & { page?: number; pageSize?: number };
 
 export type JournalEntryListQuery = {
@@ -291,6 +315,28 @@ export interface ApiClient {
   /** PosAPI хүрэхгүй бол 502 */
   getEbarimtStatus(): Promise<EbarimtStatus>;
   sendEbarimtData(): Promise<EbarimtSendDataResult>;
+
+  // Inventory (Бараа материал)
+  getInventorySettings(): Promise<InventorySettings>;
+  /** owner, chief_accountant. Хөдөлгөөнтэй бол costingMethod өөрчлөхөд 409 */
+  updateInventorySettings(input: InventorySettingsInput): Promise<InventorySettings>;
+  listWarehouses(includeInactive?: boolean): Promise<Warehouse[]>;
+  createWarehouse(input: WarehouseInput): Promise<Warehouse>;
+  updateWarehouse(id: string, input: WarehouseInput): Promise<Warehouse>;
+  listItems(query: InventoryItemListQuery): Promise<Paginated<Item>>;
+  createItem(input: ItemInput): Promise<Item>;
+  getItem(id: string): Promise<Item>;
+  updateItem(id: string, input: ItemInput): Promise<Item>;
+  listInventoryDocuments(query: InventoryDocListQuery): Promise<Paginated<InventoryDocumentSummary>>;
+  createInventoryDocument(input: InventoryDocumentInput): Promise<InventoryDocument>;
+  getInventoryDocument(id: string): Promise<InventoryDocument>;
+  updateInventoryDocument(id: string, input: InventoryDocumentInput): Promise<InventoryDocument>;
+  deleteInventoryDocument(id: string): Promise<void>;
+  postInventoryDocument(id: string): Promise<InventoryDocument>;
+  cancelInventoryDocument(id: string, input: CancelInventoryDocumentInput): Promise<InventoryDocument>;
+  getStockBalance(query: StockBalanceQuery): Promise<StockBalanceReport>;
+  getStockSummary(query: StockSummaryQuery): Promise<StockSummaryReport>;
+  getItemCard(query: ItemCardQuery): Promise<ItemCardReport>;
 
   // Members & invitations
   listMembers(): Promise<MembersOverview>;

@@ -258,6 +258,28 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
     getEbarimtStatus: () => request('GET', '/ebarimt/status', tenant),
     sendEbarimtData: () => request('POST', '/ebarimt/send-data', tenant),
 
+    // Inventory
+    getInventorySettings: () => request('GET', '/inventory/settings', tenant),
+    updateInventorySettings: (input) => request('PUT', '/inventory/settings', { ...tenant, body: input }),
+    listWarehouses: (includeInactive) =>
+      request('GET', '/inventory/warehouses', { ...tenant, query: { includeInactive: includeInactive ? 'true' : undefined } }),
+    createWarehouse: (input) => request('POST', '/inventory/warehouses', { ...tenant, body: input }),
+    updateWarehouse: (id, input) => request('PUT', `/inventory/warehouses/${enc(id)}`, { ...tenant, body: input }),
+    listItems: (q) => request('GET', '/inventory/items', { ...tenant, query: q }),
+    createItem: (input) => request('POST', '/inventory/items', { ...tenant, body: input }),
+    getItem: (id) => request('GET', `/inventory/items/${enc(id)}`, tenant),
+    updateItem: (id, input) => request('PUT', `/inventory/items/${enc(id)}`, { ...tenant, body: input }),
+    listInventoryDocuments: (q) => request('GET', '/inventory/documents', { ...tenant, query: q }),
+    createInventoryDocument: (input) => request('POST', '/inventory/documents', { ...tenant, body: input }),
+    getInventoryDocument: (id) => request('GET', `/inventory/documents/${enc(id)}`, tenant),
+    updateInventoryDocument: (id, input) => request('PUT', `/inventory/documents/${enc(id)}`, { ...tenant, body: input }),
+    deleteInventoryDocument: (id) => request('DELETE', `/inventory/documents/${enc(id)}`, tenant),
+    postInventoryDocument: (id) => request('POST', `/inventory/documents/${enc(id)}/post`, tenant),
+    cancelInventoryDocument: (id, input) => request('POST', `/inventory/documents/${enc(id)}/cancel`, { ...tenant, body: input }),
+    getStockBalance: (q) => request('GET', '/inventory/reports/balance', { ...tenant, query: q }),
+    getStockSummary: (q) => request('GET', '/inventory/reports/summary', { ...tenant, query: q }),
+    getItemCard: (q) => request('GET', '/inventory/reports/item-card', { ...tenant, query: q }),
+
     // Members & invitations
     listMembers: () => request('GET', '/members', tenant),
     createInvitation: (input) => request('POST', '/members/invitations', { ...tenant, body: input }),

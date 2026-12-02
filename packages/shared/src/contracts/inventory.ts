@@ -62,18 +62,19 @@ import { SettingsAccount } from './invoicing';
  *   GET /api/inventory/reports/summary?from&to&warehouseId&itemId       -> StockSummaryReport (товчоо: эхний, орлого, зарлага, эцсийн)
  *   GET /api/inventory/reports/item-card?itemId&warehouseId&from&to     -> ItemCardReport (барааны карт)
  *
- * Тоо хэмжээ: string, 4 хүртэл орон (QUANTITY_REGEX). Нэгж өртөг: string, 6 хүртэл орон. Дүн: moneyString (2 орон).
+ * Тоо хэмжээ: string, 4 хүртэл орон (SIGNED_QUANTITY_REGEX). Нэгж өртөг: string, 6 хүртэл орон. Дүн: moneyString (2 орон).
  */
 
-export const QUANTITY_REGEX = /^-?\d{1,15}(\.\d{1,4})?$/;
-export const quantityString = z.string().regex(QUANTITY_REGEX, 'Тоо хэмжээ буруу (4 хүртэл орон)');
+/** Тэмдэгтэй тоо хэмжээ (тооллогын зөрүү, тайлан). invoicing-ийн QUANTITY_REGEX нь зөвхөн эерэг. */
+export const SIGNED_QUANTITY_REGEX = /^-?\d{1,15}(\.\d{1,4})?$/;
+export const signedQuantityString = z.string().regex(SIGNED_QUANTITY_REGEX, 'Тоо хэмжээ буруу (4 хүртэл орон)');
 export const UNIT_COST_REGEX = /^\d{1,15}(\.\d{1,6})?$/;
 export const unitCostString = z.string().regex(UNIT_COST_REGEX, 'Нэгж өртөг буруу (6 хүртэл орон)');
 
 /** Тэгээс их тоо хэмжээ */
-const positiveQuantity = quantityString.refine((v) => Number(v) > 0, 'Тоо хэмжээ 0-ээс их байна');
+const positiveQuantity = signedQuantityString.refine((v) => Number(v) > 0, 'Тоо хэмжээ 0-ээс их байна');
 /** 0 ба түүнээс их (тооллогын тоолсон тоо) */
-const nonNegativeQuantity = quantityString.refine((v) => Number(v) >= 0, 'Тоо хэмжээ сөрөг байж болохгүй');
+const nonNegativeQuantity = signedQuantityString.refine((v) => Number(v) >= 0, 'Тоо хэмжээ сөрөг байж болохгүй');
 
 // ───────────── Тохиргоо ─────────────
 
@@ -151,7 +152,7 @@ export const Item = z.object({
   salesPrice: moneyString.nullable(),
   isActive: z.boolean(),
   /** Бүх агуулахын нийт үлдэгдэл (одоогийн) */
-  quantityOnHand: quantityString,
+  quantityOnHand: signedQuantityString,
   /** Хөдөлгөөнтэй эсэх (тийм бол unit-ийг өөрчлөхгүй) */
   hasMovements: z.boolean(),
 });
@@ -206,7 +207,7 @@ export const InventoryDocumentStatusLabel: Record<InventoryDocumentStatus, strin
 export const InventoryDocumentLineInput = z.object({
   itemId: uuid,
   /** receipt/issue/transfer: тоо (> 0). adjustment-д ашиглахгүй (0 гэж илгээнэ). */
-  quantity: quantityString.default('0'),
+  quantity: signedQuantityString.default('0'),
   /** receipt: заавал (≥ 0). adjustment: илүүдлийн өртөг (заавал биш). issue/transfer: ашиглахгүй. */
   unitCost: unitCostString.nullable().default(null),
   /** adjustment: тоолсон тоо (≥ 0). Бусад төрөлд null. */
@@ -262,11 +263,11 @@ export const InventoryDocumentLine = z.object({
   itemName: z.string(),
   unit: z.string(),
   /** receipt/issue/transfer: оруулсан тоо. adjustment: зөрүү (+илүүдэл / −дутагдал), батлахаас өмнө null-тэй адил '0' */
-  quantity: quantityString,
+  quantity: signedQuantityString,
   /** adjustment: тоолсон тоо */
-  countedQuantity: quantityString.nullable(),
+  countedQuantity: signedQuantityString.nullable(),
   /** adjustment: батлах үеийн системийн үлдэгдэл (draft-д null) */
-  systemQuantity: quantityString.nullable(),
+  systemQuantity: signedQuantityString.nullable(),
   /** receipt: оролт; бусад: батлах үед тооцоолсон дундаж нэгж өртөг (draft-д null) */
   unitCost: unitCostString.nullable(),
   /** Батлах үед тооцоолсон дүн (draft-д receipt бол round2(тоо × өртөг), бусад null) */
@@ -335,7 +336,7 @@ export const StockBalanceQuery = z.object({
 export type StockBalanceQuery = z.infer<typeof StockBalanceQuery>;
 
 export const StockBalanceRow = ItemRef.merge(WarehouseRef).extend({
-  quantity: quantityString,
+  quantity: signedQuantityString,
   amount: moneyString,
   /** amount / quantity (6 орон), тоо 0 бол null */
   averageCost: unitCostString.nullable(),
@@ -359,13 +360,13 @@ export type StockSummaryQuery = z.infer<typeof StockSummaryQuery>;
 
 /** Агуулах сонгоогүй бол бүх агуулахыг нэгтгэнэ (transfer нь орлого/зарлагад хоёуланд нь орно) */
 export const StockSummaryRow = ItemRef.extend({
-  openingQuantity: quantityString,
+  openingQuantity: signedQuantityString,
   openingAmount: moneyString,
-  inQuantity: quantityString,
+  inQuantity: signedQuantityString,
   inAmount: moneyString,
-  outQuantity: quantityString,
+  outQuantity: signedQuantityString,
   outAmount: moneyString,
-  closingQuantity: quantityString,
+  closingQuantity: signedQuantityString,
   closingAmount: moneyString,
 });
 export type StockSummaryRow = z.infer<typeof StockSummaryRow>;
@@ -394,11 +395,12 @@ export const ItemCardRow = z.object({
   documentNumber: z.string(),
   warehouseCode: z.string(),
   description: z.string(),
-  inQuantity: quantityString.nullable(),
-  outQuantity: quantityString.nullable(),
+  inQuantity: signedQuantityString.nullable(),
+  outQuantity: signedQuantityString.nullable(),
   unitCost: unitCostString,
+  /** Тэмдэгтэй: + орлого, − зарлага */
   amount: moneyString,
-  balanceQuantity: quantityString,
+  balanceQuantity: signedQuantityString,
   balanceAmount: moneyString,
 });
 export type ItemCardRow = z.infer<typeof ItemCardRow>;
@@ -407,10 +409,10 @@ export const ItemCardReport = ItemRef.extend({
   from: isoDate,
   to: isoDate,
   warehouseId: uuid.nullable(),
-  openingQuantity: quantityString,
+  openingQuantity: signedQuantityString,
   openingAmount: moneyString,
   rows: z.array(ItemCardRow),
-  closingQuantity: quantityString,
+  closingQuantity: signedQuantityString,
   closingAmount: moneyString,
 });
 export type ItemCardReport = z.infer<typeof ItemCardReport>;

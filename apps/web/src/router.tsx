@@ -163,6 +163,46 @@ export const router = createBrowserRouter([
                     lazy: () => import('@/pages/invoicing/InvoiceFormPage').then((m) => ({ Component: m.PurchaseInvoiceFormPage })),
                   },
                   {
+                    path: '/inventory/items',
+                    lazy: () => import('@/pages/inventory/ItemsPage').then((m) => ({ Component: m.ItemsPage })),
+                  },
+                  {
+                    path: '/inventory/warehouses',
+                    lazy: () => import('@/pages/inventory/WarehousesPage').then((m) => ({ Component: m.WarehousesPage })),
+                  },
+                  {
+                    path: '/inventory/documents',
+                    lazy: () => import('@/pages/inventory/DocumentsPage').then((m) => ({ Component: m.InventoryDocumentsPage })),
+                  },
+                  {
+                    path: '/inventory/documents/new',
+                    lazy: () => import('@/pages/inventory/DocumentFormPage').then((m) => ({ Component: m.InventoryDocumentFormPage })),
+                  },
+                  {
+                    path: '/inventory/documents/:id',
+                    lazy: () => import('@/pages/inventory/DocumentDetailPage').then((m) => ({ Component: m.InventoryDocumentDetailPage })),
+                  },
+                  {
+                    path: '/inventory/documents/:id/edit',
+                    lazy: () => import('@/pages/inventory/DocumentFormPage').then((m) => ({ Component: m.InventoryDocumentFormPage })),
+                  },
+                  {
+                    path: '/inventory/reports/balance',
+                    lazy: () => import('@/pages/inventory/ReportPages').then((m) => ({ Component: m.StockBalancePage })),
+                  },
+                  {
+                    path: '/inventory/reports/summary',
+                    lazy: () => import('@/pages/inventory/ReportPages').then((m) => ({ Component: m.StockSummaryPage })),
+                  },
+                  {
+                    path: '/inventory/reports/item-card',
+                    lazy: () => import('@/pages/inventory/ReportPages').then((m) => ({ Component: m.ItemCardPage })),
+                  },
+                  {
+                    path: '/settings/inventory',
+                    lazy: () => import('@/pages/inventory/InventorySettingsPage').then((m) => ({ Component: m.InventorySettingsPage })),
+                  },
+                  {
                     path: '/reports/receivables-aging',
                     lazy: () => import('@/pages/reports/AgingPage').then((m) => ({ Component: m.ReceivablesAgingPage })),
                   },

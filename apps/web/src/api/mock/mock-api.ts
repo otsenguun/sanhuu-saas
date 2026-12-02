@@ -99,7 +99,34 @@ import {
   type UserDto,
 } from '@sanhuu/shared';
 import type { z } from 'zod';
-import type { ApiClient } from '../client';
+import {
+  CancelInventoryDocumentInput,
+  InventoryDocumentInput,
+  InventoryDocumentPrefix,
+  InventoryDocumentTypeLabel,
+  InventorySettingsInput,
+  ItemInput,
+  WarehouseInput,
+  type CostingMethod,
+  type InventoryDocument,
+  type InventoryDocumentStatus,
+  type InventoryDocumentSummary,
+  type InventoryDocumentType,
+  type InventorySettings,
+  type Item,
+  type Warehouse,
+} from '@sanhuu/shared';
+import {
+  assertLatest,
+  balanceOf,
+  computeBalanceReport,
+  computeItemCard,
+  computeSummaryReport,
+  lineAmount,
+  planPosting,
+  type StockMovement,
+} from './inventory-logic';
+import type { ApiClient, InventoryDocListQuery } from '../client';
 import { ApiRequestError, PaymentRequiredError } from '../errors';
 import { companyStore, subscriptionEvents, tokenStore } from '../session';
 import { safeStorage } from '@/lib/storage';
@@ -310,6 +337,62 @@ type InvoicingState = {
 
 type EbarimtState = { settings: EbarimtSettings | null; receipts: Receipt[]; seq: number };
 
+type StoredInventorySettings = {
+  costingMethod: CostingMethod;
+  inventoryAccountId: string | null;
+  cogsAccountId: string | null;
+  shortageAccountId: string | null;
+  surplusAccountId: string | null;
+  defaultWarehouseId: string | null;
+};
+
+type StoredItem = Omit<Item, 'inventoryAccount' | 'quantityOnHand' | 'hasMovements'> & { inventoryAccountId: string | null };
+
+type StoredInvDocLine = {
+  id: string;
+  itemId: string;
+  quantity: string;
+  unitCost: string | null;
+  countedQuantity: string | null;
+  description: string | null;
+  systemQuantity: string | null;
+  /** Батлах үед тооцоолсон нэгж өртөг */
+  resultUnitCost: string | null;
+  amount: string | null;
+};
+
+type StoredInvDoc = {
+  id: string;
+  type: InventoryDocumentType;
+  number: string | null;
+  date: string;
+  status: InventoryDocumentStatus;
+  warehouseId: string;
+  toWarehouseId: string | null;
+  partnerId: string | null;
+  counterAccountId: string | null;
+  description: string;
+  lines: StoredInvDocLine[];
+  journalEntryId: string | null;
+  reversalEntryId: string | null;
+  postedAt: string | null;
+  cancelledAt: string | null;
+  createdAt: string;
+};
+
+/** Бараа материал (хуучин өгөгдөлд байхгүй — stockState() үүсгэнэ) */
+type InventoryState = {
+  settings: StoredInventorySettings | null;
+  warehouses: Warehouse[];
+  items: StoredItem[];
+  docs: StoredInvDoc[];
+  movements: StockMovement[];
+  /** Угтвар + оноор дугаарлалт */
+  seq: Record<string, number>;
+  /** Хөдөлгөөний дараалал */
+  mseq: number;
+};
+
 type MockCompany = {
   id: string;
   name: string;
@@ -345,6 +428,7 @@ type MockCompany = {
   invoicing?: InvoicingState;
   /** e-barimt тохиргоо, баримтууд (хуучин өгөгдөлд байхгүй — ebState() үүсгэнэ) */
   ebarimt?: EbarimtState;
+  inventory?: InventoryState;
 };
 
 type MockInvitation = InvitationDto & { token: string; status: 'pending' | 'accepted' | 'revoked' };
@@ -1548,6 +1632,454 @@ function statementIn(c: MockCompany, q: StatementQuery): StatementOfAccount {
   };
 }
 
+/* ---------------- Бараа материал (inventory) ---------------- */
+
+const INV_DEFAULT_CODES = { inventory: '1301', cogs: '7001', shortage: '7001', surplus: '6201' } as const;
+
+function stockState(c: MockCompany): InventoryState {
+  c.inventory ??= { settings: null, warehouses: [], items: [], docs: [], movements: [], seq: {}, mseq: 0 };
+  return c.inventory;
+}
+
+/** Тохиргоо анх хэрэглэхэд стандарт данс, "01 Үндсэн агуулах"-тайгаар үүснэ */
+function inventorySettingsIn(c: MockCompany): StoredInventorySettings {
+  const st = stockState(c);
+  if (!st.settings) {
+    const byCode = new Map(c.accounts.map((a) => [a.code, a.id]));
+    if (st.warehouses.length === 0) st.warehouses.push({ id: uid(), code: '01', name: 'Үндсэн агуулах', isActive: true });
+    st.settings = {
+      costingMethod: 'weighted_average',
+      inventoryAccountId: byCode.get(INV_DEFAULT_CODES.inventory) ?? null,
+      cogsAccountId: byCode.get(INV_DEFAULT_CODES.cogs) ?? null,
+      shortageAccountId: byCode.get(INV_DEFAULT_CODES.shortage) ?? null,
+      surplusAccountId: byCode.get(INV_DEFAULT_CODES.surplus) ?? null,
+      defaultWarehouseId: st.warehouses[0]?.id ?? null,
+    };
+  }
+  return st.settings;
+}
+
+function hydrateInventorySettings(c: MockCompany): InventorySettings {
+  const s = inventorySettingsIn(c);
+  return {
+    costingMethod: s.costingMethod,
+    hasMovements: stockState(c).movements.length > 0,
+    inventoryAccount: settingsAccountOf(c, s.inventoryAccountId),
+    cogsAccount: settingsAccountOf(c, s.cogsAccountId),
+    shortageAccount: settingsAccountOf(c, s.shortageAccountId),
+    surplusAccount: settingsAccountOf(c, s.surplusAccountId),
+    defaultWarehouseId: s.defaultWarehouseId,
+  };
+}
+
+function saveInventorySettingsIn(c: MockCompany, input: InventorySettingsInput): InventorySettings {
+  const data = parse(InventorySettingsInput, input);
+  const s = inventorySettingsIn(c);
+  const st = stockState(c);
+  if (data.costingMethod !== s.costingMethod && st.movements.length > 0) {
+    fail(409, 'Бараа материалын хөдөлгөөн гарсан тул өртөг тооцох аргыг өөрчлөх боломжгүй');
+  }
+  for (const id of [data.inventoryAccountId, data.cogsAccountId, data.shortageAccountId, data.surplusAccountId]) {
+    const a = c.accounts.find((x) => x.id === id);
+    if (!a) fail(400, 'Данс олдсонгүй');
+    if (a.isGroup || !a.isActive) fail(400, `${a.code} данс руу гүйлгээ бичих боломжгүй`);
+  }
+  if (data.defaultWarehouseId && !st.warehouses.some((w) => w.id === data.defaultWarehouseId)) fail(400, 'Агуулах олдсонгүй');
+  Object.assign(s, data);
+  return hydrateInventorySettings(c);
+}
+
+function saveWarehouseIn(c: MockCompany, id: string | null, input: WarehouseInput): Warehouse {
+  inventorySettingsIn(c);
+  const data = parse(WarehouseInput, input);
+  const st = stockState(c);
+  if (st.warehouses.some((w) => w.id !== id && w.code.toLowerCase() === data.code.toLowerCase())) {
+    fail(409, `${data.code} кодтой агуулах бүртгэлтэй байна`);
+  }
+  if (id) {
+    const w = st.warehouses.find((x) => x.id === id);
+    if (!w) fail(404, 'Агуулах олдсонгүй');
+    Object.assign(w, data);
+    return { ...w };
+  }
+  const w: Warehouse = { id: uid(), ...data };
+  st.warehouses.push(w);
+  return { ...w };
+}
+
+function itemBalanceQty(c: MockCompany, itemId: string): string {
+  return balanceOf(stockState(c).movements, itemId, null).qty.toString();
+}
+
+function hydrateItem(c: MockCompany, it: StoredItem): Item {
+  const st = stockState(c);
+  const { inventoryAccountId, ...rest } = it;
+  return {
+    ...rest,
+    inventoryAccount: settingsAccountOf(c, inventoryAccountId),
+    quantityOnHand: itemBalanceQty(c, it.id),
+    hasMovements: st.movements.some((m) => m.itemId === it.id),
+  };
+}
+
+function saveItemIn(c: MockCompany, id: string | null, input: ItemInput): StoredItem {
+  inventorySettingsIn(c);
+  const data = parse(ItemInput, input);
+  const st = stockState(c);
+  if (st.items.some((i) => i.id !== id && i.code.toLowerCase() === data.code.toLowerCase())) {
+    fail(409, `${data.code} кодтой бараа бүртгэлтэй байна`);
+  }
+  if (data.inventoryAccountId) {
+    const a = c.accounts.find((x) => x.id === data.inventoryAccountId);
+    if (!a || a.isGroup || !a.isActive) fail(400, 'Бараа материалын данс буруу байна');
+  }
+  const fields = {
+    code: data.code,
+    name: data.name,
+    type: data.type,
+    unit: data.unit,
+    barcode: data.barcode || null,
+    inventoryAccountId: data.inventoryAccountId,
+    salesPrice: data.salesPrice,
+    isActive: data.isActive,
+  };
+  if (id) {
+    const it = st.items.find((x) => x.id === id);
+    if (!it) fail(404, 'Бараа олдсонгүй');
+    if (it.unit !== fields.unit && st.movements.some((m) => m.itemId === id)) {
+      fail(409, 'Хөдөлгөөнтэй барааны хэмжих нэгжийг өөрчлөх боломжгүй');
+    }
+    Object.assign(it, fields);
+    return it;
+  }
+  const it: StoredItem = { id: uid(), ...fields };
+  st.items.push(it);
+  return it;
+}
+
+const invDocPrefix = (t: InventoryDocumentType): string => InventoryDocumentPrefix[t];
+
+function findInvDoc(c: MockCompany, id: string): StoredInvDoc {
+  const d = stockState(c).docs.find((x) => x.id === id);
+  if (!d) fail(404, 'Баримт олдсонгүй');
+  return d;
+}
+
+function hydrateInvDoc(c: MockCompany, d: StoredInvDoc): InventoryDocument {
+  const st = stockState(c);
+  const wh = (id: string) => {
+    const w = st.warehouses.find((x) => x.id === id);
+    return { id, code: w?.code ?? '', name: w?.name ?? '' };
+  };
+  const lines = d.lines.map((l, i) => {
+    const it = st.items.find((x) => x.id === l.itemId);
+    const draftAmount = d.type === 'receipt' && l.unitCost ? lineAmount(l.quantity, l.unitCost).toFixed(2) : null;
+    return {
+      id: l.id,
+      lineNo: i + 1,
+      itemId: l.itemId,
+      itemCode: it?.code ?? '',
+      itemName: it?.name ?? '',
+      unit: it?.unit ?? '',
+      quantity: l.quantity,
+      countedQuantity: l.countedQuantity,
+      systemQuantity: l.systemQuantity,
+      unitCost: d.status === 'draft' ? l.unitCost : (l.resultUnitCost ?? l.unitCost),
+      amount: d.status === 'draft' ? draftAmount : l.amount,
+      description: l.description,
+    };
+  });
+  const amounts = lines.map((l) => l.amount).filter((a): a is string => a !== null);
+  const total = d.type === 'transfer' || amounts.length === 0 ? null : sumMoney(d.type === 'adjustment' ? amounts.map((a) => new Decimal(a).abs().toFixed(2)) : amounts);
+  return {
+    id: d.id,
+    type: d.type,
+    number: d.number,
+    date: d.date,
+    status: d.status,
+    warehouse: wh(d.warehouseId),
+    toWarehouse: d.toWarehouseId ? wh(d.toWarehouseId) : null,
+    partner: d.partnerId ? { id: d.partnerId, name: partnerNameOf(c, d.partnerId) ?? '' } : null,
+    description: d.description,
+    totalAmount: d.status === 'draft' && d.type !== 'receipt' ? null : total,
+    lineCount: d.lines.length,
+    counterAccount: settingsAccountOf(c, d.counterAccountId),
+    lines,
+    journalEntryId: d.journalEntryId,
+    reversalEntryId: d.reversalEntryId,
+    postedAt: d.postedAt,
+    cancelledAt: d.cancelledAt,
+  };
+}
+
+function invDocFields(c: MockCompany, input: InventoryDocumentInput) {
+  inventorySettingsIn(c);
+  const data = parse(InventoryDocumentInput, input);
+  const st = stockState(c);
+  const wh = st.warehouses.find((w) => w.id === data.warehouseId);
+  if (!wh) fail(400, 'Агуулах олдсонгүй');
+  if (!wh.isActive) fail(400, `«${wh.name}» агуулах идэвхгүй байна`);
+  if (data.type === 'transfer') {
+    const to = st.warehouses.find((w) => w.id === data.toWarehouseId);
+    if (!to) fail(400, 'Хүлээн авах агуулах олдсонгүй');
+    if (!to.isActive) fail(400, `«${to.name}» агуулах идэвхгүй байна`);
+  }
+  if (data.counterAccountId && (data.type === 'receipt' || data.type === 'issue')) {
+    const a = c.accounts.find((x) => x.id === data.counterAccountId);
+    if (!a || a.isGroup || !a.isActive) fail(400, 'Харьцсан данс буруу байна');
+  }
+  if (data.partnerId && data.type === 'receipt' && !c.partners.some((p) => p.id === data.partnerId)) fail(400, 'Харилцагч олдсонгүй');
+  data.lines.forEach((l, i) => {
+    const it = st.items.find((x) => x.id === l.itemId);
+    if (!it) fail(400, `${i + 1}-р мөр: бараа олдсонгүй`);
+    if (!it.isActive) fail(400, `${i + 1}-р мөр: «${it.name}» бараа идэвхгүй байна`);
+  });
+  const isRcpt = data.type === 'receipt';
+  const isAdj = data.type === 'adjustment';
+  return {
+    type: data.type,
+    date: data.date,
+    warehouseId: data.warehouseId,
+    toWarehouseId: data.type === 'transfer' ? data.toWarehouseId : null,
+    partnerId: isRcpt ? data.partnerId : null,
+    counterAccountId: isRcpt || data.type === 'issue' ? data.counterAccountId : null,
+    description: data.description,
+    lines: data.lines.map((l) => ({
+      id: uid(),
+      itemId: l.itemId,
+      quantity: isAdj ? '0' : l.quantity,
+      unitCost: isRcpt || isAdj ? l.unitCost : null,
+      countedQuantity: isAdj ? l.countedQuantity : null,
+      description: l.description,
+      systemQuantity: null,
+      resultUnitCost: null,
+      amount: null,
+    })),
+  };
+}
+
+function createInvDocIn(c: MockCompany, input: InventoryDocumentInput, createdAt = nowIso()): StoredInvDoc {
+  const doc: StoredInvDoc = {
+    id: uid(),
+    number: null,
+    status: 'draft',
+    journalEntryId: null,
+    reversalEntryId: null,
+    postedAt: null,
+    cancelledAt: null,
+    createdAt,
+    ...invDocFields(c, input),
+  };
+  stockState(c).docs.push(doc);
+  return doc;
+}
+
+function updateInvDocIn(c: MockCompany, id: string, input: InventoryDocumentInput): StoredInvDoc {
+  const doc = findInvDoc(c, id);
+  if (doc.status !== 'draft') fail(409, 'Зөвхөн ноорог баримтыг засах боломжтой');
+  Object.assign(doc, invDocFields(c, input));
+  return doc;
+}
+
+function postInvDocIn(c: MockCompany, id: string, postedAt = nowIso()): StoredInvDoc {
+  const doc = findInvDoc(c, id);
+  if (doc.status !== 'draft') fail(409, 'Зөвхөн ноорог баримтыг батлах боломжтой');
+  const st = stockState(c);
+  const settings = inventorySettingsIn(c);
+  assertOpenPeriod(c, doc.date);
+  const itemOf = (itemId: string) => st.items.find((x) => x.id === itemId);
+  const plan = planPosting({
+    type: doc.type,
+    date: doc.date,
+    warehouseId: doc.warehouseId,
+    toWarehouseId: doc.toWarehouseId,
+    lines: doc.lines.map((l) => ({ itemId: l.itemId, quantity: l.quantity, unitCost: l.unitCost, countedQuantity: l.countedQuantity })),
+    movements: st.movements,
+    cancelledDocIds: new Set(st.docs.filter((d) => d.status === 'cancelled').map((d) => d.id)),
+    itemLabel: (itemId) => itemOf(itemId)?.name ?? itemId,
+  });
+
+  // Журнал: бараа материалын данс бүрээр бүлэглэнэ
+  const acctOf = (itemId: string) => itemOf(itemId)?.inventoryAccountId ?? settings.inventoryAccountId;
+  const sums = new Map<string, Decimal>();
+  for (const j of plan.journal) {
+    const acc = acctOf(j.itemId);
+    if (!acc) fail(400, 'Бараа материалын данс тохируулаагүй байна');
+    const k = `${j.kind}|${acc}`;
+    sums.set(k, (sums.get(k) ?? new Decimal(0)).plus(j.amount));
+  }
+  const entryLines: JournalEntryInput['lines'] = [];
+  const need = (v: string | null, label: string): string => v ?? fail(400, `${label} данс тохируулаагүй байна`);
+  let counterTotal = new Decimal(0);
+  for (const [k, amt] of sums) {
+    if (amt.isZero()) continue;
+    const [kind, acc] = k.split('|');
+    const a = amt.toFixed(2);
+    if (kind === 'in') entryLines.push({ accountId: acc, debit: a, credit: '0.00' });
+    else if (kind === 'out') entryLines.push({ accountId: acc, debit: '0.00', credit: a });
+    else if (kind === 'shortage') {
+      entryLines.push({ accountId: acc, debit: '0.00', credit: a });
+      entryLines.push({ accountId: need(settings.shortageAccountId, 'Тооллогын дутагдлын'), debit: a, credit: '0.00' });
+    } else {
+      entryLines.push({ accountId: acc, debit: a, credit: '0.00' });
+      entryLines.push({ accountId: need(settings.surplusAccountId, 'Тооллогын илүүдлийн'), debit: '0.00', credit: a });
+    }
+    counterTotal = counterTotal.plus(amt);
+  }
+  if (doc.type === 'receipt' && counterTotal.gt(0)) {
+    entryLines.push({ accountId: doc.counterAccountId!, debit: '0.00', credit: counterTotal.toFixed(2), partnerId: doc.partnerId });
+  } else if (doc.type === 'issue' && counterTotal.gt(0)) {
+    entryLines.push({ accountId: doc.counterAccountId!, debit: counterTotal.toFixed(2), credit: '0.00' });
+  }
+
+  const year = doc.date.slice(0, 4);
+  const prefix = invDocPrefix(doc.type);
+  const seqKey = `${prefix}-${year}`;
+  const number = `${prefix}-${year}-${String((st.seq[seqKey] ?? 0) + 1).padStart(5, '0')}`;
+
+  let entryId: string | null = null;
+  if (doc.type !== 'transfer' && entryLines.length > 0) {
+    const entry = createEntry(
+      c,
+      { date: doc.date, description: `${InventoryDocumentTypeLabel[doc.type]} ${number}${doc.description ? ` — ${doc.description}` : ''}`.slice(0, 500), reference: number, lines: entryLines },
+      postedAt,
+    );
+    entry.source = 'inventory';
+    entry.sourceDocumentId = doc.id;
+    postEntry(c, entry.id, postedAt);
+    entryId = entry.id;
+  }
+
+  st.seq[seqKey] = (st.seq[seqKey] ?? 0) + 1;
+  for (const m of plan.movements) {
+    st.movements.push({
+      id: uid(),
+      seq: ++st.mseq,
+      documentId: doc.id,
+      documentNumber: number,
+      documentType: doc.type,
+      reversal: false,
+      date: doc.date,
+      description: doc.description || InventoryDocumentTypeLabel[doc.type],
+      ...m,
+    });
+  }
+  doc.lines.forEach((l, i) => {
+    const r = plan.lines[i];
+    l.systemQuantity = r.systemQuantity;
+    l.resultUnitCost = r.unitCost;
+    l.amount = r.amount;
+    if (doc.type === 'adjustment') l.quantity = r.quantity;
+  });
+  doc.number = number;
+  doc.status = 'posted';
+  doc.journalEntryId = entryId;
+  doc.postedAt = postedAt;
+  return doc;
+}
+
+function cancelInvDocIn(c: MockCompany, id: string, input: CancelInventoryDocumentInput, postedAt = nowIso()): StoredInvDoc {
+  const data = parse(CancelInventoryDocumentInput, input);
+  const doc = findInvDoc(c, id);
+  const st = stockState(c);
+  if (doc.status === 'draft') fail(409, 'Ноорог баримтыг цуцлах боломжгүй — устгана уу');
+  if (doc.status === 'cancelled') fail(409, 'Баримт аль хэдийн цуцлагдсан байна');
+  if (data.date < doc.date) fail(400, 'Цуцлах огноо баримтын огнооноос өмнө байж болохгүй');
+  assertOpenPeriod(c, data.date);
+  const cancelled = new Set(st.docs.filter((d) => d.status === 'cancelled').map((d) => d.id));
+  assertLatest(st.movements, doc.id, cancelled);
+  const reason = data.reason?.trim();
+  if (doc.journalEntryId) {
+    const rev = reverseEntry(
+      c,
+      doc.journalEntryId,
+      { date: data.date, description: `Цуцлалт: ${doc.number}${reason ? ` — ${reason}` : ''}`.slice(0, 500) },
+      postedAt,
+    );
+    rev.reference = doc.number;
+    doc.reversalEntryId = rev.id;
+  }
+  for (const m of st.movements.filter((x) => x.documentId === doc.id && !x.reversal)) {
+    st.movements.push({
+      ...m,
+      id: uid(),
+      seq: ++st.mseq,
+      reversal: true,
+      date: data.date,
+      quantity: new Decimal(m.quantity).negated().toString(),
+      amount: new Decimal(m.amount).negated().toFixed(2),
+      description: `Цуцлалт: ${doc.number}`,
+    });
+  }
+  doc.status = 'cancelled';
+  doc.cancelledAt = postedAt;
+  return doc;
+}
+
+function invDocSummary(c: MockCompany, d: StoredInvDoc): InventoryDocumentSummary {
+  const { counterAccount: _a, lines: _l, journalEntryId: _j, reversalEntryId: _r, postedAt: _p, cancelledAt: _c, ...summary } = hydrateInvDoc(c, d);
+  void [_a, _l, _j, _r, _p, _c];
+  return summary;
+}
+
+function listInvDocsIn(c: MockCompany, q: InventoryDocListQuery): Paginated<InventoryDocumentSummary> {
+  const st = stockState(c);
+  inventorySettingsIn(c);
+  const search = q.search?.trim().toLowerCase();
+  const rows = st.docs
+    .filter((d) => {
+      if (q.type && d.type !== q.type) return false;
+      if (q.status && d.status !== q.status) return false;
+      if (q.warehouseId && d.warehouseId !== q.warehouseId && d.toWarehouseId !== q.warehouseId) return false;
+      if (q.itemId && !d.lines.some((l) => l.itemId === q.itemId)) return false;
+      if (q.from && d.date < q.from) return false;
+      if (q.to && d.date > q.to) return false;
+      if (search && !(d.number ?? '').toLowerCase().includes(search) && !d.description.toLowerCase().includes(search)) return false;
+      return true;
+    })
+    .sort((a, b) => (a.date === b.date ? b.createdAt.localeCompare(a.createdAt) : a.date < b.date ? 1 : -1));
+  const page = paginate(rows, q.page, q.pageSize);
+  return { ...page, items: page.items.map((d) => invDocSummary(c, d)) };
+}
+
+const stockItemRefs = (c: MockCompany) => stockState(c).items.map((i) => ({ id: i.id, code: i.code, name: i.name, unit: i.unit }));
+
+/** Demo компанийн бараа, агуулах, баримтууд (баримтууд жинхэнэ батлах логикоор дамжина) */
+function seedDemoInventory(c: MockCompany): void {
+  const settings = inventorySettingsIn(c);
+  const st = stockState(c);
+  const main = st.warehouses[0].id;
+  const branch = saveWarehouseIn(c, null, { code: '02', name: 'Салбар агуулах', isActive: true }).id;
+  settings.defaultWarehouseId = main;
+  const mk = (code: string, name: string, unit: string, price: string | null, type: 'goods' | 'material' = 'goods') =>
+    saveItemIn(c, null, { code, name, type, unit, barcode: null, inventoryAccountId: null, salesPrice: price, isActive: true }).id;
+  const notebook = mk('БР-001', 'Дэвтэр A4, 96 хуудас', 'ш', '2800.00');
+  const pen = mk('БР-002', 'Бал үзэг', 'ш', '600.00');
+  const cement = mk('МТ-001', 'Цемент M400', 'кг', '650.00', 'material');
+  const byCode = new Map(c.accounts.map((a) => [a.code, a.id]));
+  const payable = byCode.get('3101')!;
+  const cogs = byCode.get('7001')!;
+  const at = (d: string) => `${d}T12:00:00.000Z`;
+  const run = (d: string, input: Omit<InventoryDocumentInput, 'date' | 'description'> & { description?: string }, post = true) => {
+    const doc = createInvDocIn(c, { description: '', ...input, date: d } as InventoryDocumentInput, at(d));
+    if (post) postInvDocIn(c, doc.id, at(d));
+  };
+  const line = (itemId: string, quantity: string, unitCost: string | null = null, countedQuantity: string | null = null) => ({
+    itemId,
+    quantity,
+    unitCost,
+    countedQuantity,
+    description: null,
+  });
+  const base = { toWarehouseId: null, partnerId: null, counterAccountId: null };
+  run('2026-11-03', { ...base, type: 'receipt', warehouseId: main, counterAccountId: payable, description: 'Анхны орлого', lines: [line(notebook, '100', '1800'), line(pen, '500', '350'), line(cement, '1000', '420')] });
+  run('2026-11-10', { ...base, type: 'receipt', warehouseId: main, counterAccountId: payable, description: 'Нэмэлт худалдан авалт', lines: [line(notebook, '50', '2000')] });
+  run('2026-11-15', { ...base, type: 'issue', warehouseId: main, counterAccountId: cogs, description: 'Борлуулалтын зарлага', lines: [line(notebook, '30')] });
+  run('2026-11-18', { ...base, type: 'transfer', warehouseId: main, toWarehouseId: branch, description: 'Салбарт шилжүүлэв', lines: [line(pen, '100')] });
+  run('2026-11-28', { ...base, type: 'adjustment', warehouseId: main, description: 'Сарын тооллого (ноорог)', lines: [line(cement, '0', null, '990')] }, false);
+  run('2026-12-01', { ...base, type: 'receipt', warehouseId: main, counterAccountId: payable, description: 'Захиалсан бараа (ноорог)', lines: [line(pen, '200', '360')] }, false);
+}
+
 /* ---------------- Компани ---------------- */
 
 function newCompany(input: CreateCompanyInput, ownerId: string, role: CompanyRole = 'owner', now = new Date()): MockCompany {
@@ -1873,6 +2405,8 @@ export function buildSeedDb(now = new Date()): MockDb {
     );
     if (d.status === 'posted') postCashDocIn(demo, doc.id, at);
   }
+
+  seedDemoInventory(demo);
 
   // 1, 2-р сарыг хаасан
   for (const p of demo.periods) if (p.year === 2026 && p.month <= 2) p.status = 'closed';
@@ -2421,6 +2955,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         const e = findEntry(company, id);
         if (e.source === 'treasury')
           fail(409, 'Касс, харилцахын бичилтийг мөнгөн баримт эсвэл кассын дэвтрээс (шилжүүлэг) буцаана уу');
+        if (e.source === 'inventory') fail(409, 'Бараа материалын бичилтийг баримтыг цуцлах замаар буцаана уу');
         if (e.source === 'opening') fail(409, 'Эхний үлдэгдлийн бичилтийг «Эхний үлдэгдэл» хуудаснаас өөрчилнө үү');
         return hydrate(company, reverseEntry(company, id, input));
       }, true),
@@ -2938,6 +3473,108 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         const s = ebSettingsOf(company);
         if (!s.enabled || /fail/i.test(s.posApiBaseUrl)) fail(502, `PosAPI-д холбогдож чадсангүй (${s.posApiBaseUrl})`);
         return { success: true, message: 'Өгөгдөл илгээгдлээ' };
+      }),
+
+    /* Inventory (Бараа материал) */
+    getInventorySettings: () => run(() => hydrateInventorySettings(tenant().company), true),
+    updateInventorySettings: (input) => run(() => saveInventorySettingsIn(writer(['owner', 'chief_accountant']), input), true),
+    listWarehouses: (includeInactive) =>
+      run(() => {
+        const c = tenant().company;
+        inventorySettingsIn(c);
+        return stockState(c)
+          .warehouses.filter((w) => includeInactive || w.isActive)
+          .sort((a, b) => a.code.localeCompare(b.code));
+      }, true),
+    createWarehouse: (input) => run(() => saveWarehouseIn(writer(WRITERS), null, input), true),
+    updateWarehouse: (id, input) => run(() => saveWarehouseIn(writer(WRITERS), id, input), true),
+    listItems: (q) =>
+      run(() => {
+        const c = tenant().company;
+        inventorySettingsIn(c);
+        const search = q.search?.trim().toLowerCase();
+        const rows = stockState(c)
+          .items.filter((i) => {
+            if (q.type && i.type !== q.type) return false;
+            if (q.isActive && String(i.isActive) !== q.isActive) return false;
+            return !search || [i.code, i.name, i.barcode ?? ''].some((s) => s.toLowerCase().includes(search));
+          })
+          .sort((a, b) => a.code.localeCompare(b.code));
+        const page = paginate(rows, q.page, q.pageSize);
+        return { ...page, items: page.items.map((i) => hydrateItem(c, i)) };
+      }, true),
+    createItem: (input) =>
+      run(() => {
+        const c = writer(WRITERS);
+        return hydrateItem(c, saveItemIn(c, null, input));
+      }, true),
+    getItem: (id) =>
+      run(() => {
+        const c = tenant().company;
+        const it = stockState(c).items.find((x) => x.id === id);
+        if (!it) fail(404, 'Бараа олдсонгүй');
+        return hydrateItem(c, it);
+      }),
+    updateItem: (id, input) =>
+      run(() => {
+        const c = writer(WRITERS);
+        return hydrateItem(c, saveItemIn(c, id, input));
+      }, true),
+    listInventoryDocuments: (q) => run(() => listInvDocsIn(tenant().company, q), true),
+    createInventoryDocument: (input) =>
+      run(() => {
+        const c = writer(WRITERS);
+        return hydrateInvDoc(c, createInvDocIn(c, input));
+      }, true),
+    getInventoryDocument: (id) =>
+      run(() => {
+        const c = tenant().company;
+        return hydrateInvDoc(c, findInvDoc(c, id));
+      }),
+    updateInventoryDocument: (id, input) =>
+      run(() => {
+        const c = writer(WRITERS);
+        return hydrateInvDoc(c, updateInvDocIn(c, id, input));
+      }, true),
+    deleteInventoryDocument: (id) =>
+      run(() => {
+        const c = writer(WRITERS);
+        const doc = findInvDoc(c, id);
+        if (doc.status !== 'draft') fail(409, 'Зөвхөн ноорог баримтыг устгах боломжтой');
+        stockState(c).docs = stockState(c).docs.filter((d) => d.id !== id);
+      }, true),
+    postInventoryDocument: (id) =>
+      run(() => {
+        const c = writer(WRITERS);
+        return hydrateInvDoc(c, postInvDocIn(c, id));
+      }, true),
+    cancelInventoryDocument: (id, input) =>
+      run(() => {
+        const c = writer(WRITERS);
+        return hydrateInvDoc(c, cancelInvDocIn(c, id, input));
+      }, true),
+    getStockBalance: (q) =>
+      run(() => {
+        const c = tenant().company;
+        inventorySettingsIn(c);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(q.date)) fail(400, 'Огноо YYYY-MM-DD форматтай байна');
+        return computeBalanceReport(stockState(c).movements, stockItemRefs(c), stockState(c).warehouses, q);
+      }),
+    getStockSummary: (q) =>
+      run(() => {
+        const c = tenant().company;
+        inventorySettingsIn(c);
+        checkRange(q.from, q.to);
+        return computeSummaryReport(stockState(c).movements, stockItemRefs(c), q);
+      }),
+    getItemCard: (q) =>
+      run(() => {
+        const c = tenant().company;
+        inventorySettingsIn(c);
+        checkRange(q.from, q.to);
+        const it = stockItemRefs(c).find((i) => i.id === q.itemId);
+        if (!it) fail(404, 'Бараа олдсонгүй');
+        return computeItemCard(stockState(c).movements, it, stockState(c).warehouses, q);
       }),
 
     /* Members & invitations */

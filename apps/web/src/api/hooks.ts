@@ -39,6 +39,16 @@ import type {
   UpdatePartnerInput,
   UpdateTransactionTemplateInput,
 } from '@sanhuu/shared';
+import type {
+  CancelInventoryDocumentInput,
+  InventoryDocumentInput,
+  InventorySettingsInput,
+  ItemCardQuery,
+  ItemInput,
+  StockBalanceQuery,
+  StockSummaryQuery,
+  WarehouseInput,
+} from '@sanhuu/shared';
 import { api } from './index';
 import type {
   AuditListQuery,
@@ -46,6 +56,8 @@ import type {
   InvoiceInput,
   InvoiceListQuery,
   CashDocumentListQuery,
+  InventoryDocListQuery,
+  InventoryItemListQuery,
   DateRange,
   GeneralLedgerParams,
   JournalEntryListQuery,
@@ -837,4 +849,115 @@ export function useResetPassword() {
 
 export function useChangePassword() {
   return useMutation({ mutationFn: (input: ChangePasswordInput) => api.changePassword(input) });
+}
+
+/* ---------------- Бараа материал (inventory) ---------------- */
+
+const inv = (cid: string | null, ...rest: unknown[]) => ['tenant', cid, 'inventory', ...rest] as const;
+
+export function useInventorySettings() {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: inv(cid, 'settings'), queryFn: () => api.getInventorySettings(), enabled });
+}
+
+export function useSaveInventorySettings() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: InventorySettingsInput) => api.updateInventorySettings(input), onSuccess: invalidate });
+}
+
+export function useWarehouses(includeInactive = false) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: inv(cid, 'warehouses', includeInactive), queryFn: () => api.listWarehouses(includeInactive), enabled });
+}
+
+export function useSaveWarehouse() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: ({ id, input }: { id?: string; input: WarehouseInput }) => (id ? api.updateWarehouse(id, input) : api.createWarehouse(input)),
+    onSuccess: invalidate,
+  });
+}
+
+export function useItems(query: InventoryItemListQuery, opts: { enabled?: boolean } = {}) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: inv(cid, 'items', 'list', query),
+    queryFn: () => api.listItems(query),
+    enabled: enabled && (opts.enabled ?? true),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useSaveItem() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: ({ id, input }: { id?: string; input: ItemInput }) => (id ? api.updateItem(id, input) : api.createItem(input)),
+    onSuccess: invalidate,
+  });
+}
+
+export function useInventoryDocuments(query: InventoryDocListQuery) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: inv(cid, 'documents', 'list', query),
+    queryFn: () => api.listInventoryDocuments(query),
+    enabled,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useInventoryDocument(id: string | undefined) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: inv(cid, 'documents', 'detail', id),
+    queryFn: () => api.getInventoryDocument(id!),
+    enabled: enabled && !!id,
+  });
+}
+
+export function useSaveInventoryDocument() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: ({ id, input }: { id?: string; input: InventoryDocumentInput }) =>
+      id ? api.updateInventoryDocument(id, input) : api.createInventoryDocument(input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteInventoryDocument() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (id: string) => api.deleteInventoryDocument(id), onSuccess: invalidate });
+}
+
+/** Батлах, цуцлах нь хөдөлгөөн + журнал үүсгэдэг тул tenant бүхэлдээ шинэчлэгдэнэ */
+export function usePostInventoryDocument() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (id: string) => api.postInventoryDocument(id), onSuccess: invalidate });
+}
+
+export function useCancelInventoryDocument() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: CancelInventoryDocumentInput }) => api.cancelInventoryDocument(id, input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useStockBalance(query: StockBalanceQuery) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: inv(cid, 'reports', 'balance', query), queryFn: () => api.getStockBalance(query), enabled, placeholderData: keepPreviousData });
+}
+
+export function useStockSummary(query: StockSummaryQuery) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: inv(cid, 'reports', 'summary', query), queryFn: () => api.getStockSummary(query), enabled, placeholderData: keepPreviousData });
+}
+
+export function useItemCard(query: ItemCardQuery | null) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: inv(cid, 'reports', 'item-card', query),
+    queryFn: () => api.getItemCard(query!),
+    enabled: enabled && !!query,
+  });
 }
