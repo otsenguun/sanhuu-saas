@@ -1,0 +1,2 @@
+CREATE INDEX "audit_log_login_failed_email_idx" ON "platform"."audit_log" USING btree (("meta"->>'email'),"created_at") WHERE action = 'auth.login_failed';--> statement-breakpoint
+CREATE INDEX "audit_log_auth_ip_idx" ON "platform"."audit_log" USING btree ("ip","created_at") WHERE action in ('auth.login_failed', 'auth.register');

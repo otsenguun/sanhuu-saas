@@ -42,9 +42,10 @@ export class AuthController {
   @Post('register')
   async register(
     @Body(new ZodPipe(RegisterInput)) body: RegisterInput,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthResponse> {
-    return this.respond(res, await this.auth.register(body));
+    return this.respond(res, await this.auth.register(body, AuditService.requestInfo(req)));
   }
 
   @Post('login')

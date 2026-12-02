@@ -17,6 +17,7 @@ import { isoDate, uuid } from './common';
  * Request body ХАДГАЛАХГҮЙ (нууц үг, token зэрэг алдагдахаас сэргийлнэ).
  */
 export const AuditAction = {
+  register: 'auth.register',
   loginSuccess: 'auth.login',
   loginFailed: 'auth.login_failed',
   mfaChallengeFailed: 'auth.mfa_failed',

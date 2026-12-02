@@ -2,6 +2,7 @@ import { AuditAction, InvoiceKindPath } from '@sanhuu/shared';
 
 /** Тусгай (AuditAction) үйлдлүүдийн монгол нэр */
 export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
+  [AuditAction.register]: 'Бүртгүүлсэн',
   [AuditAction.loginSuccess]: 'Нэвтэрсэн',
   [AuditAction.loginFailed]: 'Нэвтрэх оролдлого амжилтгүй',
   [AuditAction.mfaChallengeFailed]: '2FA код буруу',

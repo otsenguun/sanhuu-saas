@@ -26,6 +26,37 @@ export function isProduction(): boolean {
   return process.env.NODE_ENV === 'production';
 }
 
+export interface AuthThrottleConfig {
+  /** Буруу нэвтрэлтийг тоолох цонх (минут) */
+  windowMinutes: number;
+  /** Нэг имэйл рүү цонхонд зөвшөөрөх буруу оролдлого (бүх IP-ээс) */
+  maxFailsPerEmail: number;
+  /** Нэг IP-ээс цонхонд зөвшөөрөх буруу оролдлого (бүх имэйлд) */
+  maxFailsPerIp: number;
+  /** Нэг IP-ээс 1 цагт үүсгэх бүртгэл */
+  maxRegistersPerIpPerHour: number;
+}
+
+/** Эерэг бүхэл тоо; 0 = хязгааргүй. Тохируулаагүй бол default, харин NODE_ENV=test үед хязгааргүй. */
+function limitEnv(name: string, def: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return process.env.NODE_ENV === 'test' ? Infinity : def;
+  const n = Number(raw);
+  if (n === 0) return Infinity;
+  return Number.isInteger(n) && n > 0 ? n : def;
+}
+
+/** Нэвтрэлт/бүртгэлийн brute-force хамгаалалт. Дуудлага бүрт env-ээс уншина (тестэд солиход хялбар). */
+export function authThrottleConfig(): AuthThrottleConfig {
+  const w = Number(process.env.AUTH_THROTTLE_WINDOW_MINUTES);
+  return {
+    windowMinutes: Number.isInteger(w) && w > 0 ? w : 15,
+    maxFailsPerEmail: limitEnv('AUTH_MAX_FAILS_PER_EMAIL', 10),
+    maxFailsPerIp: limitEnv('AUTH_MAX_FAILS_PER_IP', 30),
+    maxRegistersPerIpPerHour: limitEnv('AUTH_MAX_REGISTERS_PER_IP', 10),
+  };
+}
+
 /** MFA_ENCRYPTION_KEY (2FA нууцын шифрлэлтийн түлхүүр). Production-д заавал. */
 export function mfaEncryptionKeyRaw(): string | undefined {
   const raw = process.env.MFA_ENCRYPTION_KEY;

@@ -15,6 +15,7 @@ import { DbService } from '../../db/db.service';
 import { users } from '../../db/schema/platform';
 import { AuditService } from '../audit/audit.service';
 import { MembershipService } from '../companies/membership.service';
+import { AuthThrottleService } from './auth-throttle.service';
 import { MfaService, type RequestInfo } from './mfa.service';
 import { RefreshTokenService, REFRESH_INVALID, type IssuedRefreshToken } from './refresh-token.service';
 import { TokenService } from './token.service';
@@ -48,9 +49,11 @@ export class AuthService {
     private readonly membership: MembershipService,
     private readonly mfa: MfaService,
     private readonly audit: AuditService,
+    private readonly throttle: AuthThrottleService,
   ) {}
 
-  async register(input: RegisterInput): Promise<AuthResult> {
+  async register(input: RegisterInput, info: RequestInfo): Promise<AuthResult> {
+    await this.throttle.assertRegisterAllowed(info.ip);
     const email = normalizeEmail(input.email);
     const passwordHash = await hash(input.password);
     let user: UserDto;
@@ -63,12 +66,14 @@ export class AuthService {
       if (isUniqueViolation(err)) throw new ConflictException(EMAIL_TAKEN);
       throw err;
     }
+    await this.audit.record({ action: AuditAction.register, userId: user.id, ...info });
     return this.issue(user);
   }
 
   /** 2FA идэвхтэй бол MfaChallenge (refresh token үүсгэхгүй), үгүй бол AuthResult */
   async login(input: LoginInput, info: RequestInfo): Promise<AuthResult | MfaChallenge> {
     const email = normalizeEmail(input.email);
+    await this.throttle.assertLoginAllowed(email, info.ip);
     const [row] = await this.dbs.db.select().from(users).where(eq(users.email, email)).limit(1);
     if (!row) {
       await verify(await this.getDummyHash(), input.password).catch(() => false);

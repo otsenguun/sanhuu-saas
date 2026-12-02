@@ -6,6 +6,7 @@ import { AuditInterceptor } from './audit/audit.interceptor';
 import { AuditQueryService } from './audit/audit-query.service';
 import { AuditService } from './audit/audit.service';
 import { AuthController } from './auth/auth.controller';
+import { AuthThrottleService } from './auth/auth-throttle.service';
 import { AuthService } from './auth/auth.service';
 import { MfaController } from './auth/mfa.controller';
 import { MfaService } from './auth/mfa.service';
@@ -54,6 +55,7 @@ import { accessTokenSecret, accessTokenTtl } from './platform.config';
     AuditQueryService,
     // --- mfa агент (шинэ provider-оо зөвхөн энд нэмнэ) ---
     MfaService,
+    AuthThrottleService,
   ],
   exports: [AuthGuard, CompanyGuard, TokenService, MembershipService, AuditService],
 })

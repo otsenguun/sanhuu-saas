@@ -36,6 +36,13 @@
       "when": 1796050742812,
       "tag": "0004_platform_hardening",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796231065481,
+      "tag": "0005_auth_throttle_idx",
+      "breakpoints": true
     }
   ]
 }

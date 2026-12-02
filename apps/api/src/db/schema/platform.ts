@@ -144,5 +144,15 @@ export const auditLog = platform.table(
     meta: jsonb('meta').$type<Record<string, unknown>>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index().on(t.companyId, t.createdAt), index().on(t.userId, t.createdAt)],
+  (t) => [
+    index().on(t.companyId, t.createdAt),
+    index().on(t.userId, t.createdAt),
+    // Нэвтрэлтийн rate limit (AuthThrottleService) — буруу оролдлогыг имэйл / IP-аар тоолно
+    index('audit_log_login_failed_email_idx')
+      .on(sql`(${t.meta}->>'email')`, t.createdAt)
+      .where(sql`action = 'auth.login_failed'`),
+    index('audit_log_auth_ip_idx')
+      .on(t.ip, t.createdAt)
+      .where(sql`action in ('auth.login_failed', 'auth.register')`),
+  ],
 );
