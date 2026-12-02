@@ -10,6 +10,7 @@ import { BillingModule } from './modules/billing/billing.module';
 import { StatementsModule } from './modules/statements/statements.module';
 import { InvoicingModule } from './modules/invoicing/invoicing.module';
 import { EbarimtModule } from './modules/ebarimt/ebarimt.module';
+import { InventoryModule } from './modules/inventory/inventory.module';
 
 @Controller('health')
 class HealthController {
@@ -32,6 +33,7 @@ class HealthController {
     StatementsModule,
     InvoicingModule,
     EbarimtModule,
+    InventoryModule,
   ],
   controllers: [HealthController],
 })

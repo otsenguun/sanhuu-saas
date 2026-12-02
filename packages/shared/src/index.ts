@@ -11,3 +11,4 @@ export * from './contracts/invoicing';
 export * from './contracts/ebarimt';
 export * from './contracts/members';
 export * from './contracts/audit';
+export * from './contracts/inventory';
