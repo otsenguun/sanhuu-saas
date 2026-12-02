@@ -19,6 +19,7 @@ import {
   type QpayPaymentRow,
   QPAY_MESSAGES,
 } from '../../src/modules/billing/qpay/qpay.client';
+import { PosApiClient, PosApiError, type PosReceiptPayload, TinLookupClient } from '../../src/modules/ebarimt/posapi/posapi.client';
 import { TenantScoped } from '../../src/platform/auth/tenant';
 import { PlatformModule } from '../../src/platform/platform.module';
 
@@ -97,6 +98,49 @@ export class FakeQpayClient extends QpayClient {
   }
 }
 
+/** Хуурамч operator PosAPI: failCreate + retriable тохируулж алдаа дуурайна */
+export class FakePosApi {
+  created: PosReceiptPayload[] = [];
+  cfgs: { baseUrl: string; trusted?: boolean }[] = [];
+  failCreate: string | null = null;
+  retriable = true;
+  delayMs = 0;
+  private seq = 0;
+
+  reset(): void {
+    this.created = [];
+    this.cfgs = [];
+    this.failCreate = null;
+    this.retriable = true;
+    this.delayMs = 0;
+  }
+
+  install(client: PosApiClient): void {
+    client.createReceipt = async (cfg, payload) => {
+      this.cfgs.push(cfg);
+      if (this.delayMs) await new Promise((r) => setTimeout(r, this.delayMs));
+      if (this.failCreate) throw new PosApiError(this.failCreate, this.retriable);
+      this.created.push(payload);
+      this.seq += 1;
+      return {
+        id: `BILL${String(this.seq).padStart(8, '0')}`,
+        lottery: 'AB 12345678',
+        qrData: 'qr-data',
+        status: 'SUCCESS',
+        message: null,
+        date: '2026-11-29 12:00:00',
+      };
+    };
+  }
+}
+
+export const PLATFORM_EBARIMT_ENV: Record<string, string> = {
+  PLATFORM_EBARIMT_POSAPI_URL: 'http://pos.operator.test:7080',
+  PLATFORM_EBARIMT_MERCHANT_TIN: '1234567890',
+  PLATFORM_EBARIMT_DISTRICT_CODE: '0101',
+  PLATFORM_EBARIMT_CLASSIFICATION_CODE: '6311100',
+};
+
 /** Бусад модулийн tenant бичих endpoint-ийг дуурайна (write guard-ыг шалгах) */
 @Controller('billing-probe')
 class ProbeController {
@@ -118,6 +162,9 @@ export interface BillingTestContext {
   db: DbService;
   qpay: FakeQpayClient;
   clock: FakeClock;
+  pos: FakePosApi;
+  /** регистр → ТТД */
+  tinMap: Map<string, string>;
   users: string[];
   companies: string[];
 }
@@ -168,7 +215,11 @@ export async function createBillingTestApp(): Promise<BillingTestContext> {
   app.setGlobalPrefix('api');
   await app.init();
   app.get(BillingInvoicesService).pollMinIntervalMs = 0;
-  return { app, db, qpay, clock, users: [], companies: [] };
+  const pos = new FakePosApi();
+  pos.install(app.get(PosApiClient));
+  const tinMap = new Map<string, string>();
+  app.get(TinLookupClient).resolve = async (regNo) => tinMap.get(regNo) ?? null;
+  return { app, db, qpay, clock, pos, tinMap, users: [], companies: [] };
 }
 
 /** Энэ тестийн үүсгэсэн өгөгдлийг устгаж app-ийг хаана (billing RLS-гүй, platform RLS-гүй) */
@@ -176,6 +227,7 @@ export async function destroyBillingTestApp(ctx: BillingTestContext | undefined)
   if (!ctx) return;
   const { db, companies, users } = ctx;
   for (const id of companies) {
+    await db.db.execute(sql`delete from billing.billing_receipts where company_id = ${id}`);
     await db.db.execute(sql`delete from billing.payments where company_id = ${id}`);
     await db.db.execute(sql`delete from billing.billing_invoices where company_id = ${id}`);
     await db.db.execute(sql`delete from billing.subscriptions where company_id = ${id}`);

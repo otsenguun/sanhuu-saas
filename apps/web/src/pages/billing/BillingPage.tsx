@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import QRCode from 'qrcode';
 import { Check, CircleCheck, CircleX, CreditCard, ExternalLink, Hourglass, QrCode, Receipt, Smartphone } from 'lucide-react';
 import {
   BillingInvoiceStatusLabel,
@@ -8,6 +9,7 @@ import {
   SubscriptionStatusLabel,
   formatMoney,
   type BillingInvoiceStatus,
+  type BillingReceipt,
   type BillingPlan,
   type CheckoutInput,
   type SubscriptionInfo,
@@ -19,7 +21,14 @@ import { useToast } from '@/components/toast-context';
 import { cn } from '@/lib/cn';
 import { formatDate, formatDateTime } from '@/lib/dates';
 import { canPayBilling, canViewBillingInvoices } from '@/lib/permissions';
-import { qrImageSrc, subscriptionBadgeState, yearlySavings } from '@/lib/subscription';
+import {
+  BILLING_RECEIPT_TYPE_LABEL,
+  billingReceiptBadge,
+  canViewBillingReceipt,
+  qrImageSrc,
+  subscriptionBadgeState,
+  yearlySavings,
+} from '@/lib/subscription';
 
 const mnt = (v: string) => `${formatMoney(v)} ₮`;
 
@@ -54,7 +63,10 @@ export function BillingPage() {
 
   return (
     <div className="max-w-6xl">
-      <PageHeader title="Захиалга" subtitle="Багц, төлбөр (QPay). Захиалгын хугацаа дууссан ч өгөгдөл устахгүй — зөвхөн унших горимд шилжинэ." />
+      <PageHeader
+        title="Захиалга"
+        subtitle="Багц, төлбөр (QPay). Захиалгын хугацаа дууссан ч өгөгдөл устахгүй — зөвхөн унших горимд шилжинэ."
+      />
 
       {subQ.isLoading ? (
         <PageLoader />
@@ -74,7 +86,10 @@ export function BillingPage() {
               role="radio"
               aria-checked={period === p}
               onClick={() => setPeriod(p)}
-              className={cn('rounded px-3 text-sm font-medium', period === p ? 'bg-blue-700 text-white' : 'text-slate-600 hover:bg-slate-100')}
+              className={cn(
+                'rounded px-3 text-sm font-medium',
+                period === p ? 'bg-blue-700 text-white' : 'text-slate-600 hover:bg-slate-100',
+              )}
             >
               {BillingPeriodLabel[p]}
             </button>
@@ -205,19 +220,17 @@ function PlanCard({
         <span className="text-sm text-slate-500"> / {period === 'yearly' ? 'жил' : 'сар'}</span>
       </div>
       <div className="mt-1 min-h-5 text-xs">
-        {period === 'yearly' ? (
-          Number(savings.amount) > 0 && (
-            <span className="font-medium text-emerald-700">
-              Жилээр төлбөл {mnt(savings.amount)} ({savings.percent}%) хэмнэнэ
-            </span>
-          )
-        ) : (
-          Number(savings.amount) > 0 && (
-            <span className="text-slate-500">
-              Жилээр: {mnt(plan.yearlyPrice)} — {savings.percent}% хямд
-            </span>
-          )
-        )}
+        {period === 'yearly'
+          ? Number(savings.amount) > 0 && (
+              <span className="font-medium text-emerald-700">
+                Жилээр төлбөл {mnt(savings.amount)} ({savings.percent}%) хэмнэнэ
+              </span>
+            )
+          : Number(savings.amount) > 0 && (
+              <span className="text-slate-500">
+                Жилээр: {mnt(plan.yearlyPrice)} — {savings.percent}% хямд
+              </span>
+            )}
       </div>
       <ul className="mt-3 flex-1 space-y-1 text-sm text-slate-700">
         <li>Хэрэглэгч: {plan.maxUsers ?? 'хязгааргүй'}</li>
@@ -247,6 +260,10 @@ function InvoicesSection({ onOpen }: { onOpen: (id: string) => void }) {
   const { company } = useCurrentCompany();
   const { data, isLoading, error, refetch } = useBillingInvoices(true);
   const canPay = canPayBilling(company?.role);
+  const [receipt, setReceipt] = useState<{
+    number: string;
+    receipt: BillingReceipt;
+  } | null>(null);
   return (
     <div className="mt-6">
       <h2 className="mb-3 text-base font-semibold text-slate-900">Нэхэмжлэх</h2>
@@ -267,6 +284,7 @@ function InvoicesSection({ onOpen }: { onOpen: (id: string) => void }) {
                   <th className="px-3 py-2">Хугацаа</th>
                   <th className="px-3 py-2 text-right">Дүн</th>
                   <th className="px-3 py-2">Төлөв</th>
+                  <th className="px-3 py-2">E-barimt</th>
                   <th className="px-3 py-2">Үүсгэсэн</th>
                   <th className="px-3 py-2">Төлсөн</th>
                   <th className="w-28 px-3 py-2" />
@@ -282,9 +300,36 @@ function InvoicesSection({ onOpen }: { onOpen: (id: string) => void }) {
                     <td className="px-3 py-1.5">
                       <Badge tone={invoiceTone[inv.status]}>{BillingInvoiceStatusLabel[inv.status]}</Badge>
                     </td>
+                    <td className="px-3 py-1.5">
+                      {(() => {
+                        const b = inv.status === 'paid' ? billingReceiptBadge(inv.ebarimt) : null;
+                        return b ? (
+                          <span title={inv.ebarimt?.error ?? undefined}>
+                            <Badge tone={b.tone}>{b.label}</Badge>
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        );
+                      })()}
+                    </td>
                     <td className="px-3 py-1.5 whitespace-nowrap text-slate-600">{formatDateTime(inv.createdAt)}</td>
                     <td className="px-3 py-1.5 whitespace-nowrap text-slate-600">{formatDateTime(inv.paidAt)}</td>
                     <td className="px-3 py-1.5 text-right">
+                      {inv.ebarimt && canViewBillingReceipt(inv.ebarimt) && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon={<Receipt className="size-3.5" />}
+                          onClick={() =>
+                            setReceipt({
+                              number: inv.number,
+                              receipt: inv.ebarimt!,
+                            })
+                          }
+                        >
+                          Баримт харах
+                        </Button>
+                      )}
                       {inv.status === 'pending' && (
                         <Button size="sm" variant="ghost" icon={<QrCode className="size-3.5" />} onClick={() => onOpen(inv.id)}>
                           {canPay ? 'Төлөх' : 'Шалгах'}
@@ -298,7 +343,49 @@ function InvoicesSection({ onOpen }: { onOpen: (id: string) => void }) {
           </div>
         )}
       </Card>
+      <ReceiptDialog data={receipt} onClose={() => setReceipt(null)} />
     </div>
+  );
+}
+
+function ReceiptDialog({ data, onClose }: { data: { number: string; receipt: BillingReceipt } | null; onClose: () => void }) {
+  const r = data?.receipt;
+  const [qr, setQr] = useState<string | null>(null);
+  const qrData = r?.qrData ?? null;
+  useEffect(() => {
+    if (!qrData) return;
+    let cancelled = false;
+    void QRCode.toDataURL(qrData, { width: 200, margin: 1 }).then((u) => !cancelled && setQr(u));
+    return () => {
+      cancelled = true;
+      setQr(null);
+    };
+  }, [qrData]);
+  const row = (label: string, value: ReactNode) => (
+    <div className="flex justify-between gap-4 py-1.5 text-sm">
+      <dt className="text-slate-500">{label}</dt>
+      <dd className="text-right font-medium break-all text-slate-900">{value}</dd>
+    </div>
+  );
+  return (
+    <Modal open={!!data} onClose={onClose} size="sm" title={data ? `E-barimt · ${data.number}` : 'E-barimt'}>
+      {r && (
+        <>
+          <dl className="divide-y divide-slate-100">
+            {row('ДДТД', <span className="font-mono text-xs">{r.ddtd ?? '—'}</span>)}
+            {row('Төрөл', r.type ? BILLING_RECEIPT_TYPE_LABEL[r.type] : '—')}
+            {r.type === 'B2C_RECEIPT' && row('Сугалаа', <span className="font-mono text-xs">{r.lottery ?? '—'}</span>)}
+            {row('Гарсан огноо', formatDateTime(r.issuedAt))}
+          </dl>
+          {r.error && (
+            <InfoAlert tone="amber" className="mt-3">
+              {r.error}
+            </InfoAlert>
+          )}
+          {qr && <img src={qr} alt="E-barimt QR" className="mx-auto mt-3 size-44" />}
+        </>
+      )}
+    </Modal>
   );
 }
 
@@ -337,7 +424,11 @@ function CheckoutDialog({
       }
     >
       {isLoading || !invoice ? (
-        error ? <ErrorAlert error={error} /> : <PageLoader label="Нэхэмжлэх ачаалж байна…" />
+        error ? (
+          <ErrorAlert error={error} />
+        ) : (
+          <PageLoader label="Нэхэмжлэх ачаалж байна…" />
+        )
       ) : status === 'paid' ? (
         <div className="flex flex-col items-center gap-2 py-6 text-center">
           <CircleCheck className="size-12 text-emerald-600" aria-hidden />
@@ -354,9 +445,7 @@ function CheckoutDialog({
       ) : status === 'expired' || status === 'cancelled' ? (
         <div className="flex flex-col items-center gap-2 py-6 text-center">
           <CircleX className="size-12 text-red-600" aria-hidden />
-          <div className="text-lg font-semibold text-slate-900">
-            Нэхэмжлэх {status === 'expired' ? 'хугацаа дууссан' : 'цуцлагдсан'}
-          </div>
+          <div className="text-lg font-semibold text-slate-900">Нэхэмжлэх {status === 'expired' ? 'хугацаа дууссан' : 'цуцлагдсан'}</div>
           <div className="text-sm text-slate-600">Энэ нэхэмжлэхээр төлөх боломжгүй. Шинэ нэхэмжлэх үүсгэнэ үү.</div>
         </div>
       ) : (
@@ -375,7 +464,10 @@ function CheckoutDialog({
             </div>
           </div>
           <div className="space-y-3">
-            <div className="flex items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900" role="status">
+            <div
+              className="flex items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900"
+              role="status"
+            >
               <Spinner className="size-4 text-blue-600" />
               Төлбөр хүлээж байна… Банкны аппаар QR уншуулна уу. Төлөгдмөгц автоматаар шинэчлэгдэнэ.
             </div>

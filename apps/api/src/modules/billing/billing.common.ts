@@ -3,11 +3,12 @@ import {
   type BillingInvoiceDetail,
   BillingModuleCode,
   type BillingPlan,
+  type BillingReceipt,
   type CompanyRole,
   type CompanySubscription,
   QpayDeeplink,
 } from '@sanhuu/shared';
-import type { billingInvoices, plans, subscriptions } from '../../db/schema';
+import type { billingInvoices, billingReceipts, plans, subscriptions } from '../../db/schema';
 import type { SubscriptionState } from './domain/lifecycle';
 
 /** Захиалга сунгах (QPay checkout) — зөвхөн эзэмшигч */
@@ -21,6 +22,7 @@ export const PLAN_NOT_FOUND = 'Багц олдсонгүй';
 export type PlanRow = typeof plans.$inferSelect;
 export type SubscriptionRow = typeof subscriptions.$inferSelect;
 export type InvoiceRow = typeof billingInvoices.$inferSelect;
+export type ReceiptRow = typeof billingReceipts.$inferSelect;
 
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 
@@ -49,7 +51,24 @@ export const toSubscriptionDto = (s: SubscriptionRow, plan: PlanRow, state: Subs
   graceEndsAt: state.status === 'grace' || state.status === 'read_only' ? iso(state.graceEndsAt) : null,
 });
 
-export const toInvoiceDto = (inv: InvoiceRow, plan: Pick<PlanRow, 'code' | 'name'>): BillingInvoice => ({
+export const toReceiptDto = (r: ReceiptRow | null | undefined): BillingReceipt | null =>
+  r
+    ? {
+        status: r.status,
+        type: r.type === 'B2B_RECEIPT' || r.type === 'B2C_RECEIPT' ? r.type : null,
+        ddtd: r.receiptId,
+        lottery: r.lottery,
+        qrData: r.qrData,
+        issuedAt: iso(r.issuedAt),
+        error: r.lastError,
+      }
+    : null;
+
+export const toInvoiceDto = (
+  inv: InvoiceRow,
+  plan: Pick<PlanRow, 'code' | 'name'>,
+  receipt?: ReceiptRow | null,
+): BillingInvoice => ({
   id: inv.id,
   number: inv.number,
   planCode: plan.code,
@@ -60,14 +79,18 @@ export const toInvoiceDto = (inv: InvoiceRow, plan: Pick<PlanRow, 'code' | 'name
   createdAt: inv.createdAt.toISOString(),
   expiresAt: iso(inv.expiresAt),
   paidAt: iso(inv.paidAt),
-  ebarimt: null, // TODO(billing-ebarimt агент): billing_receipts-оос
+  ebarimt: toReceiptDto(receipt),
 });
 
 /** QR/deeplink-ийг зөвхөн төлөх боломжтой (pending) үед буцаана */
-export const toInvoiceDetailDto = (inv: InvoiceRow, plan: Pick<PlanRow, 'code' | 'name'>): BillingInvoiceDetail => {
+export const toInvoiceDetailDto = (
+  inv: InvoiceRow,
+  plan: Pick<PlanRow, 'code' | 'name'>,
+  receipt?: ReceiptRow | null,
+): BillingInvoiceDetail => {
   const payable = inv.status === 'pending';
   return {
-    ...toInvoiceDto(inv, plan),
+    ...toInvoiceDto(inv, plan, receipt),
     qrText: payable ? inv.qrText : null,
     qrImage: payable ? inv.qrImage : null,
     paymentUrl: payable ? inv.paymentUrl : null,

@@ -51,3 +51,21 @@ describe('billing helpers', () => {
     expect(qrImageSrc(btoa('<svg/>'))).toMatch(/^data:image\/svg\+xml;base64,/);
   });
 });
+
+import { billingReceiptBadge, canViewBillingReceipt } from './subscription';
+
+describe('billing receipt helpers', () => {
+  const base = { type: null, ddtd: null, lottery: null, qrData: null, issuedAt: null, error: null };
+  it('maps status to label/tone', () => {
+    expect(billingReceiptBadge(null)).toBeNull();
+    expect(billingReceiptBadge({ ...base, status: 'pending' })).toEqual({ label: 'Илгээж байна', tone: 'amber' });
+    expect(billingReceiptBadge({ ...base, status: 'issued' })?.tone).toBe('green');
+    expect(billingReceiptBadge({ ...base, status: 'failed' })?.label).toBe('Алдаатай');
+    expect(billingReceiptBadge({ ...base, status: 'disabled' })?.label).toBe('Баримтгүй');
+  });
+  it('only issued receipts are viewable', () => {
+    expect(canViewBillingReceipt({ ...base, status: 'issued' })).toBe(true);
+    expect(canViewBillingReceipt({ ...base, status: 'failed' })).toBe(false);
+    expect(canViewBillingReceipt(null)).toBe(false);
+  });
+});

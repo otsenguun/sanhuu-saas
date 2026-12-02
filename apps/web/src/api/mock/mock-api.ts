@@ -1740,6 +1740,7 @@ const toBillingInvoice = (d: BillingInvoiceDetail): BillingInvoice => ({
   createdAt: d.createdAt,
   expiresAt: d.expiresAt,
   paidAt: d.paidAt,
+  ebarimt: d.ebarimt,
 });
 
 /** Хугацаа нь дууссан төлөвийг хадгална (trialing → grace → read_only) */
@@ -1755,6 +1756,17 @@ function checkInvoice(c: MockCompany, inv: BillingInvoiceDetail, now: Date, payD
     const plan = findPlan(inv.planCode);
     inv.status = 'paid';
     inv.paidAt = now.toISOString();
+    const n = inv.number.replace(/D/g, '');
+    const b2b = c.isVatPayer;
+    inv.ebarimt = {
+      status: 'issued',
+      type: b2b ? 'B2B_RECEIPT' : 'B2C_RECEIPT',
+      ddtd: `3${n}${inv.id.replaceAll('-', '').slice(0, 20)}`,
+      lottery: b2b ? null : `AB ${n.slice(-8).padStart(8, '0')}`,
+      qrData: `MOCK-EBARIMT-${inv.number}-${inv.id.slice(0, 8)}`,
+      issuedAt: now.toISOString(),
+      error: null,
+    };
     if (plan) {
       const sub = c.subscription ? advanceSubscription(c.subscription, now) : { ...newTrialSubscription(uid(), now, 0), period: null };
       c.subscription = extendSubscription(sub, plan, inv.period, now);
@@ -2657,6 +2669,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
           createdAt: now.toISOString(),
           expiresAt: new Date(now.getTime() + INVOICE_TTL_MS).toISOString(),
           paidAt: null,
+          ebarimt: null,
           qrText,
           qrImage: fakeQrImageBase64(id),
           paymentUrl: null,

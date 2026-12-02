@@ -80,7 +80,7 @@ export class HttpPosApiClient extends PosApiClient {
 
   private async call(cfg: PosApiConfig, method: string, path: string, body?: unknown): Promise<unknown> {
     // Хуучин (allow-list-ээс өмнө хадгалсан) тохиргоог ч энд дахин шалгана
-    if (!isPosApiUrlAllowed(cfg.baseUrl)) throw new PosApiError(POSAPI_URL_NOT_ALLOWED, false);
+    if (!cfg.trusted && !isPosApiUrlAllowed(cfg.baseUrl)) throw new PosApiError(POSAPI_URL_NOT_ALLOWED, false);
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
     try {

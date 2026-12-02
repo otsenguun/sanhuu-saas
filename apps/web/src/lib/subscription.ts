@@ -1,5 +1,5 @@
 import Decimal from 'decimal.js';
-import { SubscriptionStatusLabel, type BillingPlan, type SubscriptionInfo } from '@sanhuu/shared';
+import { SubscriptionStatusLabel, type BillingPlan, type BillingReceipt, type BillingReceiptStatus, type SubscriptionInfo } from '@sanhuu/shared';
 
 /** Сүүлийн хэдэн хоногт анхааруулгын өнгөөр харуулах */
 export const SUBSCRIPTION_WARNING_DAYS = 7;
@@ -72,3 +72,18 @@ export function qrImageSrc(base64: string | null | undefined): string | null {
   const mime = base64.startsWith('PHN2') || base64.startsWith('PD94') ? 'image/svg+xml' : 'image/png';
   return `data:${mime};base64,${base64}`;
 }
+
+export const BILLING_RECEIPT_STATUS_UI: Record<BillingReceiptStatus, { label: string; tone: BadgeTone }> = {
+  pending: { label: 'Илгээж байна', tone: 'amber' },
+  issued: { label: 'Баримт гарсан', tone: 'green' },
+  failed: { label: 'Алдаатай', tone: 'red' },
+  disabled: { label: 'Баримтгүй', tone: 'gray' },
+};
+
+export const BILLING_RECEIPT_TYPE_LABEL = { B2B_RECEIPT: 'Байгууллага', B2C_RECEIPT: 'Хувь хүн' } as const;
+
+/** Төлөгдсөн нэхэмжлэхийн e-barimt төлөв (ebarimt байхгүй бол null) */
+export const billingReceiptBadge = (r: BillingReceipt | null | undefined) => (r ? BILLING_RECEIPT_STATUS_UI[r.status] : null);
+
+/** "Баримт харах" зөвхөн гарсан баримтад */
+export const canViewBillingReceipt = (r: BillingReceipt | null | undefined): boolean => r?.status === 'issued';

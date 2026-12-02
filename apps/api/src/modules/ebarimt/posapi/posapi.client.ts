@@ -80,6 +80,8 @@ export interface PosSendDataResult {
 
 export interface PosApiConfig {
   baseUrl: string;
+  /** true бол URL allow-list шалгахгүй — зөвхөн env-ээс ирсэн operator-ын URL-д (tenant-ийн оруулсанд хэзээ ч биш) */
+  trusted?: boolean;
 }
 
 /** PosAPI-аас ирсэн/холболтын алдаа. `message` нь хэрэглэгчид харуулах Монгол текст (нууц мэдээлэлгүй). */

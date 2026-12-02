@@ -1,9 +1,11 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { BillingClock, SystemBillingClock } from './billing-clock';
+import { EbarimtModule } from '../ebarimt/ebarimt.module';
 import { BillingController } from './billing.controller';
 import { BillingInvoicesService } from './billing-invoices.service';
 import { BillingLifecycleService } from './billing-lifecycle.service';
+import { BillingReceiptsService } from './billing-receipts.service';
 import { PlansService } from './plans.service';
 import { HttpQpayClient } from './qpay/http-qpay.client';
 import { QpayClient } from './qpay/qpay.client';
@@ -19,12 +21,14 @@ import { SubscriptionsService } from './subscriptions.service';
  * Шаардлага: DbModule, PlatformModule (global), EventEmitterModule.forRoot().
  */
 @Module({
+  imports: [EbarimtModule],
   controllers: [BillingController],
   providers: [
     PlansService,
     SubscriptionsService,
     BillingInvoicesService,
     BillingLifecycleService,
+    BillingReceiptsService,
     { provide: BillingClock, useClass: SystemBillingClock },
     { provide: QpayClient, useClass: HttpQpayClient },
     { provide: APP_GUARD, useClass: SubscriptionWriteGuard },

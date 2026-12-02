@@ -3,6 +3,7 @@ import { and, eq, inArray, isNull, lte, or } from 'drizzle-orm';
 import { DbService } from '../../db/db.service';
 import { billingInvoices, subscriptions } from '../../db/schema';
 import { BillingClock } from './billing-clock';
+import { BillingReceiptsService } from './billing-receipts.service';
 import { lifecycleIntervalMs } from './billing.config';
 import { lifecycleTransition, RUNNING_STATUSES } from './domain/lifecycle';
 
@@ -10,6 +11,8 @@ export interface LifecycleResult {
   toGrace: number;
   toReadOnly: number;
   invoicesExpired: number;
+  /** Дахин оролдсон e-barimt баримтын тоо */
+  receiptsProcessed: number;
 }
 
 /** Анхны ажиллагааг апп эхэлснээс хойш хойшлуулах (startup-ийг ачаалахгүй) */
@@ -31,6 +34,7 @@ export class BillingLifecycleService implements OnApplicationBootstrap, OnModule
   constructor(
     private readonly dbs: DbService,
     private readonly clock: BillingClock,
+    private readonly receipts: BillingReceiptsService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -50,7 +54,7 @@ export class BillingLifecycleService implements OnApplicationBootstrap, OnModule
   }
 
   async run(now: Date = this.clock.now()): Promise<LifecycleResult> {
-    const result: LifecycleResult = { toGrace: 0, toReadOnly: 0, invoicesExpired: 0 };
+    const result: LifecycleResult = { toGrace: 0, toReadOnly: 0, invoicesExpired: 0, receiptsProcessed: 0 };
 
     const candidates = await this.dbs.db
       .select({ id: subscriptions.id })
@@ -87,6 +91,7 @@ export class BillingLifecycleService implements OnApplicationBootstrap, OnModule
       .where(and(eq(billingInvoices.status, 'pending'), lte(billingInvoices.expiresAt, now)))
       .returning({ id: billingInvoices.id });
     result.invoicesExpired = expired.length;
+    result.receiptsProcessed = await this.receipts.processDue();
     return result;
   }
 
@@ -95,9 +100,9 @@ export class BillingLifecycleService implements OnApplicationBootstrap, OnModule
     this.running = true;
     try {
       const r = await this.run();
-      if (r.toGrace || r.toReadOnly || r.invoicesExpired) {
+      if (r.toGrace || r.toReadOnly || r.invoicesExpired || r.receiptsProcessed) {
         this.logger.log(
-          `Lifecycle: ${r.toGrace} → grace, ${r.toReadOnly} → read_only, ${r.invoicesExpired} invoice(s) expired`,
+          `Lifecycle: ${r.toGrace} → grace, ${r.toReadOnly} → read_only, ${r.invoicesExpired} invoice(s) expired, ${r.receiptsProcessed} receipt(s) retried`,
         );
       }
     } catch (err) {

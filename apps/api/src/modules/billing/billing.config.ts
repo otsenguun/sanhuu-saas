@@ -63,3 +63,41 @@ export function lifecycleIntervalMs(): number {
   const n = Number(env('BILLING_LIFECYCLE_INTERVAL_MS') ?? DEFAULT_LIFECYCLE_INTERVAL_MS);
   return Number.isFinite(n) && n >= 0 ? n : DEFAULT_LIFECYCLE_INTERVAL_MS;
 }
+
+/** Operator-ын (манай SaaS-ийн) e-barimt тохиргоо. PLATFORM_EBARIMT_POSAPI_URL байхгүй бол null (feature идэвхгүй). */
+export interface PlatformEbarimtConfig {
+  baseUrl: string;
+  merchantTin: string | null;
+  districtCode: string | null;
+  branchNo: string;
+  posNo: string;
+  classificationCode: string | null;
+  measureUnit: string;
+  vatPayer: boolean;
+  /** Заавал шаардлагатай утга дутсан талбарууд (хоосон бол тохиргоо бүрэн) */
+  missing: string[];
+}
+
+export function platformEbarimtConfig(): PlatformEbarimtConfig | null {
+  const baseUrl = env('PLATFORM_EBARIMT_POSAPI_URL');
+  if (!baseUrl) return null;
+  const merchantTin = env('PLATFORM_EBARIMT_MERCHANT_TIN') ?? null;
+  const districtCode = env('PLATFORM_EBARIMT_DISTRICT_CODE') ?? null;
+  const classificationCode = env('PLATFORM_EBARIMT_CLASSIFICATION_CODE') ?? null;
+  const missing = [
+    ...(merchantTin ? [] : ['PLATFORM_EBARIMT_MERCHANT_TIN']),
+    ...(districtCode ? [] : ['PLATFORM_EBARIMT_DISTRICT_CODE']),
+    ...(classificationCode ? [] : ['PLATFORM_EBARIMT_CLASSIFICATION_CODE']),
+  ];
+  return {
+    baseUrl,
+    merchantTin,
+    districtCode,
+    branchNo: env('PLATFORM_EBARIMT_BRANCH_NO') ?? '001',
+    posNo: env('PLATFORM_EBARIMT_POS_NO') ?? '001',
+    classificationCode,
+    measureUnit: env('PLATFORM_EBARIMT_MEASURE_UNIT') ?? 'ш',
+    vatPayer: !/^(false|0|no)$/i.test(env('PLATFORM_EBARIMT_VAT_PAYER') ?? 'true'),
+    missing,
+  };
+}

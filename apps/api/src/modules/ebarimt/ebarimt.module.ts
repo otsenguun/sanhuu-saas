@@ -18,6 +18,6 @@ import { EbarimtSettingsService } from './settings/ebarimt-settings.service';
     { provide: PosApiClient, useClass: HttpPosApiClient },
     { provide: TinLookupClient, useClass: HttpTinLookupClient },
   ],
-  exports: [ReceiptsService],
+  exports: [ReceiptsService, PosApiClient, TinLookupClient],
 })
 export class EbarimtModule {}

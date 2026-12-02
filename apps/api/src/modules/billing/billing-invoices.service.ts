@@ -21,6 +21,7 @@ import { DbService, type Tx } from '../../db/db.service';
 import { billingInvoices, billingInvoiceSequences, billingPayments, plans } from '../../db/schema';
 import { isUuid } from '../../platform/uuid';
 import { BillingClock } from './billing-clock';
+import { BillingReceiptsService } from './billing-receipts.service';
 import {
   INVOICE_NOT_FOUND,
   type InvoiceRow,
@@ -62,6 +63,7 @@ export class BillingInvoicesService {
     private readonly subscriptions: SubscriptionsService,
     private readonly qpay: QpayClient,
     private readonly clock: BillingClock,
+    private readonly receipts: BillingReceiptsService,
   ) {}
 
   // ---------------------------------------------------------------- checkout
@@ -160,7 +162,8 @@ export class BillingInvoicesService {
       .where(eq(billingInvoices.companyId, companyId))
       .orderBy(desc(billingInvoices.createdAt), desc(billingInvoices.number))
       .limit(INVOICE_LIST_LIMIT);
-    return rows.map((r) => toInvoiceDto(r.inv, { code: r.planCode, name: r.planName }));
+    const receipts = await this.receipts.findByInvoiceIds(rows.map((r) => r.inv.id));
+    return rows.map((r) => toInvoiceDto(r.inv, { code: r.planCode, name: r.planName }, receipts.get(r.inv.id)));
   }
 
   /** pending бол QPay-ээс дахин шалгана (QPay алдаа → одоогийн төлөвөөр, 5xx биш) */
@@ -175,7 +178,8 @@ export class BillingInvoicesService {
       }
       found = (await this.findWithPlan(companyId, invoiceId)) ?? found;
     }
-    return toInvoiceDetailDto(found.inv, found.plan);
+    const receipt = (await this.receipts.findByInvoiceIds([invoiceId])).get(invoiceId);
+    return toInvoiceDetailDto(found.inv, found.plan, receipt);
   }
 
   // ---------------------------------------------------------------- QPay callback / settlement
@@ -214,7 +218,7 @@ export class BillingInvoicesService {
     const paidRows = [...byId.values()];
     if (!paidRows.length) return inv;
 
-    return this.dbs.db.transaction(async (tx) => {
+    const result = await this.dbs.db.transaction(async (tx) => {
       const [locked] = await tx.select().from(billingInvoices).where(eq(billingInvoices.id, invoiceId)).for('update');
       if (locked.status === 'paid') return locked;
 
@@ -254,9 +258,13 @@ export class BillingInvoicesService {
       this.logger.log(
         `Invoice ${locked.number} paid; company ${locked.companyId} active until ${currentPeriodEnd.toISOString()}`,
       );
+      await this.receipts.enqueue(tx, paid);
       this.lastChecked.delete(invoiceId);
       return paid;
     });
+    // Commit-ийн дараа баримтыг шууд гаргахыг оролдоно — callback-ийг блоклохгүй, алдаа шидэхгүй (retry: lifecycle job)
+    if (result.status === 'paid') void this.receipts.issueForInvoice(invoiceId);
+    return result;
   }
 
   // ---------------------------------------------------------------- helpers
