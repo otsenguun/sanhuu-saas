@@ -199,6 +199,42 @@ export const router = createBrowserRouter([
                     lazy: () => import('@/pages/inventory/ReportPages').then((m) => ({ Component: m.ItemCardPage })),
                   },
                   {
+                    path: '/fixed-assets/assets',
+                    lazy: () => import('@/pages/fixed-assets/AssetsPage').then((m) => ({ Component: m.AssetsPage })),
+                  },
+                  {
+                    path: '/fixed-assets/assets/new',
+                    lazy: () => import('@/pages/fixed-assets/AssetFormPage').then((m) => ({ Component: m.AssetFormPage })),
+                  },
+                  {
+                    path: '/fixed-assets/assets/:id',
+                    lazy: () => import('@/pages/fixed-assets/AssetDetailPage').then((m) => ({ Component: m.AssetDetailPage })),
+                  },
+                  {
+                    path: '/fixed-assets/assets/:id/edit',
+                    lazy: () => import('@/pages/fixed-assets/AssetFormPage').then((m) => ({ Component: m.AssetFormPage })),
+                  },
+                  {
+                    path: '/fixed-assets/depreciation',
+                    lazy: () => import('@/pages/fixed-assets/DepreciationPages').then((m) => ({ Component: m.DepreciationRunsPage })),
+                  },
+                  {
+                    path: '/fixed-assets/depreciation/:id',
+                    lazy: () => import('@/pages/fixed-assets/DepreciationPages').then((m) => ({ Component: m.DepreciationRunDetailPage })),
+                  },
+                  {
+                    path: '/fixed-assets/reports/register',
+                    lazy: () => import('@/pages/fixed-assets/ReportPages').then((m) => ({ Component: m.AssetRegisterPage })),
+                  },
+                  {
+                    path: '/fixed-assets/reports/depreciation',
+                    lazy: () => import('@/pages/fixed-assets/ReportPages').then((m) => ({ Component: m.AssetDepreciationReportPage })),
+                  },
+                  {
+                    path: '/settings/fixed-assets',
+                    lazy: () => import('@/pages/fixed-assets/FixedAssetSettingsPage').then((m) => ({ Component: m.FixedAssetSettingsPage })),
+                  },
+                  {
                     path: '/settings/inventory',
                     lazy: () => import('@/pages/inventory/InventorySettingsPage').then((m) => ({ Component: m.InventorySettingsPage })),
                   },

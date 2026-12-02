@@ -47,7 +47,9 @@ import { SettingsAccount } from './invoicing';
  *        сторно огноо = run-ийн огноо). Энэ сараас хойш данснаас хассан хөрөнгө байвал 409.
  *
  * Элэгдлийн тооцоо (хөрөнгө бүр, сар M-д):
- *   Эхлэх сар = inServiceDate-ийн ДАРААГИЙН сар (openingPeriod өгсөн бол max(эхлэх сар, openingPeriod + 1)).
+ *   Эхлэх сар = inServiceDate-ийн ДАРААГИЙН сар; S(M)-ийн n-ийг ЗӨВХӨН энэ сараас тоолно (эхний үлдэгдэл n-ийг шилжүүлэхгүй).
+ *   openingPeriod өгсөн бол openingPeriod хүртэлх (түүнийг оруулаад) сард элэгдэл бодохгүй — хуримтлал opening-оос
+ *   үргэлжилнэ (бодолт эхлэх сар = max(эхлэх сар, openingPeriod + 1)).
  *   Суурь = cost − salvageValue. Төлөвлөгөөт хуримтлал S(M) (санхүүгийн):
  *     straight_line:       S(M) = min(суурь, round2(суурь × n / usefulLifeMonths)), n = эхлэх сараас M хүртэлх сарын тоо (эхлэх сар = 1)
  *     declining_balance:   сар бүр: цэвэр дүн NBV = cost − хуримтлал; DB = NBV × decliningFactor / usefulLifeMonths;

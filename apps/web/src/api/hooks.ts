@@ -49,6 +49,17 @@ import type {
   StockSummaryQuery,
   WarehouseInput,
 } from '@sanhuu/shared';
+import type {
+  ActivateAssetInput,
+  AssetCategoryInput,
+  AssetInput,
+  AssetRegisterQuery,
+  CancelDisposalInput,
+  DepreciationReportQuery,
+  DepreciationRunInput,
+  DisposeAssetInput,
+  FixedAssetSettingsInput,
+} from '@sanhuu/shared';
 import { api } from './index';
 import type {
   AuditListQuery,
@@ -56,6 +67,7 @@ import type {
   InvoiceInput,
   InvoiceListQuery,
   CashDocumentListQuery,
+  FixedAssetListQuery,
   InventoryDocListQuery,
   InventoryItemListQuery,
   DateRange,
@@ -959,5 +971,118 @@ export function useItemCard(query: ItemCardQuery | null) {
     queryKey: inv(cid, 'reports', 'item-card', query),
     queryFn: () => api.getItemCard(query!),
     enabled: enabled && !!query,
+  });
+}
+
+/* ---------------- Үндсэн хөрөнгө (fixed assets) ---------------- */
+
+const fa = (cid: string | null, ...rest: unknown[]) => ['tenant', cid, 'fixed-assets', ...rest] as const;
+
+export function useFixedAssetSettings() {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: fa(cid, 'settings'), queryFn: () => api.getFixedAssetSettings(), enabled });
+}
+
+export function useSaveFixedAssetSettings() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: FixedAssetSettingsInput) => api.updateFixedAssetSettings(input), onSuccess: invalidate });
+}
+
+export function useAssetCategories(includeInactive = false) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: fa(cid, 'categories', includeInactive), queryFn: () => api.listAssetCategories(includeInactive), enabled });
+}
+
+export function useSaveAssetCategory() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: ({ id, input }: { id?: string; input: AssetCategoryInput }) =>
+      id ? api.updateAssetCategory(id, input) : api.createAssetCategory(input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useAssets(query: FixedAssetListQuery) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: fa(cid, 'assets', query), queryFn: () => api.listAssets(query), enabled, placeholderData: keepPreviousData });
+}
+
+export function useAsset(id: string | undefined) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: fa(cid, 'asset', id), queryFn: () => api.getAsset(id!), enabled: enabled && !!id });
+}
+
+export function useAssetSchedule(id: string | undefined, enabledExtra = true) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: fa(cid, 'schedule', id), queryFn: () => api.getAssetSchedule(id!), enabled: enabled && !!id && enabledExtra });
+}
+
+export function useSaveAsset() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: ({ id, input }: { id?: string; input: AssetInput }) => (id ? api.updateAsset(id, input) : api.createAsset(input)),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteAsset() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (id: string) => api.deleteAsset(id), onSuccess: invalidate });
+}
+
+export function useActivateAsset() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: ({ id, input }: { id: string; input: ActivateAssetInput }) => api.activateAsset(id, input), onSuccess: invalidate });
+}
+
+export function useDisposeAsset() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: ({ id, input }: { id: string; input: DisposeAssetInput }) => api.disposeAsset(id, input), onSuccess: invalidate });
+}
+
+export function useCancelAssetDisposal() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: CancelDisposalInput }) => api.cancelAssetDisposal(id, input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDepreciationRuns() {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: fa(cid, 'runs'), queryFn: () => api.listDepreciationRuns(), enabled });
+}
+
+export function useDepreciationRun(id: string | undefined) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: fa(cid, 'run', id), queryFn: () => api.getDepreciationRun(id!), enabled: enabled && !!id });
+}
+
+export function usePreviewDepreciationRun() {
+  return useMutation({ mutationFn: (input: DepreciationRunInput) => api.previewDepreciationRun(input) });
+}
+
+export function useCreateDepreciationRun() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: DepreciationRunInput) => api.createDepreciationRun(input), onSuccess: invalidate });
+}
+
+export function useCancelDepreciationRun() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (id: string) => api.cancelDepreciationRun(id), onSuccess: invalidate });
+}
+
+export function useAssetRegister(query: AssetRegisterQuery) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: fa(cid, 'reports', 'register', query), queryFn: () => api.getAssetRegister(query), enabled, placeholderData: keepPreviousData });
+}
+
+export function useAssetDepreciationReport(query: DepreciationReportQuery) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: fa(cid, 'reports', 'depreciation', query),
+    queryFn: () => api.getAssetDepreciationReport(query),
+    enabled,
+    placeholderData: keepPreviousData,
   });
 }

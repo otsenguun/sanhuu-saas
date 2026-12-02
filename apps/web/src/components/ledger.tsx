@@ -93,6 +93,7 @@ export function SourceBadge({ source, showManual = false }: { source: EntrySourc
   if (source === 'treasury') return <Badge tone="blue">{EntrySourceLabel.treasury}</Badge>;
   if (source === 'invoicing') return <Badge tone="amber">{EntrySourceLabel.invoicing}</Badge>;
   if (source === 'inventory') return <Badge tone="blue">{EntrySourceLabel.inventory}</Badge>;
+  if (source === 'fixed_assets') return <Badge tone="blue">{EntrySourceLabel.fixed_assets}</Badge>;
   if (source === 'opening') return <Badge tone="green">{EntrySourceLabel.opening}</Badge>;
   if (showManual && source === 'manual') return <Badge tone="gray">{EntrySourceLabel.manual}</Badge>;
   return null;

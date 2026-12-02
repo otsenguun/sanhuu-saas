@@ -126,7 +126,30 @@ import {
   planPosting,
   type StockMovement,
 } from './inventory-logic';
-import type { ApiClient, InventoryDocListQuery } from '../client';
+import type { ApiClient, FixedAssetListQuery, InventoryDocListQuery } from '../client';
+import {
+  ActivateAssetInput,
+  AssetCategoryInput,
+  AssetInput,
+  CancelDisposalInput,
+  DepreciationRunInput,
+  DisposeAssetInput,
+  FixedAssetSettingsInput,
+  type Asset,
+  type AssetCategory,
+  type AssetRegisterQuery,
+  type AssetRegisterReport,
+  type AssetSchedule,
+  type AssetStatus,
+  type AssetSummary,
+  type DepreciationReport,
+  type DepreciationReportQuery,
+  type DepreciationRun,
+  type DepreciationRunLine,
+  type DepreciationRunPreview,
+  type FixedAssetSettings,
+} from '@sanhuu/shared';
+import { addMonths, buildSchedule, monthAmounts, periodOf, plannedAccumulated, startPeriodOf, type DepInput } from './fixed-assets-logic';
 import { ApiRequestError, PaymentRequiredError } from '../errors';
 import { companyStore, subscriptionEvents, tokenStore } from '../session';
 import { safeStorage } from '@/lib/storage';
@@ -435,7 +458,31 @@ type MockCompany = {
   /** e-barimt тохиргоо, баримтууд (хуучин өгөгдөлд байхгүй — ebState() үүсгэнэ) */
   ebarimt?: EbarimtState;
   inventory?: InventoryState;
+  fixedAssets?: FaState;
 };
+
+/* Үндсэн хөрөнгийн хадгалалтын хэлбэр */
+type FaCategory = Omit<AssetCategory, 'assetAccount' | 'accumulatedAccount' | 'expenseAccount' | 'activeAssetCount'> & {
+  assetAccountId: string;
+  accumulatedAccountId: string;
+  expenseAccountId: string;
+};
+type FaAsset = DepInput & {
+  id: string;
+  code: string;
+  name: string;
+  categoryId: string;
+  acquisitionDate: string;
+  status: AssetStatus;
+  location: string | null;
+  responsiblePerson: string | null;
+  description: string | null;
+  acquisitionEntryId: string | null;
+  activatedAt: string | null;
+  disposal: { date: string; type: 'sale' | 'write_off'; proceeds: string; proceedsAccountId: string | null; gainLoss: string; reason: string; entryId: string } | null;
+};
+type FaRun = DepreciationRun & { lines: DepreciationRunLine[] };
+type FaState = { settings: { gainAccountId: string | null; lossAccountId: string | null } | null; categories: FaCategory[]; assets: FaAsset[]; runs: FaRun[] };
 
 type MockInvitation = InvitationDto & { token: string; status: 'pending' | 'accepted' | 'revoked' };
 
@@ -2172,6 +2219,573 @@ function seedDemoInventory(c: MockCompany): void {
   run('2026-12-01', { ...base, type: 'receipt', warehouseId: main, counterAccountId: payable, description: 'Захиалсан бараа (ноорог)', lines: [line(pen, '200', '360')] }, false);
 }
 
+/* ---------------- Үндсэн хөрөнгө (fixed assets) ---------------- */
+
+const lastDayOf = (year: number, month: number): string => `${periodOf(year, month)}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`;
+const monthEnd = (period: string): string => lastDayOf(Number(period.slice(0, 4)), Number(period.slice(5, 7)));
+
+function faState(c: MockCompany): FaState {
+  c.fixedAssets ??= { settings: null, categories: [], assets: [], runs: [] };
+  const st = c.fixedAssets;
+  if (!st.settings) {
+    const byCode = new Map(c.accounts.map((a) => [a.code, a.id]));
+    st.settings = { gainAccountId: byCode.get('6201') ?? null, lossAccountId: byCode.get('7107') ?? null };
+    // Mock-ийн дансны төлөвлөгөөнд байгаа хамгийн ойр дансууд: 2101–2104, хуримтлагдсан элэгдэл 2109, зардал 7106
+    const defs: [string, string, boolean, number, number][] = [
+      ['2101', 'Барилга, байгууламж', false, 600, 480],
+      ['2102', 'Тээврийн хэрэгсэл', false, 120, 120],
+      ['2103', 'Тавилга, эд хогшил', false, 120, 120],
+      ['2104', 'Компьютер, дагалдах хэрэгсэл', false, 60, 36],
+    ];
+    for (const [code, name, isIntangible, life, taxLife] of defs) {
+      const assetAccountId = byCode.get(code);
+      const accumulatedAccountId = byCode.get('2109');
+      const expenseAccountId = byCode.get('7106');
+      if (!assetAccountId || !accumulatedAccountId || !expenseAccountId) continue;
+      st.categories.push({
+        id: uid(),
+        code,
+        name,
+        isIntangible,
+        assetAccountId,
+        accumulatedAccountId,
+        expenseAccountId,
+        defaultMethod: 'straight_line',
+        defaultUsefulLifeMonths: life,
+        taxUsefulLifeMonths: taxLife,
+        isActive: true,
+      });
+    }
+  }
+  return st;
+}
+
+const faAccount = (c: MockCompany, id: string, label: string): string => {
+  const a = c.accounts.find((x) => x.id === id);
+  if (!a || a.isGroup) fail(400, `${label}: данс олдсонгүй эсвэл бүлгийн данс байна`);
+  return a.id;
+};
+
+function hydrateFaSettings(c: MockCompany): FixedAssetSettings {
+  const s = faState(c).settings!;
+  return { gainAccount: settingsAccountOf(c, s.gainAccountId), lossAccount: settingsAccountOf(c, s.lossAccountId) };
+}
+
+function saveFaSettingsIn(c: MockCompany, input: FixedAssetSettingsInput): FixedAssetSettings {
+  const data = parse(FixedAssetSettingsInput, input);
+  const st = faState(c);
+  st.settings = { gainAccountId: faAccount(c, data.gainAccountId, 'Олзын данс'), lossAccountId: faAccount(c, data.lossAccountId, 'Гарзын данс') };
+  return hydrateFaSettings(c);
+}
+
+function hydrateFaCategory(c: MockCompany, cat: FaCategory): AssetCategory {
+  const { assetAccountId, accumulatedAccountId, expenseAccountId, ...rest } = cat;
+  const need = (id: string): SettingsAccount => settingsAccountOf(c, id) ?? { id, code: '?', name: '?' };
+  return {
+    ...rest,
+    assetAccount: need(assetAccountId),
+    accumulatedAccount: need(accumulatedAccountId),
+    expenseAccount: need(expenseAccountId),
+    activeAssetCount: faState(c).assets.filter((a) => a.categoryId === cat.id && a.status === 'active').length,
+  };
+}
+
+function saveFaCategoryIn(c: MockCompany, id: string | null, input: AssetCategoryInput): AssetCategory {
+  const data = parse(AssetCategoryInput, input);
+  const st = faState(c);
+  const code = data.code.trim();
+  if (st.categories.some((x) => x.id !== id && x.code === code)) fail(409, `"${code}" кодтой ангилал аль хэдийн байна`);
+  const fields = {
+    code,
+    name: data.name.trim(),
+    isIntangible: data.isIntangible,
+    assetAccountId: faAccount(c, data.assetAccountId, 'Хөрөнгийн данс'),
+    accumulatedAccountId: faAccount(c, data.accumulatedAccountId, 'Хуримтлагдсан элэгдлийн данс'),
+    expenseAccountId: faAccount(c, data.expenseAccountId, 'Элэгдлийн зардлын данс'),
+    defaultMethod: data.defaultMethod,
+    defaultUsefulLifeMonths: data.defaultUsefulLifeMonths,
+    taxUsefulLifeMonths: data.taxUsefulLifeMonths,
+    isActive: data.isActive,
+  };
+  if (!id) {
+    const cat: FaCategory = { id: uid(), ...fields };
+    st.categories.push(cat);
+    return hydrateFaCategory(c, cat);
+  }
+  const cat = st.categories.find((x) => x.id === id);
+  if (!cat) fail(404, 'Ангилал олдсонгүй');
+  const hasActive = st.assets.some((a) => a.categoryId === id && a.status === 'active');
+  if (hasActive && (cat.assetAccountId !== fields.assetAccountId || cat.accumulatedAccountId !== fields.accumulatedAccountId || cat.expenseAccountId !== fields.expenseAccountId)) {
+    fail(409, 'Идэвхтэй хөрөнгөтэй ангиллын дансыг өөрчлөх боломжгүй');
+  }
+  Object.assign(cat, fields);
+  return hydrateFaCategory(c, cat);
+}
+
+function findFaAsset(c: MockCompany, id: string): FaAsset {
+  const a = faState(c).assets.find((x) => x.id === id);
+  if (!a) fail(404, 'Хөрөнгө олдсонгүй');
+  return a;
+}
+
+const faCategoryOf = (c: MockCompany, a: FaAsset): FaCategory => faState(c).categories.find((x) => x.id === a.categoryId) ?? fail(404, 'Ангилал олдсонгүй');
+
+/** Бодогдсон (posted) run-уудын мөрүүд: хөрөнгө → сар → дүн */
+function faPosted(c: MockCompany, assetId: string): Map<string, { amount: string; taxAmount: string }> {
+  const out = new Map<string, { amount: string; taxAmount: string }>();
+  for (const r of faState(c).runs) {
+    if (r.status !== 'posted') continue;
+    const l = r.lines.find((x) => x.assetId === assetId);
+    if (l) out.set(periodOf(r.year, r.month), { amount: l.amount, taxAmount: l.taxAmount });
+  }
+  return out;
+}
+
+function faAccumulated(c: MockCompany, a: FaAsset, upTo?: string): { acc: Decimal; tax: Decimal } {
+  let acc = new Decimal(a.openingAccumulatedDepreciation);
+  let tax = new Decimal(a.openingTaxAccumulatedDepreciation);
+  for (const [period, v] of faPosted(c, a.id)) {
+    if (upTo && monthEnd(period) > upTo) continue;
+    acc = acc.plus(v.amount);
+    tax = tax.plus(v.taxAmount);
+  }
+  return { acc, tax };
+}
+
+function faSummary(c: MockCompany, a: FaAsset): AssetSummary {
+  const cat = faCategoryOf(c, a);
+  const { acc } = faAccumulated(c, a);
+  return {
+    id: a.id,
+    code: a.code,
+    name: a.name,
+    category: { id: cat.id, code: cat.code, name: cat.name },
+    status: a.status,
+    inServiceDate: a.inServiceDate,
+    cost: a.cost,
+    accumulatedDepreciation: acc.toFixed(2),
+    netBookValue: new Decimal(a.cost).minus(acc).toFixed(2),
+    location: a.location,
+    responsiblePerson: a.responsiblePerson,
+  };
+}
+
+function hydrateFaAsset(c: MockCompany, a: FaAsset): Asset {
+  const { tax } = faAccumulated(c, a);
+  return {
+    ...faSummary(c, a),
+    acquisitionDate: a.acquisitionDate,
+    salvageValue: a.salvageValue,
+    method: a.method,
+    decliningFactor: a.decliningFactor,
+    usefulLifeMonths: a.usefulLifeMonths,
+    taxUsefulLifeMonths: a.taxUsefulLifeMonths,
+    openingAccumulatedDepreciation: a.openingAccumulatedDepreciation,
+    openingTaxAccumulatedDepreciation: a.openingTaxAccumulatedDepreciation,
+    openingPeriod: a.openingPeriod,
+    taxAccumulatedDepreciation: tax.toFixed(2),
+    description: a.description,
+    acquisitionEntryId: a.acquisitionEntryId,
+    activatedAt: a.activatedAt,
+    disposal: a.disposal
+      ? {
+          date: a.disposal.date,
+          type: a.disposal.type,
+          proceeds: a.disposal.proceeds,
+          proceedsAccount: settingsAccountOf(c, a.disposal.proceedsAccountId),
+          gainLoss: a.disposal.gainLoss,
+          reason: a.disposal.reason,
+          entryId: a.disposal.entryId,
+        }
+      : null,
+  };
+}
+
+const FA_ACTIVE_EDITABLE = ['name', 'location', 'responsiblePerson', 'description'] as const;
+
+function saveFaAssetIn(c: MockCompany, id: string | null, input: AssetInput): FaAsset {
+  const data = parse(AssetInput, input);
+  const st = faState(c);
+  if (!st.categories.some((x) => x.id === data.categoryId)) fail(400, 'Ангилал олдсонгүй');
+  const code = data.code.trim();
+  if (st.assets.some((x) => x.id !== id && x.code === code)) fail(409, `"${code}" дугаартай хөрөнгө аль хэдийн байна`);
+  const fields = {
+    code,
+    name: data.name.trim(),
+    categoryId: data.categoryId,
+    acquisitionDate: data.acquisitionDate,
+    inServiceDate: data.inServiceDate,
+    cost: new Decimal(data.cost).toFixed(2),
+    salvageValue: new Decimal(data.salvageValue).toFixed(2),
+    method: data.method,
+    decliningFactor: data.decliningFactor,
+    usefulLifeMonths: data.usefulLifeMonths,
+    taxUsefulLifeMonths: data.taxUsefulLifeMonths,
+    openingAccumulatedDepreciation: new Decimal(data.openingAccumulatedDepreciation).toFixed(2),
+    openingTaxAccumulatedDepreciation: new Decimal(data.openingTaxAccumulatedDepreciation).toFixed(2),
+    openingPeriod: data.openingPeriod,
+    location: data.location || null,
+    responsiblePerson: data.responsiblePerson || null,
+    description: data.description || null,
+  };
+  if (!id) {
+    const a: FaAsset = { id: uid(), ...fields, status: 'draft', acquisitionEntryId: null, activatedAt: null, disposal: null };
+    st.assets.push(a);
+    return a;
+  }
+  const a = findFaAsset(c, id);
+  if (a.status === 'disposed') fail(409, 'Данснаас хассан хөрөнгийг засах боломжгүй');
+  if (a.status === 'active') {
+    const editable: readonly string[] = FA_ACTIVE_EDITABLE;
+    for (const k of Object.keys(fields) as (keyof typeof fields)[]) {
+      if (!editable.includes(k) && fields[k] !== a[k]) fail(409, 'Ашиглалтад орсон хөрөнгийн нэр, байршил, хариуцагч, тайлбараас бусдыг өөрчлөх боломжгүй');
+    }
+  }
+  Object.assign(a, fields);
+  return a;
+}
+
+const faJournal = (
+  c: MockCompany,
+  assetId: string,
+  date: string,
+  description: string,
+  lines: JournalEntryInput['lines'],
+  at: string,
+): StoredEntry => {
+  const e = createEntry(c, { date, description: description.slice(0, 500), lines }, at);
+  e.source = 'fixed_assets';
+  e.sourceDocumentId = assetId;
+  postEntry(c, e.id, at);
+  return e;
+};
+
+function activateFaAssetIn(c: MockCompany, id: string, input: ActivateAssetInput, at = nowIso()): FaAsset {
+  const data = parse(ActivateAssetInput, input);
+  const a = findFaAsset(c, id);
+  if (a.status !== 'draft') fail(409, 'Зөвхөн ноорог хөрөнгийг ашиглалтад оруулна');
+  if (data.acquisitionPosting === 'journal') {
+    const cat = faCategoryOf(c, a);
+    assertOpenPeriod(c, a.acquisitionDate);
+    const e = faJournal(
+      c,
+      a.id,
+      a.acquisitionDate,
+      `Үндсэн хөрөнгө олж авсан: ${a.code} ${a.name}`,
+      [
+        { accountId: cat.assetAccountId, debit: a.cost, credit: '0.00' },
+        { accountId: data.counterAccountId!, debit: '0.00', credit: a.cost, partnerId: data.partnerId },
+      ],
+      at,
+    );
+    a.acquisitionEntryId = e.id;
+  }
+  a.status = 'active';
+  a.activatedAt = at;
+  return a;
+}
+
+function disposeFaAssetIn(c: MockCompany, id: string, input: DisposeAssetInput, at = nowIso()): FaAsset {
+  const data = parse(DisposeAssetInput, input);
+  const a = findFaAsset(c, id);
+  if (a.status !== 'active') fail(409, 'Зөвхөн ашиглалтад байгаа хөрөнгийг данснаас хасна');
+  if (data.date < a.inServiceDate) fail(400, 'Данснаас хасах огноо ашиглалтад орсон огнооноос өмнө байж болохгүй');
+  assertOpenPeriod(c, data.date);
+  const prev = addMonths(data.date.slice(0, 7), -1);
+  const { acc } = faAccumulated(c, a);
+  if (plannedAccumulated(a, prev).gt(acc)) fail(409, `${prev} сар хүртэл элэгдэл бодогдоогүй байна. Эхлээд сарын элэгдлээ бодно уу.`);
+  const settings = faState(c).settings!;
+  const cat = faCategoryOf(c, a);
+  const proceeds = data.type === 'sale' ? new Decimal(data.proceeds) : new Decimal(0);
+  const nbv = new Decimal(a.cost).minus(acc);
+  const gl = proceeds.minus(nbv);
+  const lines: JournalEntryInput['lines'] = [];
+  if (acc.gt(0)) lines.push({ accountId: cat.accumulatedAccountId, debit: acc.toFixed(2), credit: '0.00' });
+  if (proceeds.gt(0)) lines.push({ accountId: data.proceedsAccountId!, debit: proceeds.toFixed(2), credit: '0.00', partnerId: data.partnerId });
+  lines.push({ accountId: cat.assetAccountId, debit: '0.00', credit: a.cost });
+  if (gl.gt(0)) lines.push({ accountId: settings.gainAccountId ?? fail(400, 'Олзын данс тохируулаагүй байна'), debit: '0.00', credit: gl.toFixed(2) });
+  if (gl.lt(0)) lines.push({ accountId: settings.lossAccountId ?? fail(400, 'Гарзын данс тохируулаагүй байна'), debit: gl.abs().toFixed(2), credit: '0.00' });
+  const reason = data.reason.trim();
+  const e = faJournal(c, a.id, data.date, `Үндсэн хөрөнгө данснаас хасав: ${a.code} ${a.name}${reason ? ` — ${reason}` : ''}`, lines, at);
+  a.status = 'disposed';
+  a.disposal = {
+    date: data.date,
+    type: data.type,
+    proceeds: proceeds.toFixed(2),
+    proceedsAccountId: data.type === 'sale' ? data.proceedsAccountId : null,
+    gainLoss: gl.toFixed(2),
+    reason,
+    entryId: e.id,
+  };
+  return a;
+}
+
+function cancelFaDisposalIn(c: MockCompany, id: string, input: CancelDisposalInput, at = nowIso()): FaAsset {
+  const data = parse(CancelDisposalInput, input);
+  const a = findFaAsset(c, id);
+  if (a.status !== 'disposed' || !a.disposal) fail(409, 'Хөрөнгө данснаас хасагдаагүй байна');
+  const period = a.disposal.date.slice(0, 7);
+  if (faState(c).runs.some((r) => r.status === 'posted' && periodOf(r.year, r.month) > period)) {
+    fail(409, 'Данснаас хассан сараас хойш элэгдлийн тооцоо хийгдсэн тул цуцлах боломжгүй');
+  }
+  reverseEntry(c, a.disposal.entryId, { date: data.date, description: `Данснаас хасалтын цуцлалт: ${a.code}` }, at);
+  a.status = 'active';
+  a.disposal = null;
+  return a;
+}
+
+function listFaAssetsIn(c: MockCompany, q: FixedAssetListQuery): Paginated<AssetSummary> {
+  const search = q.search?.trim().toLowerCase();
+  const rows = faState(c)
+    .assets.filter((a) => {
+      if (q.categoryId && a.categoryId !== q.categoryId) return false;
+      if (q.status && a.status !== q.status) return false;
+      return !search || [a.code, a.name, a.location ?? '', a.responsiblePerson ?? ''].some((s) => s.toLowerCase().includes(search));
+    })
+    .sort((a, b) => a.code.localeCompare(b.code));
+  const page = paginate(rows, q.page, q.pageSize);
+  return { ...page, items: page.items.map((a) => faSummary(c, a)) };
+}
+
+function faSchedule(c: MockCompany, id: string): AssetSchedule {
+  const a = findFaAsset(c, id);
+  const rows = buildSchedule(a, faPosted(c, a.id), a.disposal?.date.slice(0, 7));
+  return { assetId: a.id, startPeriod: startPeriodOf(a.inServiceDate, a.openingPeriod), rows };
+}
+
+/* --- Элэгдлийн run --- */
+
+function faRunLines(c: MockCompany, period: string): DepreciationRunLine[] {
+  const st = faState(c);
+  const out: DepreciationRunLine[] = [];
+  for (const a of [...st.assets].sort((x, y) => x.code.localeCompare(y.code))) {
+    const live = a.status === 'active' || (a.status === 'disposed' && !!a.disposal && a.disposal.date.slice(0, 7) > period);
+    if (!live) continue;
+    const { acc, tax } = faAccumulated(c, a);
+    const m = monthAmounts(a, period, acc, tax);
+    if (m.amount.isZero() && m.taxAmount.isZero()) continue;
+    out.push({
+      assetId: a.id,
+      assetCode: a.code,
+      assetName: a.name,
+      categoryName: faCategoryOf(c, a).name,
+      amount: m.amount.toFixed(2),
+      taxAmount: m.taxAmount.toFixed(2),
+      accumulatedAfter: acc.plus(m.amount).toFixed(2),
+      netBookValueAfter: new Decimal(a.cost).minus(acc).minus(m.amount).toFixed(2),
+    });
+  }
+  return out;
+}
+
+const sumField = (lines: DepreciationRunLine[], k: 'amount' | 'taxAmount'): string => lines.reduce((s, l) => s.plus(l[k]), new Decimal(0)).toFixed(2);
+
+function faRunBlockedReason(c: MockCompany, year: number, month: number): string | null {
+  const period = periodOf(year, month);
+  const posted = faState(c).runs.filter((r) => r.status === 'posted');
+  if (posted.length > 0) {
+    const last = posted.map((r) => periodOf(r.year, r.month)).sort().pop()!;
+    const next = addMonths(last, 1);
+    if (period !== next) return `Дараагийн бодох сар ${next} байна (сүүлийн бодогдсон сар: ${last})`;
+  }
+  const p = periodFor(c, lastDayOf(year, month));
+  if (!p) return `${period} сарын тайлант үе бүртгэгдээгүй байна`;
+  if (p.status === 'closed') return `${period} сарын тайлант үе хаагдсан байна`;
+  return null;
+}
+
+function previewFaRunIn(c: MockCompany, input: DepreciationRunInput): DepreciationRunPreview {
+  const data = parse(DepreciationRunInput, input);
+  const lines = faRunLines(c, periodOf(data.year, data.month));
+  return {
+    year: data.year,
+    month: data.month,
+    totalAmount: sumField(lines, 'amount'),
+    totalTaxAmount: sumField(lines, 'taxAmount'),
+    lines,
+    blockedReason: faRunBlockedReason(c, data.year, data.month),
+  };
+}
+
+function createFaRunIn(c: MockCompany, input: DepreciationRunInput, at = nowIso()): FaRun {
+  const data = parse(DepreciationRunInput, input);
+  const blocked = faRunBlockedReason(c, data.year, data.month);
+  if (blocked) fail(409, blocked);
+  const st = faState(c);
+  const lines = faRunLines(c, periodOf(data.year, data.month));
+  const groups = new Map<string, Decimal>();
+  for (const l of lines) {
+    const cat = faCategoryOf(c, findFaAsset(c, l.assetId));
+    const k = `${cat.expenseAccountId}|${cat.accumulatedAccountId}`;
+    groups.set(k, (groups.get(k) ?? new Decimal(0)).plus(l.amount));
+  }
+  const entryLines: JournalEntryInput['lines'] = [];
+  for (const [k, amt] of groups) {
+    if (amt.isZero()) continue;
+    const [exp, accum] = k.split('|');
+    entryLines.push({ accountId: exp, debit: amt.toFixed(2), credit: '0.00' }, { accountId: accum, debit: '0.00', credit: amt.toFixed(2) });
+  }
+  let entryId: string | null = null;
+  if (entryLines.length > 0) {
+    const e = createEntry(c, { date: lastDayOf(data.year, data.month), description: `Элэгдэл: ${periodOf(data.year, data.month)}`, lines: entryLines }, at);
+    e.source = 'fixed_assets';
+    postEntry(c, e.id, at);
+    entryId = e.id;
+  }
+  const run: FaRun = {
+    id: uid(),
+    year: data.year,
+    month: data.month,
+    status: 'posted',
+    totalAmount: sumField(lines, 'amount'),
+    totalTaxAmount: sumField(lines, 'taxAmount'),
+    assetCount: lines.length,
+    journalEntryId: entryId,
+    reversalEntryId: null,
+    postedAt: at,
+    cancelledAt: null,
+    lines,
+  };
+  st.runs.push(run);
+  return run;
+}
+
+function cancelFaRunIn(c: MockCompany, id: string, at = nowIso()): FaRun {
+  const st = faState(c);
+  const run = st.runs.find((r) => r.id === id);
+  if (!run) fail(404, 'Элэгдлийн тооцоо олдсонгүй');
+  if (run.status !== 'posted') fail(409, 'Энэ тооцоо аль хэдийн цуцлагдсан байна');
+  const period = periodOf(run.year, run.month);
+  const latest = st.runs.filter((r) => r.status === 'posted').map((r) => periodOf(r.year, r.month)).sort().pop();
+  if (latest !== period) fail(409, 'Зөвхөн хамгийн сүүлийн бодогдсон тооцоог цуцлах боломжтой');
+  if (st.assets.some((a) => a.status === 'disposed' && a.disposal && a.disposal.date >= `${period}-01`)) {
+    fail(409, 'Энэ сараас хойш данснаас хассан хөрөнгө байгаа тул цуцлах боломжгүй');
+  }
+  if (run.journalEntryId) {
+    const rev = reverseEntry(c, run.journalEntryId, { date: lastDayOf(run.year, run.month), description: `Элэгдлийн цуцлалт: ${period}` }, at);
+    run.reversalEntryId = rev.id;
+  }
+  run.status = 'cancelled';
+  run.cancelledAt = at;
+  return run;
+}
+
+const faRunSummary = ({ lines: _lines, ...run }: FaRun): DepreciationRun => run;
+
+/* --- Тайлан --- */
+
+function faRegisterIn(c: MockCompany, q: AssetRegisterQuery): AssetRegisterReport {
+  const rows: AssetRegisterReport['rows'] = [];
+  const tot = { cost: new Decimal(0), acc: new Decimal(0), nbv: new Decimal(0), tax: new Decimal(0), taxNbv: new Decimal(0) };
+  for (const a of [...faState(c).assets].sort((x, y) => x.code.localeCompare(y.code))) {
+    if (a.status === 'draft' || a.acquisitionDate > q.date) continue;
+    if (q.categoryId && a.categoryId !== q.categoryId) continue;
+    const status: AssetStatus = a.disposal && a.disposal.date <= q.date ? 'disposed' : 'active';
+    // Хугацаанд данснаас хасагдсан хөрөнгө бүртгэлд байхгүй (зөвхөн "Данснаас хассан" шүүлтүүрээр харагдана)
+    if (q.status ? status !== q.status : status === 'disposed') continue;
+    const { acc, tax } = faAccumulated(c, a, q.date);
+    const cost = new Decimal(a.cost);
+    rows.push({
+      assetId: a.id,
+      code: a.code,
+      name: a.name,
+      categoryName: faCategoryOf(c, a).name,
+      status,
+      inServiceDate: a.inServiceDate,
+      cost: cost.toFixed(2),
+      accumulatedDepreciation: acc.toFixed(2),
+      netBookValue: cost.minus(acc).toFixed(2),
+      taxAccumulatedDepreciation: tax.toFixed(2),
+      taxNetBookValue: cost.minus(tax).toFixed(2),
+    });
+    tot.cost = tot.cost.plus(cost);
+    tot.acc = tot.acc.plus(acc);
+    tot.nbv = tot.nbv.plus(cost.minus(acc));
+    tot.tax = tot.tax.plus(tax);
+    tot.taxNbv = tot.taxNbv.plus(cost.minus(tax));
+  }
+  return {
+    date: q.date,
+    rows,
+    totals: {
+      cost: tot.cost.toFixed(2),
+      accumulatedDepreciation: tot.acc.toFixed(2),
+      netBookValue: tot.nbv.toFixed(2),
+      taxAccumulatedDepreciation: tot.tax.toFixed(2),
+      taxNetBookValue: tot.taxNbv.toFixed(2),
+    },
+  };
+}
+
+function faDepreciationReportIn(c: MockCompany, q: DepreciationReportQuery): DepreciationReport {
+  if (q.from > q.to) fail(400, 'Эхлэх сар дуусах сараас хойш байж болохгүй');
+  const st = faState(c);
+  const byAsset = new Map<string, { amount: Decimal; tax: Decimal }>();
+  for (const r of st.runs) {
+    const p = periodOf(r.year, r.month);
+    if (r.status !== 'posted' || p < q.from || p > q.to) continue;
+    for (const l of r.lines) {
+      const cur = byAsset.get(l.assetId) ?? { amount: new Decimal(0), tax: new Decimal(0) };
+      byAsset.set(l.assetId, { amount: cur.amount.plus(l.amount), tax: cur.tax.plus(l.taxAmount) });
+    }
+  }
+  const rows: DepreciationReport['rows'] = [];
+  for (const a of [...st.assets].sort((x, y) => x.code.localeCompare(y.code))) {
+    const v = byAsset.get(a.id);
+    if (!v || (q.categoryId && a.categoryId !== q.categoryId)) continue;
+    rows.push({
+      assetId: a.id,
+      code: a.code,
+      name: a.name,
+      categoryName: faCategoryOf(c, a).name,
+      amount: v.amount.toFixed(2),
+      taxAmount: v.tax.toFixed(2),
+      difference: v.amount.minus(v.tax).toFixed(2),
+    });
+  }
+  const sum = (k: 'amount' | 'taxAmount' | 'difference') => rows.reduce((s, r) => s.plus(r[k]), new Decimal(0)).toFixed(2);
+  return { from: q.from, to: q.to, rows, totals: { amount: sum('amount'), taxAmount: sum('taxAmount'), difference: sum('difference') } };
+}
+
+function seedDemoFixedAssets(c: MockCompany): void {
+  const st = faState(c);
+  const cat = (code: string) => st.categories.find((x) => x.code === code)!;
+  const payable = c.accounts.find((a) => a.code === '3101')!.id;
+  const at = (d: string) => `${d}T12:00:00.000Z`;
+  const mk = (code: string, name: string, categoryId: string, p: Partial<AssetInput> & Pick<AssetInput, 'acquisitionDate' | 'cost' | 'usefulLifeMonths' | 'taxUsefulLifeMonths'>): FaAsset =>
+    saveFaAssetIn(c, null, {
+      code,
+      name,
+      categoryId,
+      inServiceDate: p.acquisitionDate,
+      salvageValue: '0.00',
+      method: 'straight_line',
+      decliningFactor: '2',
+      openingAccumulatedDepreciation: '0.00',
+      openingTaxAccumulatedDepreciation: '0.00',
+      openingPeriod: null,
+      location: null,
+      responsiblePerson: null,
+      description: null,
+      ...p,
+    });
+  const laptop = mk('ҮХ-0001', 'MacBook Pro 14"', cat('2104').id, { acquisitionDate: '2026-09-10', cost: '6000000.00', usefulLifeMonths: 60, taxUsefulLifeMonths: 36, location: 'Оффис', responsiblePerson: 'Б. Болд' });
+  activateFaAssetIn(c, laptop.id, { acquisitionPosting: 'journal', counterAccountId: payable, partnerId: null }, at('2026-09-10'));
+  const furniture = mk('ҮХ-0002', 'Оффисын тавилгын иж бүрдэл', cat('2103').id, { acquisitionDate: '2026-09-20', cost: '3600000.00', usefulLifeMonths: 120, taxUsefulLifeMonths: 120, location: 'Оффис' });
+  activateFaAssetIn(c, furniture.id, { acquisitionPosting: 'none', counterAccountId: null, partnerId: null }, at('2026-09-20'));
+  const car = mk('ҮХ-0003', 'Toyota Prius', cat('2102').id, {
+    acquisitionDate: '2026-08-20',
+    cost: '60000000.00',
+    salvageValue: '6000000.00',
+    usefulLifeMonths: 120,
+    taxUsefulLifeMonths: 96,
+    responsiblePerson: 'Д. Дорж',
+  });
+  activateFaAssetIn(c, car.id, { acquisitionPosting: 'none', counterAccountId: null, partnerId: null }, at('2026-08-20'));
+  mk('ҮХ-0004', 'Лазер принтер', cat('2104').id, { acquisitionDate: '2026-12-01', cost: '1500000.00', usefulLifeMonths: 36, taxUsefulLifeMonths: 36, description: 'Ноорог' });
+  for (const m of [9, 10, 11]) createFaRunIn(c, { year: 2026, month: m }, at(lastDayOf(2026, m)));
+}
+
 /* ---------------- Компани ---------------- */
 
 function newCompany(input: CreateCompanyInput, ownerId: string, role: CompanyRole = 'owner', now = new Date()): MockCompany {
@@ -2499,6 +3113,7 @@ export function buildSeedDb(now = new Date()): MockDb {
   }
 
   seedDemoInventory(demo);
+  seedDemoFixedAssets(demo);
 
   // 1, 2-р сарыг хаасан
   for (const p of demo.periods) if (p.year === 2026 && p.month <= 2) p.status = 'closed';
@@ -3048,6 +3663,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         if (e.source === 'treasury')
           fail(409, 'Касс, харилцахын бичилтийг мөнгөн баримт эсвэл кассын дэвтрээс (шилжүүлэг) буцаана уу');
         if (e.source === 'inventory') fail(409, 'Бараа материалын бичилтийг баримтыг цуцлах замаар буцаана уу');
+        if (e.source === 'fixed_assets') fail(409, 'Үндсэн хөрөнгийн бичилтийг хөрөнгө, элэгдлийн хуудаснаас буцаана уу');
         if (e.source === 'opening') fail(409, 'Эхний үлдэгдлийн бичилтийг «Эхний үлдэгдэл» хуудаснаас өөрчилнө үү');
         return hydrate(company, reverseEntry(company, id, input));
       }, true),
@@ -3566,6 +4182,85 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         if (!s.enabled || /fail/i.test(s.posApiBaseUrl)) fail(502, `PosAPI-д холбогдож чадсангүй (${s.posApiBaseUrl})`);
         return { success: true, message: 'Өгөгдөл илгээгдлээ' };
       }),
+
+    /* Fixed assets (Үндсэн хөрөнгө) */
+    getFixedAssetSettings: () => run(() => hydrateFaSettings(tenant().company), true),
+    updateFixedAssetSettings: (input) => run(() => saveFaSettingsIn(writer(['owner', 'chief_accountant']), input), true),
+    listAssetCategories: (includeInactive) =>
+      run(() => {
+        const c = tenant().company;
+        return faState(c)
+          .categories.filter((x) => includeInactive || x.isActive)
+          .sort((a, b) => a.code.localeCompare(b.code))
+          .map((x) => hydrateFaCategory(c, x));
+      }, true),
+    createAssetCategory: (input) => run(() => saveFaCategoryIn(writer(['owner', 'chief_accountant']), null, input), true),
+    updateAssetCategory: (id, input) => run(() => saveFaCategoryIn(writer(['owner', 'chief_accountant']), id, input), true),
+    listAssets: (q) => run(() => listFaAssetsIn(tenant().company, q), true),
+    createAsset: (input) =>
+      run(() => {
+        const c = writer(WRITERS);
+        return hydrateFaAsset(c, saveFaAssetIn(c, null, input));
+      }, true),
+    getAsset: (id) =>
+      run(() => {
+        const c = tenant().company;
+        return hydrateFaAsset(c, findFaAsset(c, id));
+      }, true),
+    updateAsset: (id, input) =>
+      run(() => {
+        const c = writer(WRITERS);
+        return hydrateFaAsset(c, saveFaAssetIn(c, id, input));
+      }, true),
+    deleteAsset: (id) =>
+      run(() => {
+        const c = writer(WRITERS);
+        if (findFaAsset(c, id).status !== 'draft') fail(409, 'Зөвхөн ноорог хөрөнгийг устгах боломжтой');
+        faState(c).assets = faState(c).assets.filter((a) => a.id !== id);
+      }, true),
+    activateAsset: (id, input) =>
+      run(() => {
+        const c = writer(WRITERS);
+        return hydrateFaAsset(c, activateFaAssetIn(c, id, input));
+      }, true),
+    disposeAsset: (id, input) =>
+      run(() => {
+        const c = writer(WRITERS);
+        return hydrateFaAsset(c, disposeFaAssetIn(c, id, input));
+      }, true),
+    cancelAssetDisposal: (id, input) =>
+      run(() => {
+        const c = writer(WRITERS);
+        return hydrateFaAsset(c, cancelFaDisposalIn(c, id, input));
+      }, true),
+    getAssetSchedule: (id) => run(() => faSchedule(tenant().company, id), true),
+    listDepreciationRuns: () =>
+      run(
+        () =>
+          faState(tenant().company)
+            .runs.map(faRunSummary)
+            .sort((a, b) => b.year * 12 + b.month - (a.year * 12 + a.month) || b.postedAt.localeCompare(a.postedAt)),
+        true,
+      ),
+    previewDepreciationRun: (input) => run(() => previewFaRunIn(tenant().company, input), true),
+    createDepreciationRun: (input) =>
+      run(() => {
+        const c = writer(WRITERS);
+        return faRunSummary(createFaRunIn(c, input));
+      }, true),
+    getDepreciationRun: (id) =>
+      run(() => {
+        const r = faState(tenant().company).runs.find((x) => x.id === id);
+        if (!r) fail(404, 'Элэгдлийн тооцоо олдсонгүй');
+        return r;
+      }, true),
+    cancelDepreciationRun: (id) =>
+      run(() => {
+        const c = writer(WRITERS);
+        return faRunSummary(cancelFaRunIn(c, id));
+      }, true),
+    getAssetRegister: (q) => run(() => faRegisterIn(tenant().company, q), true),
+    getAssetDepreciationReport: (q) => run(() => faDepreciationReportIn(tenant().company, q), true),
 
     /* Inventory (Бараа материал) */
     getInventorySettings: () => run(() => hydrateInventorySettings(tenant().company), true),

@@ -1,5 +1,12 @@
 import { Module } from '@nestjs/common';
 import { LedgerModule } from '../ledger/ledger.module';
+import { AssetsService } from './assets/assets.service';
+import { CategoriesService } from './categories/categories.service';
+import { FixedAssetsController } from './fixed-assets.controller';
+import { RegisterService } from './reports/register.service';
+import { FaSettingsService } from './settings/fa-settings.service';
+import { DepreciationController } from './depreciation/depreciation.controller';
+import { DepreciationService } from './depreciation/depreciation.service';
 
 /**
  * Үндсэн хөрөнгө (Iteration 8). Хуваарь:
@@ -12,11 +19,18 @@ import { LedgerModule } from '../ledger/ledger.module';
   imports: [LedgerModule],
   controllers: [
     // --- агент A ---
+    FixedAssetsController,
     // --- агент B ---
+    DepreciationController,
   ],
   providers: [
     // --- агент A ---
+    FaSettingsService,
+    CategoriesService,
+    AssetsService,
+    RegisterService,
     // --- агент B ---
+    DepreciationService,
   ],
 })
 export class FixedAssetsModule {}

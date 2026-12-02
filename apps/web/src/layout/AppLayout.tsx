@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet, useNavigate, useNavigation } from 'react-router'
 import {
   BookOpen,
   Boxes,
+  TrendingDown,
   ClipboardList,
   Package,
   Warehouse,
@@ -87,6 +88,15 @@ const NAV: NavSection[] = [
     ],
   },
   {
+    title: 'Үндсэн хөрөнгө',
+    items: [
+      { to: '/fixed-assets/assets', label: 'Хөрөнгө', icon: Building },
+      { to: '/fixed-assets/depreciation', label: 'Элэгдэл', icon: TrendingDown },
+      { to: '/fixed-assets/reports/register', label: 'Хөрөнгийн бүртгэл', icon: ClipboardList },
+      { to: '/fixed-assets/reports/depreciation', label: 'Элэгдлийн тайлан', icon: ClipboardList },
+    ],
+  },
+  {
     title: 'Мөнгөн хөрөнгө',
     items: [
       { to: '/treasury/accounts', label: 'Касс, харилцах', icon: Wallet },
@@ -115,6 +125,7 @@ const NAV: NavSection[] = [
     items: [
       { to: '/settings/invoicing', label: 'Борлуулалтын тохиргоо', icon: Settings2 },
       { to: '/settings/inventory', label: 'Бараа материалын тохиргоо', icon: Settings2 },
+      { to: '/settings/fixed-assets', label: 'Үндсэн хөрөнгийн тохиргоо', icon: Settings2 },
       { to: '/settings/ebarimt', label: 'e-barimt тохиргоо', icon: Settings2 },
       { to: '/settings/opening-balances', label: 'Эхний үлдэгдэл', icon: Coins },
       { to: '/settings/billing', label: 'Захиалга', icon: CreditCard },

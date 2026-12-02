@@ -258,6 +258,30 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
     getEbarimtStatus: () => request('GET', '/ebarimt/status', tenant),
     sendEbarimtData: () => request('POST', '/ebarimt/send-data', tenant),
 
+    // Fixed assets
+    getFixedAssetSettings: () => request('GET', '/fixed-assets/settings', tenant),
+    updateFixedAssetSettings: (input) => request('PUT', '/fixed-assets/settings', { ...tenant, body: input }),
+    listAssetCategories: (includeInactive) =>
+      request('GET', '/fixed-assets/categories', { ...tenant, query: { includeInactive: includeInactive ? 'true' : undefined } }),
+    createAssetCategory: (input) => request('POST', '/fixed-assets/categories', { ...tenant, body: input }),
+    updateAssetCategory: (id, input) => request('PUT', `/fixed-assets/categories/${enc(id)}`, { ...tenant, body: input }),
+    listAssets: (q) => request('GET', '/fixed-assets/assets', { ...tenant, query: q }),
+    createAsset: (input) => request('POST', '/fixed-assets/assets', { ...tenant, body: input }),
+    getAsset: (id) => request('GET', `/fixed-assets/assets/${enc(id)}`, tenant),
+    updateAsset: (id, input) => request('PUT', `/fixed-assets/assets/${enc(id)}`, { ...tenant, body: input }),
+    deleteAsset: (id) => request('DELETE', `/fixed-assets/assets/${enc(id)}`, tenant),
+    activateAsset: (id, input) => request('POST', `/fixed-assets/assets/${enc(id)}/activate`, { ...tenant, body: input }),
+    disposeAsset: (id, input) => request('POST', `/fixed-assets/assets/${enc(id)}/dispose`, { ...tenant, body: input }),
+    cancelAssetDisposal: (id, input) => request('POST', `/fixed-assets/assets/${enc(id)}/cancel-disposal`, { ...tenant, body: input }),
+    getAssetSchedule: (id) => request('GET', `/fixed-assets/assets/${enc(id)}/schedule`, tenant),
+    listDepreciationRuns: () => request('GET', '/fixed-assets/depreciation-runs', tenant),
+    previewDepreciationRun: (input) => request('POST', '/fixed-assets/depreciation-runs/preview', { ...tenant, body: input }),
+    createDepreciationRun: (input) => request('POST', '/fixed-assets/depreciation-runs', { ...tenant, body: input }),
+    getDepreciationRun: (id) => request('GET', `/fixed-assets/depreciation-runs/${enc(id)}`, tenant),
+    cancelDepreciationRun: (id) => request('POST', `/fixed-assets/depreciation-runs/${enc(id)}/cancel`, tenant),
+    getAssetRegister: (q) => request('GET', '/fixed-assets/reports/register', { ...tenant, query: q }),
+    getAssetDepreciationReport: (q) => request('GET', '/fixed-assets/reports/depreciation', { ...tenant, query: q }),
+
     // Inventory
     getInventorySettings: () => request('GET', '/inventory/settings', tenant),
     updateInventorySettings: (input) => request('PUT', '/inventory/settings', { ...tenant, body: input }),

@@ -120,6 +120,31 @@ import type {
   WarehouseInput,
 } from '@sanhuu/shared';
 
+import type {
+  ActivateAssetInput,
+  Asset,
+  AssetCategory,
+  AssetCategoryInput,
+  AssetInput,
+  AssetListQuery,
+  AssetRegisterQuery,
+  AssetRegisterReport,
+  AssetSchedule,
+  AssetSummary,
+  CancelDisposalInput,
+  DepreciationReport,
+  DepreciationReportQuery,
+  DepreciationRun,
+  DepreciationRunDetail,
+  DepreciationRunInput,
+  DepreciationRunPreview,
+  DisposeAssetInput,
+  FixedAssetSettings,
+  FixedAssetSettingsInput,
+} from '@sanhuu/shared';
+
+export type FixedAssetListQuery = Partial<Omit<AssetListQuery, 'page' | 'pageSize'>> & { page?: number; pageSize?: number };
+
 export type InventoryItemListQuery = Partial<Omit<ItemListQuery, 'page' | 'pageSize'>> & { page?: number; pageSize?: number };
 export type InventoryDocListQuery = Partial<Omit<InventoryDocumentListQuery, 'page' | 'pageSize'>> & { page?: number; pageSize?: number };
 
@@ -337,6 +362,31 @@ export interface ApiClient {
   getStockBalance(query: StockBalanceQuery): Promise<StockBalanceReport>;
   getStockSummary(query: StockSummaryQuery): Promise<StockSummaryReport>;
   getItemCard(query: ItemCardQuery): Promise<ItemCardReport>;
+
+  // Fixed assets (Үндсэн хөрөнгө)
+  getFixedAssetSettings(): Promise<FixedAssetSettings>;
+  /** owner, chief_accountant */
+  updateFixedAssetSettings(input: FixedAssetSettingsInput): Promise<FixedAssetSettings>;
+  listAssetCategories(includeInactive?: boolean): Promise<AssetCategory[]>;
+  /** owner, chief_accountant; код давхардвал 409 */
+  createAssetCategory(input: AssetCategoryInput): Promise<AssetCategory>;
+  updateAssetCategory(id: string, input: AssetCategoryInput): Promise<AssetCategory>;
+  listAssets(query: FixedAssetListQuery): Promise<Paginated<AssetSummary>>;
+  createAsset(input: AssetInput): Promise<Asset>;
+  getAsset(id: string): Promise<Asset>;
+  updateAsset(id: string, input: AssetInput): Promise<Asset>;
+  deleteAsset(id: string): Promise<void>;
+  activateAsset(id: string, input: ActivateAssetInput): Promise<Asset>;
+  disposeAsset(id: string, input: DisposeAssetInput): Promise<Asset>;
+  cancelAssetDisposal(id: string, input: CancelDisposalInput): Promise<Asset>;
+  getAssetSchedule(id: string): Promise<AssetSchedule>;
+  listDepreciationRuns(): Promise<DepreciationRun[]>;
+  previewDepreciationRun(input: DepreciationRunInput): Promise<DepreciationRunPreview>;
+  createDepreciationRun(input: DepreciationRunInput): Promise<DepreciationRun>;
+  getDepreciationRun(id: string): Promise<DepreciationRunDetail>;
+  cancelDepreciationRun(id: string): Promise<DepreciationRun>;
+  getAssetRegister(query: AssetRegisterQuery): Promise<AssetRegisterReport>;
+  getAssetDepreciationReport(query: DepreciationReportQuery): Promise<DepreciationReport>;
 
   // Members & invitations
   listMembers(): Promise<MembersOverview>;
