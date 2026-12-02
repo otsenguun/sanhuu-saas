@@ -50,6 +50,13 @@
       "when": 1796231364712,
       "tag": "0006_billing_receipts",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796231932491,
+      "tag": "0007_password_reset",
+      "breakpoints": true
     }
   ]
 }

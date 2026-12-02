@@ -2946,7 +2946,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         };
         (company.invitations ??= []).push(inv);
         pushAudit(company, user, 'POST /api/members/invitations', { method: 'POST', path: '/api/members/invitations', entityId: inv.id, statusCode: 201, meta: { role: inv.role } });
-        return { invitation: publicInvitation(inv), token: inv.token };
+        return { invitation: publicInvitation(inv), token: inv.token, emailSent: false };
       }, true),
 
     revokeInvitation: (id) =>

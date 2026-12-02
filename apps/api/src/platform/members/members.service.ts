@@ -162,7 +162,7 @@ export class MembersService {
         })
         .returning();
       const [by] = await tx.select({ n: users.fullName }).from(users).where(eq(users.id, inviter.id));
-      return { invitation: this.toInvitationDto(inv, by?.n ?? ''), token };
+      return { invitation: this.toInvitationDto(inv, by?.n ?? ''), token, emailSent: false }; // TODO(mail агент): имэйл илгээх
     });
   }
 

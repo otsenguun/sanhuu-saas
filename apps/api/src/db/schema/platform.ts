@@ -156,3 +156,20 @@ export const auditLog = platform.table(
       .where(sql`action in ('auth.login_failed', 'auth.register')`),
   ],
 );
+
+/**
+ * Нууц үг сэргээх token — зөвхөн sha256 hash. Нэг удаагийн (used_at), PASSWORD_RESET_TTL_MINUTES хүчинтэй.
+ * Шинэ хүсэлт гарахад тухайн хэрэглэгчийн ашиглаагүй token-уудыг used_at = now() болгож хүчингүй болгоно.
+ */
+export const passwordResetTokens = platform.table(
+  'password_reset_tokens',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id').notNull().references(() => users.id),
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index().on(t.userId)],
+);

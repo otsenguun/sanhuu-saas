@@ -72,6 +72,8 @@ export const CreatedInvitation = z.object({
   invitation: InvitationDto,
   /** Нэг удаа л харагдана */
   token: z.string(),
+  /** Урилгын линкийг уригдсан имэйл рүү илгээсэн эсэх (имэйл тохируулаагүй/алдаа → false; линкийг гараар дамжуулна) */
+  emailSent: z.boolean(),
 });
 export type CreatedInvitation = z.infer<typeof CreatedInvitation>;
 

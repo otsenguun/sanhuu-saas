@@ -92,3 +92,29 @@ export const MfaRecoveryCodes = z.object({
   recoveryCodes: z.array(z.string()),
 });
 export type MfaRecoveryCodes = z.infer<typeof MfaRecoveryCodes>;
+
+/**
+ * Нууц үг сэргээх / солих. Имэйл: SMTP (SMTP_URL, MAIL_FROM); dev-д apps/api/.mail-outbox/ руу файл бичнэ.
+ *
+ * POST /api/auth/password/forgot  body: ForgotPasswordInput -> 204
+ *      Имэйл бүртгэлтэй эсэхийг ИЛЧЛЭХГҮЙ (үргэлж 204). Бүртгэлтэй, идэвхтэй бол сэргээх линк илгээнэ:
+ *      `${WEB_ORIGIN}/reset-password?token=<token>` (PASSWORD_RESET_TTL_MINUTES хүчинтэй, нэг удаагийн;
+ *      шинэ хүсэлт өмнөх ашиглаагүй token-уудыг хүчингүй болгоно). 429: хэт олон хүсэлт (имэйл/IP-ээр).
+ * POST /api/auth/password/reset   body: ResetPasswordInput -> 204
+ *      400: token буруу / хугацаа дууссан / ашигласан (нэг ижил мессеж). Амжилттай бол бүх сессийг
+ *      (refresh token) хүчингүй болгоно. 2FA идэвхтэй хэвээр (нэвтрэхэд код асууна).
+ * POST /api/auth/password/change  (Bearer) body: ChangePasswordInput -> 204
+ *      400: одоогийн нууц үг буруу. Одоогийн сессээс (refresh cookie) бусад бүх сессийг хүчингүй болгоно.
+ */
+export const PASSWORD_RESET_TTL_MINUTES = 60;
+
+const NewPassword = z.string().min(8, 'Нууц үг хамгийн багадаа 8 тэмдэгт').max(200);
+
+export const ForgotPasswordInput = z.object({ email: z.string().email() });
+export type ForgotPasswordInput = z.infer<typeof ForgotPasswordInput>;
+
+export const ResetPasswordInput = z.object({ token: z.string().min(1).max(200), password: NewPassword });
+export type ResetPasswordInput = z.infer<typeof ResetPasswordInput>;
+
+export const ChangePasswordInput = z.object({ currentPassword: z.string().min(1), newPassword: NewPassword });
+export type ChangePasswordInput = z.infer<typeof ChangePasswordInput>;

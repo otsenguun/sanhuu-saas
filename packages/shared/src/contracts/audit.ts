@@ -18,6 +18,9 @@ import { isoDate, uuid } from './common';
  */
 export const AuditAction = {
   register: 'auth.register',
+  passwordResetRequested: 'auth.password_reset_requested',
+  passwordReset: 'auth.password_reset',
+  passwordChanged: 'auth.password_changed',
   loginSuccess: 'auth.login',
   loginFailed: 'auth.login_failed',
   mfaChallengeFailed: 'auth.mfa_failed',
