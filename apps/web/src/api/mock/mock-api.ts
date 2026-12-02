@@ -3,6 +3,10 @@ import {
   AuditAction,
   CreateInvitationInput,
   MfaCodeInput,
+  ForgotPasswordInput,
+  ResetPasswordInput,
+  ChangePasswordInput,
+  PASSWORD_RESET_TTL_MINUTES,
   MfaDisableInput,
   MfaLoginInput,
   UpdateMemberInput,
@@ -1983,6 +1987,8 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
   /** mfaToken -> userId (mock: хугацаа дуусдаггүй) */
   const mfaTokens = new Map<string, string>();
   const mfaFailures = new Map<string, number>();
+  /** reset token -> { userId, expiresAt } (нэг удаагийн) */
+  const resetTokens = new Map<string, { userId: string; expiresAt: number }>();
 
   const pushAudit = (c: MockCompany | null, user: MockUser | null, action: string, extra: Partial<AuditEntry> = {}) => {
     if (!c) return;
@@ -2138,6 +2144,39 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         if (res.recoveryUsed) auditUser(user, AuditAction.mfaRecoveryCodeUsed);
         auditUser(user, AuditAction.loginSuccess);
         return issueToken(user);
+      }, true),
+
+    forgotPassword: (input) =>
+      run(() => {
+        const data = parse(ForgotPasswordInput, input);
+        const email = data.email.trim().toLowerCase();
+        const user = db.users.find((u) => u.email === email);
+        if (user) {
+          for (const [t, v] of resetTokens) if (v.userId === user.id) resetTokens.delete(t);
+          const token = `rst.${uid()}${uid()}`;
+          resetTokens.set(token, { userId: user.id, expiresAt: clock().getTime() + PASSWORD_RESET_TTL_MINUTES * 60_000 });
+          // Mock: имэйл илгээгдэхгүй тул холбоосыг консольд гаргана
+          console.info(`[mock] Нууц үг сэргээх холбоос: ${typeof window !== 'undefined' ? window.location.origin : ''}/reset-password?token=${token}`);
+        }
+      }),
+
+    resetPassword: (input) =>
+      run(() => {
+        const data = parse(ResetPasswordInput, input);
+        const rec = resetTokens.get(data.token);
+        resetTokens.delete(data.token);
+        const user = rec && rec.expiresAt > clock().getTime() ? db.users.find((u) => u.id === rec.userId) : undefined;
+        if (!user) fail(400, 'Холбоос буруу эсвэл хугацаа дууссан байна');
+        user.password = data.password;
+        for (const [t, id] of [...tokens]) if (id === user.id) tokens.delete(t);
+      }, true),
+
+    changePassword: (input) =>
+      run(() => {
+        const user = currentUser();
+        const data = parse(ChangePasswordInput, input);
+        if (user.password !== data.currentPassword) fail(400, 'Одоогийн нууц үг буруу байна');
+        user.password = data.newPassword;
       }, true),
 
     getMfaStatus: () =>
@@ -2946,7 +2985,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         };
         (company.invitations ??= []).push(inv);
         pushAudit(company, user, 'POST /api/members/invitations', { method: 'POST', path: '/api/members/invitations', entityId: inv.id, statusCode: 201, meta: { role: inv.role } });
-        return { invitation: publicInvitation(inv), token: inv.token, emailSent: false };
+        return { invitation: publicInvitation(inv), token: inv.token, emailSent: true };
       }, true),
 
     revokeInvitation: (id) =>

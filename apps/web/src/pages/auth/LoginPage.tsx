@@ -149,6 +149,11 @@ export function LoginPage() {
         <Field label="Нууц үг" htmlFor="password" error={errors.password?.message}>
           <Input id="password" type="password" autoComplete="current-password" invalid={!!errors.password} {...register('password')} />
         </Field>
+        <div className="text-right">
+          <Link to="/forgot-password" className="text-sm text-blue-700 hover:underline">
+            Нууц үгээ мартсан уу?
+          </Link>
+        </div>
         <ErrorAlert error={error} />
         <Button type="submit" variant="primary" className="w-full" loading={isSubmitting}>
           Нэвтрэх

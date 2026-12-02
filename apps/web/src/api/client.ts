@@ -88,6 +88,9 @@ import type {
   MembersOverview,
   MemberDto,
   MfaCodeInput,
+  ForgotPasswordInput,
+  ResetPasswordInput,
+  ChangePasswordInput,
   MfaDisableInput,
   MfaLoginInput,
   MfaRecoveryCodes,
@@ -151,6 +154,9 @@ export interface ApiClient {
   enableMfa(input: MfaCodeInput): Promise<MfaRecoveryCodes>;
   disableMfa(input: MfaDisableInput): Promise<void>;
   regenerateRecoveryCodes(input: MfaCodeInput): Promise<MfaRecoveryCodes>;
+  forgotPassword(input: ForgotPasswordInput): Promise<void>;
+  resetPassword(input: ResetPasswordInput): Promise<void>;
+  changePassword(input: ChangePasswordInput): Promise<void>;
   /** Refresh cookie-гоор шинэ access token авна */
   refresh(): Promise<AuthResponse>;
   logout(): Promise<void>;

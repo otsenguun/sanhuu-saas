@@ -7,6 +7,7 @@ import { AuditQueryService } from './audit/audit-query.service';
 import { AuditService } from './audit/audit.service';
 import { AuthController } from './auth/auth.controller';
 import { AuthThrottleService } from './auth/auth-throttle.service';
+import { PasswordService } from './auth/password.service';
 import { AuthService } from './auth/auth.service';
 import { MfaController } from './auth/mfa.controller';
 import { MfaService } from './auth/mfa.service';
@@ -19,6 +20,8 @@ import { MembershipService } from './companies/membership.service';
 import { InvitationsController } from './members/invitations.controller';
 import { MembersController } from './members/members.controller';
 import { MembersService } from './members/members.service';
+import { MAIL_TRANSPORT, createMailTransport } from './mail/mail.transport';
+import { MailService } from './mail/mail.service';
 import { accessTokenSecret, accessTokenTtl } from './platform.config';
 
 /**
@@ -56,7 +59,11 @@ import { accessTokenSecret, accessTokenTtl } from './platform.config';
     // --- mfa агент (шинэ provider-оо зөвхөн энд нэмнэ) ---
     MfaService,
     AuthThrottleService,
+    // --- mail / нууц үг ---
+    { provide: MAIL_TRANSPORT, useFactory: createMailTransport },
+    MailService,
+    PasswordService,
   ],
-  exports: [AuthGuard, CompanyGuard, TokenService, MembershipService, AuditService],
+  exports: [AuthGuard, CompanyGuard, TokenService, MembershipService, AuditService, MailService],
 })
 export class PlatformModule {}

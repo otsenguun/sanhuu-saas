@@ -35,6 +35,10 @@ export interface AuthThrottleConfig {
   maxFailsPerIp: number;
   /** Нэг IP-ээс 1 цагт үүсгэх бүртгэл */
   maxRegistersPerIpPerHour: number;
+  /** Нууц үг сэргээх хүсэлт: нэг имэйлд 1 цагт */
+  maxResetPerEmailPerHour: number;
+  /** Нууц үг сэргээх хүсэлт: нэг IP-ээс 1 цагт */
+  maxResetPerIpPerHour: number;
 }
 
 /** Эерэг бүхэл тоо; 0 = хязгааргүй. Тохируулаагүй бол default, харин NODE_ENV=test үед хязгааргүй. */
@@ -54,6 +58,8 @@ export function authThrottleConfig(): AuthThrottleConfig {
     maxFailsPerEmail: limitEnv('AUTH_MAX_FAILS_PER_EMAIL', 10),
     maxFailsPerIp: limitEnv('AUTH_MAX_FAILS_PER_IP', 30),
     maxRegistersPerIpPerHour: limitEnv('AUTH_MAX_REGISTERS_PER_IP', 10),
+    maxResetPerEmailPerHour: limitEnv('AUTH_MAX_RESET_PER_EMAIL', 3),
+    maxResetPerIpPerHour: limitEnv('AUTH_MAX_RESET_PER_IP', 10),
   };
 }
 

@@ -8,6 +8,7 @@ import {
 import {
   AuditAction,
   type CompanyRole,
+  CompanyRoleLabel,
   type CompanySummary,
   type CreatedInvitation,
   type CreateInvitationInput,
@@ -20,6 +21,8 @@ import {
 import { and, asc, eq, gt, isNull, lte, sql } from 'drizzle-orm';
 import { DbService, type Tx } from '../../db/db.service';
 import { plans, subscriptions } from '../../db/schema/billing';
+import { MailService } from '../mail/mail.service';
+import { invitationEmail } from '../mail/mail.templates';
 import { companies, companyInvitations, companyUsers, users } from '../../db/schema/platform';
 import { AuditService } from '../audit/audit.service';
 import { normalizeEmail } from '../auth/auth.service';
@@ -35,6 +38,7 @@ export class MembersService {
   constructor(
     private readonly dbs: DbService,
     private readonly audit: AuditService,
+    private readonly mail: MailService,
   ) {}
 
   /** Багцын хэрэглэгчийн хязгаар; захиалгагүй эсвэл maxUsers = null → null */
@@ -114,7 +118,7 @@ export class MembersService {
     const token = generateInvitationToken();
     const expiresAt = new Date(Date.now() + INVITATION_TTL_DAYS * 24 * 60 * 60 * 1000);
 
-    return this.dbs.db.transaction(async (tx) => {
+    const created = await this.dbs.db.transaction(async (tx) => {
       // Race-ээс сэргийлж компанийн мөрийг түгжинэ
       await this.lockCompany(tx, companyId);
 
@@ -162,8 +166,20 @@ export class MembersService {
         })
         .returning();
       const [by] = await tx.select({ n: users.fullName }).from(users).where(eq(users.id, inviter.id));
-      return { invitation: this.toInvitationDto(inv, by?.n ?? ''), token, emailSent: false }; // TODO(mail агент): имэйл илгээх
+      const [co] = await tx.select({ n: companies.name }).from(companies).where(eq(companies.id, companyId));
+      return { invitation: this.toInvitationDto(inv, by?.n ?? ''), companyName: co?.n ?? '' };
     });
+    // Commit-ийн дараа имэйл илгээнэ (хугацаа хязгаартай, throw хийхгүй)
+    const emailSent = await this.mail.send(
+      invitationEmail(email, {
+        token,
+        companyName: created.companyName,
+        roleLabel: CompanyRoleLabel[input.role],
+        inviterName: created.invitation.invitedByName,
+        expiresAt,
+      }),
+    );
+    return { invitation: created.invitation, token, emailSent };
   }
 
   async revokeInvitation(companyId: string, id: string): Promise<void> {

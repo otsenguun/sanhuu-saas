@@ -62,7 +62,10 @@ function InviteDialog({ open, onClose }: { open: boolean; onClose: () => void })
       {created ? (
         <div className="space-y-3">
           <p className="text-sm text-slate-700">
-            <b>{created.invitation.email}</b> ({CompanyRoleLabel[created.invitation.role]}) хаягт урилга үүслээ. Имэйл автоматаар илгээгдэхгүй — линкийг өөрөө дамжуулна уу.
+            <b>{created.invitation.email}</b> ({CompanyRoleLabel[created.invitation.role]}) хаягт урилга үүслээ.{' '}
+            {created.emailSent
+              ? 'Урилгыг энэ имэйл хаяг руу илгээлээ. Хүсвэл доорх линкийг хуулж өөрөө ч дамжуулж болно.'
+              : 'Имэйл автоматаар илгээгдэхгүй — линкийг хуулж өөрөө дамжуулна уу.'}
           </p>
           <div className="flex gap-2">
             <Input readOnly value={link} onFocus={(e) => e.currentTarget.select()} aria-label="Урилгын линк" />

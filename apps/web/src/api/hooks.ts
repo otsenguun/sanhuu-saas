@@ -20,6 +20,9 @@ import type {
   CompanyRole,
   CreateInvitationInput,
   MfaCodeInput,
+  ForgotPasswordInput,
+  ResetPasswordInput,
+  ChangePasswordInput,
   MfaDisableInput,
   CreateAccountInput,
   CreateCashBankAccountInput,
@@ -820,4 +823,18 @@ export function useAcceptInvitation() {
 export function useAuditLog(q: AuditListQuery) {
   const { cid, enabled } = useTenant();
   return useQuery({ queryKey: qk.audit(cid, q), queryFn: () => api.listAuditLog(q), enabled, placeholderData: keepPreviousData });
+}
+
+/* ---------------- Нууц үг ---------------- */
+
+export function useForgotPassword() {
+  return useMutation({ mutationFn: (input: ForgotPasswordInput) => api.forgotPassword(input) });
+}
+
+export function useResetPassword() {
+  return useMutation({ mutationFn: (input: ResetPasswordInput) => api.resetPassword(input) });
+}
+
+export function useChangePassword() {
+  return useMutation({ mutationFn: (input: ChangePasswordInput) => api.changePassword(input) });
 }

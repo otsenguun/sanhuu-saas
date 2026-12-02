@@ -18,9 +18,15 @@ export const router = createBrowserRouter([
         lazy: () => import('@/pages/members/InvitePage').then((m) => ({ Component: m.InvitePage })),
       },
       {
+        // Нэвтэрсэн хэрэглэгч ч нээж чадна (имэйлийн линк)
+        path: '/reset-password',
+        lazy: () => import('@/pages/auth/ResetPasswordPage').then((m) => ({ Component: m.ResetPasswordPage })),
+      },
+      {
         element: <PublicOnly />,
         children: [
           { path: '/login', lazy: () => import('@/pages/auth/LoginPage').then((m) => ({ Component: m.LoginPage })) },
+          { path: '/forgot-password', lazy: () => import('@/pages/auth/ForgotPasswordPage').then((m) => ({ Component: m.ForgotPasswordPage })) },
           { path: '/register', lazy: () => import('@/pages/auth/RegisterPage').then((m) => ({ Component: m.RegisterPage })) },
         ],
       },

@@ -1,5 +1,6 @@
 import type { AuditEntry, CreatedInvitation, MembersOverview, Paginated } from '@sanhuu/shared';
 import { randomUUID } from 'node:crypto';
+import { MailService } from '../../src/platform/mail/mail.service';
 import { Pool } from 'pg';
 import {
   addMember,
@@ -35,6 +36,10 @@ describe('members / invitations / audit (e2e)', () => {
       const res = await invite(guest.email.toUpperCase()).expect(201);
       const body = res.body as CreatedInvitation;
       expect(body.token).toHaveLength(43);
+      expect(body.emailSent).toBe(true);
+      const sent = ctx.app.get(MailService).testOutbox.filter((m) => m.to === guest.email);
+      expect(sent).toHaveLength(1);
+      expect(sent[0].text).toContain(`/invite/${body.token}`);
       expect(body.invitation.email).toBe(guest.email);
 
       const ov = (await api(ctx, owner, companyId).get('/members').expect(200)).body as MembersOverview;

@@ -107,3 +107,47 @@ describe('mock members & invitations', () => {
     expect((await api.listMembers()).invitations).toHaveLength(0);
   });
 });
+
+describe('mock password flows', () => {
+  const origInfo = console.info;
+  const grabToken = async (api: ReturnType<typeof createMockApi>, email: string) => {
+    let msg = '';
+    console.info = (m: string) => {
+      msg = String(m);
+    };
+    await api.forgotPassword({ email });
+    console.info = origInfo;
+    return /token=(.+)$/.exec(msg)?.[1];
+  };
+
+  it('forgot is neutral for unknown emails; reset is single use', async () => {
+    tokenStore.set(null);
+    const api = createMockApi({ latency: [0, 0], persist: false });
+    expect(await grabToken(api, 'nobody@example.com')).toBeUndefined();
+    const token = await grabToken(api, DEMO_USER.email);
+    expect(token).toBeTruthy();
+    await api.resetPassword({ token: token!, password: 'brandnew123' });
+    expect(await status(api.resetPassword({ token: token!, password: 'another123' }))).toBe(400);
+    expect(await status(api.login({ email: DEMO_USER.email, password: DEMO_USER.password }))).toBe(401);
+    await api.login({ email: DEMO_USER.email, password: 'brandnew123' });
+  });
+
+  it('reset rejects expired and superseded tokens', async () => {
+    tokenStore.set(null);
+    let now = new Date('2026-01-01T00:00:00Z');
+    const api = createMockApi({ latency: [0, 0], persist: false, now: () => now });
+    const t1 = await grabToken(api, DEMO_USER.email);
+    const t2 = await grabToken(api, DEMO_USER.email);
+    expect(await status(api.resetPassword({ token: t1!, password: 'brandnew123' }))).toBe(400);
+    now = new Date(now.getTime() + 61 * 60_000);
+    expect(await status(api.resetPassword({ token: t2!, password: 'brandnew123' }))).toBe(400);
+  });
+
+  it('change checks current password', async () => {
+    const { api } = await setup();
+    expect(await status(api.changePassword({ currentPassword: 'wrong-one', newPassword: 'brandnew123' }))).toBe(400);
+    await api.changePassword({ currentPassword: DEMO_USER.password, newPassword: 'brandnew123' });
+    await api.logout();
+    await api.login({ email: DEMO_USER.email, password: 'brandnew123' });
+  });
+});

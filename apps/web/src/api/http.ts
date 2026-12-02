@@ -131,6 +131,9 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
     enableMfa: (input) => request('POST', '/auth/mfa/enable', { body: input, retryOn401: false }),
     disableMfa: (input) => request('POST', '/auth/mfa/disable', { body: input, retryOn401: false }),
     regenerateRecoveryCodes: (input) => request('POST', '/auth/mfa/recovery-codes', { body: input, retryOn401: false }),
+    forgotPassword: (input) => request('POST', '/auth/password/forgot', { body: input, retryOn401: false }),
+    resetPassword: (input) => request('POST', '/auth/password/reset', { body: input, retryOn401: false }),
+    changePassword: (input) => request('POST', '/auth/password/change', { body: input, retryOn401: false }),
     refresh: () => refreshOnce(),
     async logout() {
       try {

@@ -13,6 +13,7 @@ import { Badge, Button, Card, ErrorAlert, Field, InfoAlert, Input, Modal, PageHe
 import { useToast } from '@/components/toast-context';
 import { formatDateTime } from '@/lib/dates';
 import { isPlausibleMfaCode } from '@/lib/login-mfa';
+import { ChangePasswordCard } from './ChangePasswordCard';
 
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -290,6 +291,7 @@ export function SecurityPage() {
           </Card>
         )
       )}
+      <ChangePasswordCard />
       <SetupDialog open={dialog === 'setup'} onClose={close} />
       <DisableDialog open={dialog === 'disable'} onClose={close} />
       <RegenerateDialog open={dialog === 'regen'} onClose={close} />

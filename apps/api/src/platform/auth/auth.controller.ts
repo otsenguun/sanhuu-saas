@@ -1,5 +1,8 @@
 import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common';
 import {
+  ChangePasswordInput,
+  ForgotPasswordInput,
+  ResetPasswordInput,
   LoginInput,
   MfaLoginInput,
   type LoginResponse,
@@ -12,6 +15,7 @@ import type { CookieOptions, Request, Response } from 'express';
 import { AuditService } from '../audit/audit.service';
 import { ZodPipe } from '../../common/zod.pipe';
 import { isProduction } from '../platform.config';
+import { PasswordService } from './password.service';
 import { AuthService, type AuthResult } from './auth.service';
 import { Authenticated, CurrentUser, type AuthUser } from './tenant';
 
@@ -37,7 +41,10 @@ function readRefreshCookie(req: Request): string | undefined {
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly password: PasswordService,
+  ) {}
 
   @Post('register')
   async register(
@@ -86,6 +93,29 @@ export class AuthController {
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<void> {
     await this.auth.logout(readRefreshCookie(req));
     res.clearCookie(REFRESH_COOKIE, cookieBaseOptions());
+  }
+
+  @Post('password/forgot')
+  @HttpCode(204)
+  async forgotPassword(@Body(new ZodPipe(ForgotPasswordInput)) body: ForgotPasswordInput, @Req() req: Request): Promise<void> {
+    await this.password.forgot(body, AuditService.requestInfo(req));
+  }
+
+  @Post('password/reset')
+  @HttpCode(204)
+  async resetPassword(@Body(new ZodPipe(ResetPasswordInput)) body: ResetPasswordInput, @Req() req: Request): Promise<void> {
+    await this.password.reset(body, AuditService.requestInfo(req));
+  }
+
+  @Post('password/change')
+  @Authenticated()
+  @HttpCode(204)
+  async changePassword(
+    @Body(new ZodPipe(ChangePasswordInput)) body: ChangePasswordInput,
+    @CurrentUser() user: AuthUser,
+    @Req() req: Request,
+  ): Promise<void> {
+    await this.password.change(user.id, body, readRefreshCookie(req), AuditService.requestInfo(req));
   }
 
   @Get('me')

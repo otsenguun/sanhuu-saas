@@ -70,6 +70,29 @@ export class AuthThrottleService {
       );
   }
 
+  /** Нууц үг сэргээх хүсэлтийг бусад бүхнээс ӨМНӨ шалгана (`auth.password_reset_requested` мөрүүдийг тоолно) */
+  async assertResetAllowed(email: string, ip: string | null): Promise<void> {
+    const cfg = authThrottleConfig();
+    if (Number.isFinite(cfg.maxResetPerEmailPerHour)) {
+      const wait = await this.waitMinutes(
+        AuditAction.passwordResetRequested,
+        sql`${auditLog.meta}->>'email' = ${email}`,
+        60,
+        cfg.maxResetPerEmailPerHour,
+      );
+      if (wait !== null) this.reject('reset-email', wait, 'Энэ имэйлд олон удаа сэргээх хүсэлт илгээгдлээ.');
+    }
+    if (ip && Number.isFinite(cfg.maxResetPerIpPerHour)) {
+      const wait = await this.waitMinutes(
+        AuditAction.passwordResetRequested,
+        eq(auditLog.ip, ip),
+        60,
+        cfg.maxResetPerIpPerHour,
+      );
+      if (wait !== null) this.reject('reset-ip', wait, 'Таны сүлжээнээс олон удаа сэргээх хүсэлт илгээгдлээ.');
+    }
+  }
+
   /** Хязгаарт хүрсэн бол дахин оролдох хүртэлх минут (>= 1), үгүй бол null */
   private async waitMinutes(
     action: string,

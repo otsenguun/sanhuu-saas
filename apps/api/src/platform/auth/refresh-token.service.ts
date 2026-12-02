@@ -1,6 +1,6 @@
 import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
-import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, isNull, ne, sql } from 'drizzle-orm';
 import { DbService, type Tx } from '../../db/db.service';
 import { refreshTokens } from '../../db/schema/platform';
 import { refreshTtlDays } from '../platform.config';
@@ -80,11 +80,18 @@ export class RefreshTokenService {
       .where(and(eq(refreshTokens.tokenHash, hashRefreshToken(token)), isNull(refreshTokens.revokedAt)));
   }
 
-  async revokeAllForUser(userId: string): Promise<void> {
+  /** keepToken өгвөл тухайн (cookie-ийн) токеныг үлдээж бусдыг revoke хийнэ */
+  async revokeAllForUser(userId: string, keepToken?: string): Promise<void> {
     await this.dbs.db
       .update(refreshTokens)
       .set({ revokedAt: sql`now()` })
-      .where(and(eq(refreshTokens.userId, userId), isNull(refreshTokens.revokedAt)));
+      .where(
+        and(
+          eq(refreshTokens.userId, userId),
+          isNull(refreshTokens.revokedAt),
+          keepToken ? ne(refreshTokens.tokenHash, hashRefreshToken(keepToken)) : undefined,
+        ),
+      );
   }
 }
 
