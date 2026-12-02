@@ -36,7 +36,7 @@ export const entryStatus = ledger.enum('entry_status', ['draft', 'posted', 'reve
  * opening — эхний үлдэгдэл (statements модуль; компанид идэвхтэй нь нэг л ширхэг);
  * invoicing — борлуулалт/худалдан авалтын нэхэмжлэхээс (invoicing модуль)
  */
-export const entrySource = ledger.enum('entry_source', ['manual', 'treasury', 'opening', 'invoicing', 'inventory']);
+export const entrySource = ledger.enum('entry_source', ['manual', 'treasury', 'opening', 'invoicing', 'inventory', 'fixed_assets']);
 
 const money = (name: string) => numeric(name, { precision: 19, scale: 2 });
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();

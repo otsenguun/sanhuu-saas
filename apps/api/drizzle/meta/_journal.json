@@ -71,6 +71,13 @@
       "when": 1796234218607,
       "tag": "0009_invoice_inventory",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796235040349,
+      "tag": "0010_fixed_assets",
+      "breakpoints": true
     }
   ]
 }
