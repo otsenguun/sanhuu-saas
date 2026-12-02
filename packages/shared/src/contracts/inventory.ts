@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { isoDate, moneyString, uuid } from './common';
-import { SettingsAccount } from './invoicing';
+import { InvoiceKind, SettingsAccount } from './invoicing';
 
 /**
  * Бараа материал (Inventory) — эзэмшигч: inventory агентууд. Бүх endpoint: Bearer + X-Company-Id.
@@ -56,6 +56,7 @@ import { SettingsAccount } from './invoicing';
  *      Нийт дүн 0 бол бичилт үүсгэхгүй.
  * Цуцлах (cancel) — тухайн баримтын хөдөлгөөнөөс ХОЙШ (бараа × агуулахад) өөр хөдөлгөөн байвал 409 ("сүүлийн баримтыг
  *   эхэлж цуцална уу"). Үгүй бол урвуу хөдөлгөөн (ижил өртгөөр, FIFO давхаргыг сэргээнэ) + журналын сторно, өгсөн огноонд.
+ * Нэхэмжлэхээс үүссэн баримт (sourceInvoice != null): PUT/DELETE/post/cancel → 409 — нэхэмжлэхийг цуцлахад хамт цуцлагдана.
  *
  * Тайлан
  *   GET /api/inventory/reports/balance?date&warehouseId&itemId&search  -> StockBalanceReport (огноо хүртэлх үлдэгдэл)
@@ -290,6 +291,8 @@ export const InventoryDocumentSummary = z.object({
   /** Мөрүүдийн дүнгийн нийлбэр (draft-д receipt-ээс бусад нь null) */
   totalAmount: moneyString.nullable(),
   lineCount: z.number().int(),
+  /** Нэхэмжлэхээс автоматаар үүссэн бол — засах/устгах/батлах/цуцлахыг inventory-оос хориглоно (409), нэхэмжлэхээр удирдана */
+  sourceInvoice: z.object({ id: uuid, kind: InvoiceKind, number: z.string().nullable() }).nullable(),
 });
 export type InventoryDocumentSummary = z.infer<typeof InventoryDocumentSummary>;
 

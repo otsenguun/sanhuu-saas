@@ -55,7 +55,8 @@ describe('mock ebarimt API', () => {
       partnerId: customer.id,
       date: '2026-03-10',
       dueDate: '2026-04-10',
-      lines: [{ description: 'Бараа', accountId: revenueId, quantity: '2', unitPrice, vatTreatment: 'standard' }],
+      warehouseId: null,
+      lines: [{ description: 'Бараа', accountId: revenueId, quantity: '2', unitPrice, vatTreatment: 'standard', itemId: null }],
     });
 
   beforeEach(async () => {

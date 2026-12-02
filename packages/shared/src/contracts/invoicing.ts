@@ -27,6 +27,18 @@ import { isoDate, moneyString, uuid } from './common';
  *   POST   /api/invoicing/{kind}/:id/cancel  CancelInvoiceInput -> Invoice
  *          Өгсөн огноонд сторно; хүчинтэй төлбөрийн тулгалттай бол 409.
  *
+ * Бараа материалтай холбох (Iteration 7b) — мөрөнд itemId байвал (нэхэмжлэхийн warehouseId заавал):
+ *   Батлах үед нэг transaction-д бараа материалын баримт үүсгэж батална (inventory.documents.source_invoice_id):
+ *   sales:    Зарлагын баримт (issue) — нэхэмжлэхийн огноо, агуулахаас, тоо = мөрийн тоо. Өртгийн бичилт ТУСДАА
+ *             (source='inventory'): Дт inventory settings.cogsAccount / Кт барааны бараа материалын данс.
+ *             Үлдэгдэл хүрэлцэхгүй / өмнөх огноо → 409 (нэхэмжлэх батлагдахгүй).
+ *   purchase: Мөрийн Дт данс = барааны бараа материалын данс (item.inventoryAccount ?? inventory settings) — оролтын
+ *             accountId-г үл тооно. Орлогын баримт (receipt) өөрийн журналгүй (нэхэмжлэхийн бичилт хангана);
+ *             мөрийн өртгийн дүн = тухайн мөрийн Дт дүн (цэвэр дүн, НӨАТ хасагдахгүй бол + НӨАТ),
+ *             нэгж өртөг = дүн / тоо (6 орон) — бараа материалын дүн журналтай яг тэнцүү.
+ *   Цуцлах: холбогдсон бараа материалын баримтыг эхэлж цуцална (ижил огноо); дараагийн хөдөлгөөн байвал 409.
+ *   Барааны мөрийн тоо хэмжээ 4 хүртэл орон, > 0. Нэг мөр = нэг бараа (ижил бараа олон мөрөнд байж болно).
+ *
  * Дүнгийн тооцоо (мөр бүрт): цэвэр = round(тоо × нэгжийн үнэ, 2); НӨАТ = round(цэвэр × хувь / 100, 2) —
  * ROUND_HALF_UP, мөр бүрт тусад нь; толгойн дүн = мөрүүдийн нийлбэр. Нэгжийн үнэ НӨАТ-гүй.
  * Хувь: огноонд хүчинтэй VAT мөр (standard), zero/exempt/none → 0. НӨАТ төлөгч биш компани: зөвхөн none.
@@ -150,6 +162,8 @@ export const InvoiceLineInput = z.object({
   /** НӨАТ-гүй нэгжийн үнэ */
   unitPrice: positiveMoney,
   vatTreatment: VatTreatment,
+  /** Бараа материал (заавал биш). Байвал нэхэмжлэхийн warehouseId заавал. purchase-д accountId-г үл тооно. */
+  itemId: uuid.nullable().default(null),
 });
 export type InvoiceLineInput = z.infer<typeof InvoiceLineInput>;
 
@@ -160,17 +174,27 @@ const invoiceFields = {
   dueDate: isoDate.nullable().optional(),
   reference: z.string().trim().max(100).nullable().optional(),
   description: z.string().trim().max(500).nullable().optional(),
+  /** Бараатай мөр байвал заавал (бараа гарах/орох агуулах) */
+  warehouseId: uuid.nullable().default(null),
   lines: z.array(InvoiceLineInput).min(1, 'Нэхэмжлэх хамгийн багадаа 1 мөртэй').max(200),
 };
 
-export const SalesInvoiceInput = z.object(invoiceFields);
+const requireWarehouseForItems = (d: { warehouseId: string | null; lines: { itemId: string | null }[] }, ctx: z.RefinementCtx) => {
+  if (!d.warehouseId && d.lines.some((l) => l.itemId)) {
+    ctx.addIssue({ code: 'custom', path: ['warehouseId'], message: 'Бараатай мөр байгаа тул агуулах сонгоно уу' });
+  }
+};
+
+export const SalesInvoiceInput = z.object(invoiceFields).superRefine(requireWarehouseForItems);
 export type SalesInvoiceInput = z.infer<typeof SalesInvoiceInput>;
 
-export const PurchaseInvoiceInput = z.object({
-  ...invoiceFields,
-  /** Нийлүүлэгчийн нэхэмжлэхийн дугаар */
-  supplierInvoiceNumber: z.string().trim().max(100).nullable().optional(),
-});
+export const PurchaseInvoiceInput = z
+  .object({
+    ...invoiceFields,
+    /** Нийлүүлэгчийн нэхэмжлэхийн дугаар */
+    supplierInvoiceNumber: z.string().trim().max(100).nullable().optional(),
+  })
+  .superRefine(requireWarehouseForItems);
 export type PurchaseInvoiceInput = z.infer<typeof PurchaseInvoiceInput>;
 
 export const InvoiceLine = z.object({
@@ -188,6 +212,8 @@ export const InvoiceLine = z.object({
   netAmount: moneyString,
   vatAmount: moneyString,
   totalAmount: moneyString,
+  /** Бараа материалтай мөр бол */
+  item: z.object({ id: uuid, code: z.string(), name: z.string(), unit: z.string() }).nullable(),
 });
 export type InvoiceLine = z.infer<typeof InvoiceLine>;
 
@@ -251,6 +277,9 @@ export const Invoice = InvoiceSummary.extend({
   cancelReason: z.string().nullable(),
   postedAt: z.string().nullable(),
   allocations: z.array(PaymentAllocation),
+  warehouse: z.object({ id: uuid, code: z.string(), name: z.string() }).nullable(),
+  /** Батлахад үүссэн бараа материалын баримт (бараатай мөр байвал) */
+  inventoryDocument: z.object({ id: uuid, number: z.string().nullable(), status: z.enum(['draft', 'posted', 'cancelled']) }).nullable(),
 });
 export type Invoice = z.infer<typeof Invoice>;
 

@@ -24,6 +24,7 @@ const draft = (patch: Partial<InvoiceDraft> = {}): InvoiceDraft => ({
   reference: '',
   supplierInvoiceNumber: '',
   description: '',
+  warehouseId: '',
   lines: [emptyInvoiceLine({ description: 'Бараа', accountId: UUID_A, quantity: '2', unitPrice: '1000' })],
   ...patch,
 });
@@ -69,5 +70,25 @@ describe('invoice form helpers', () => {
     const input = toInvoiceInput('purchase', draft({ supplierInvoiceNumber: ' S-1 ', dueDate: '2026-04-01' }));
     expect(input).toMatchObject({ partnerId: UUID_P, dueDate: '2026-04-01', supplierInvoiceNumber: 'S-1' });
     expect(input.lines[0]).toMatchObject({ quantity: '2', unitPrice: '1000.00', vatTreatment: 'standard' });
+  });
+
+  it('requires a warehouse when a line has an item and maps itemId/warehouseId', () => {
+    const UUID_I = '44444444-4444-4444-8444-444444444444';
+    const UUID_W = '55555555-5555-4555-8555-555555555555';
+    const withItem = draft({ lines: [emptyInvoiceLine({ description: 'Дэвтэр', itemId: UUID_I, accountId: UUID_A, quantity: '1.5', unitPrice: '10' })] });
+    expect(validateInvoiceDraft(withItem, 'sales', accounts, true).warehouseId).toBeTruthy();
+    const ok = { ...withItem, warehouseId: UUID_W };
+    expect(validateInvoiceDraft(ok, 'sales', accounts, true).warehouseId).toBeUndefined();
+    const input = toInvoiceInput('sales', ok);
+    expect(input.warehouseId).toBe(UUID_W);
+    expect(input.lines[0].itemId).toBe(UUID_I);
+    expect(input.lines[0].quantity).toBe('1.5');
+    // Бараагүй нэхэмжлэхэд агуулах null
+    expect(toInvoiceInput('sales', { ...draft(), warehouseId: UUID_W }).warehouseId).toBeNull();
+    expect(toInvoiceInput('sales', draft()).lines[0].itemId).toBeNull();
+    // Худалдан авалтын бараатай мөрөнд данс шаардахгүй, fallback илгээнэ
+    const pur = draft({ warehouseId: UUID_W, lines: [emptyInvoiceLine({ description: 'Дэвтэр', itemId: UUID_I, unitPrice: '10' })] });
+    expect(validateInvoiceDraft(pur, 'purchase', accounts, true).line).toEqual({});
+    expect(toInvoiceInput('purchase', pur, accounts[1].id).lines[0].accountId).toBe(accounts[1].id);
   });
 });

@@ -132,7 +132,9 @@ export function InventoryDocumentsPage() {
                 {items.map((d) => (
                   <tr key={d.id} onClick={() => navigate(`/inventory/documents/${d.id}`)} className={cn('cursor-pointer hover:bg-blue-50/50', d.status === 'cancelled' && 'text-slate-400')}>
                     <td className="px-3 py-1.5 whitespace-nowrap tabular-nums">{formatDate(d.date)}</td>
-                    <td className="px-3 py-1.5 font-mono text-xs whitespace-nowrap">{d.number ?? <span className="font-sans text-slate-400 italic">ноорог</span>}</td>
+                    <td className="px-3 py-1.5 font-mono text-xs whitespace-nowrap">{d.number ?? <span className="font-sans text-slate-400 italic">ноорог</span>}
+                      {d.sourceInvoice && <div className="font-sans text-[11px] text-slate-500">Нэхэмжлэх: {d.sourceInvoice.number ?? '—'}</div>}
+                    </td>
                     <td className="px-3 py-1.5">
                       <InvTypeBadge type={d.type} />
                     </td>

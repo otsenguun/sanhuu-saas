@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useBlocker, useNavigate, useParams } from 'react-router';
-import { ArrowLeft, Plus, Save, Send, Trash } from 'lucide-react';
+import { ArrowLeft, Plus, Save, Send, Trash, X } from 'lucide-react';
 import {
   InvoiceKindLabel,
   VatTreatment,
@@ -10,11 +10,15 @@ import {
   type Invoice,
   type InvoiceKind,
   type InvoicingSettings,
+  type Item,
+  type Warehouse,
 } from '@sanhuu/shared';
-import { useAccounts, useCurrentCompany, useInvoice, useInvoicingSettings, usePeriods, usePostInvoice, useSaveInvoice, useTaxRates } from '@/api/hooks';
+import { useAccounts, useCurrentCompany, useInvoice, useInventorySettings, useInvoicingSettings, useItems, usePeriods, useWarehouses, usePostInvoice, useSaveInvoice, useTaxRates } from '@/api/hooks';
 import { errorMessage } from '@/api/errors';
 import { AccountPicker } from '@/components/AccountPicker';
 import { Amount } from '@/components/ledger';
+import { ItemPicker, WarehouseSelect } from '@/components/inventory';
+import { formatQty } from '@/lib/inventory';
 import { invoiceListPath, invoicePath } from '@/lib/invoicing';
 import { MoneyInput } from '@/components/MoneyInput';
 import { PartnerPicker } from '@/components/PartnerPicker';
@@ -47,6 +51,9 @@ function InvoiceFormPage({ kind }: { kind: InvoiceKind }) {
   const settingsQ = useInvoicingSettings();
   const ratesQ = useTaxRates();
   const { company } = useCurrentCompany();
+  const itemsQ = useItems({ pageSize: 200 });
+  const whQ = useWarehouses();
+  const invSettingsQ = useInventorySettings();
 
   const loading = accountsQ.isLoading || settingsQ.isLoading || ratesQ.isLoading || (id && invQ.isLoading);
   if (loading) return <PageLoader />;
@@ -86,6 +93,9 @@ function InvoiceFormPage({ kind }: { kind: InvoiceKind }) {
       isVatPayer={isVatPayer}
       rates={ratesQ.data ?? []}
       listPath={list}
+      items={itemsQ.data?.items ?? []}
+      warehouses={whQ.data ?? []}
+      defaultWarehouseId={invSettingsQ.data?.defaultWarehouseId ?? ''}
     />
   );
 }
@@ -99,6 +109,9 @@ function InvoiceForm({
   isVatPayer,
   rates,
   listPath,
+  items,
+  warehouses,
+  defaultWarehouseId,
 }: {
   kind: InvoiceKind;
   invoice: Invoice | null;
@@ -108,6 +121,9 @@ function InvoiceForm({
   isVatPayer: boolean;
   rates: import('@sanhuu/shared').TaxRate[];
   listPath: string;
+  items: Item[];
+  warehouses: Warehouse[];
+  defaultWarehouseId: string;
 }) {
   const navigate = useNavigate();
   const toast = useToast();
@@ -124,6 +140,28 @@ function InvoiceForm({
   const set = (patch: Partial<InvoiceDraft>) => setDraft((d) => ({ ...d, ...patch }));
   const setLine = (key: string, patch: Partial<InvoiceDraftLine>) =>
     setDraft((d) => ({ ...d, lines: d.lines.map((l) => (l.key === key ? { ...l, ...patch } : l)) }));
+
+  const usedItemIds = new Set(draft.lines.map((l) => l.itemId));
+  const pickableItems = useMemo(() => items.filter((i) => i.isActive || usedItemIds.has(i.id)), [items, draft.lines]); // eslint-disable-line react-hooks/exhaustive-deps
+  const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
+  const hasItem = draft.lines.some((l) => l.itemId);
+  const pickItem = (key: string, itemId: string) => {
+    const it = itemById.get(itemId);
+    setDraft((d) => ({
+      ...d,
+      warehouseId: d.warehouseId || defaultWarehouseId,
+      lines: d.lines.map((l) => {
+        if (l.key !== key) return l;
+        if (!it) return { ...l, itemId: '' };
+        return {
+          ...l,
+          itemId,
+          description: l.description.trim() ? l.description : it.name,
+          unitPrice: sales && !l.unitPrice.trim() && it.salesPrice ? it.salesPrice : l.unitPrice,
+        };
+      }),
+    }));
+  };
 
   const accountOptions = useMemo(() => invoiceAccountOptions(accounts, kind), [accounts, kind]);
   const standardRate = isValidIsoDate(draft.date) ? vatRateOn(rates, draft.date) : null;
@@ -157,7 +195,7 @@ function InvoiceForm({
     }
     let input;
     try {
-      input = toInvoiceInput(kind, draft);
+      input = toInvoiceInput(kind, draft, settings.defaultExpenseAccount?.id ?? accountOptions[0]?.id ?? '');
     } catch (e) {
       const issues = (e as { issues?: { message: string }[] }).issues;
       setSubmitError(issues ? [...new Set(issues.map((i) => i.message))].join('\n') : e);
@@ -259,6 +297,11 @@ function InvoiceForm({
               />
             </Field>
           )}
+          {hasItem && (
+            <Field label="Агуулах" htmlFor="inv-wh" required error={showErrors ? errors.warehouseId : undefined}>
+              <WarehouseSelect id="inv-wh" warehouses={warehouses} value={draft.warehouseId} invalid={showErrors && !!errors.warehouseId} onChange={(warehouseId) => set({ warehouseId })} />
+            </Field>
+          )}
           <Field label="Лавлагаа" htmlFor="inv-ref">
             <Input id="inv-ref" value={draft.reference} maxLength={100} onChange={(e) => set({ reference: e.target.value })} />
           </Field>
@@ -268,10 +311,11 @@ function InvoiceForm({
         </div>
 
         <div className="mt-5 overflow-x-auto">
-          <table className="w-full min-w-[56rem] text-sm">
+          <table className="w-full min-w-[68rem] text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-left text-xs font-medium text-slate-500">
                 <th className="w-8 py-2 pr-1">№</th>
+                <th className="w-52 px-1 py-2">Бараа материал</th>
                 <th className="px-1 py-2">Бараа, үйлчилгээний тайлбар</th>
                 <th className="w-56 px-1 py-2">{sales ? 'Орлогын данс' : 'Зардал / хөрөнгийн данс'}</th>
                 <th className="w-20 px-1 py-2 text-right">Тоо</th>
@@ -290,6 +334,21 @@ function InvoiceForm({
                   <tr key={l.key} className="border-b border-slate-100 align-top">
                     <td className="py-2 pr-1 text-xs text-slate-400">{i + 1}</td>
                     <td className="px-1 py-1.5">
+                      <div className="flex items-center gap-1">
+                        <ItemPicker items={pickableItems} value={l.itemId} placeholder="Бараа (заавал биш)" className="min-w-0 flex-1" onChange={(itemId) => pickItem(l.key, itemId)} />
+                        {l.itemId && (
+                          <button type="button" aria-label="Бараа арилгах" onClick={() => pickItem(l.key, '')} className="rounded p-1 text-slate-400 hover:text-slate-700">
+                            <X className="size-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      {sales && l.itemId && itemById.get(l.itemId) && (
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          Үлдэгдэл: {formatQty(itemById.get(l.itemId)!.quantityOnHand)} {itemById.get(l.itemId)!.unit}
+                        </p>
+                      )}
+                    </td>
+                    <td className="px-1 py-1.5">
                       <Input
                         value={l.description}
                         maxLength={500}
@@ -300,6 +359,9 @@ function InvoiceForm({
                       />
                     </td>
                     <td className="px-1 py-1.5">
+                      {!sales && l.itemId ? (
+                        <p className="px-1 py-2 text-xs text-slate-500">Бараа материалын данс</p>
+                      ) : (
                       <AccountPicker
                         options={accountOptions}
                         allAccounts={accounts}
@@ -309,6 +371,7 @@ function InvoiceForm({
                         className="h-9"
                         onChange={(accountId) => setLine(l.key, { accountId })}
                       />
+                      )}
                       {lineErr(l.key, 'accountId') && <p className="mt-0.5 text-xs text-red-600">{lineErr(l.key, 'accountId')}</p>}
                     </td>
                     <td className="px-1 py-1.5">

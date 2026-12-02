@@ -14,6 +14,7 @@ import {
   accounts,
   inventoryDocumentLines,
   inventoryDocuments,
+  invoices,
   items,
   partners,
   warehouses,
@@ -22,6 +23,7 @@ import { assertDate } from '../../ledger/ledger.common';
 import { d, fmtMoney, fmtQty, fmtUnitCost, receiptAmount } from '../domain/costing';
 
 type DocRow = typeof inventoryDocuments.$inferSelect;
+export const SOURCE_INVOICE_MSG = 'Нэхэмжлэхээс үүссэн баримт — нэхэмжлэхээр цуцална';
 const toWh = alias(warehouses, 'to_wh');
 
 @Injectable()
@@ -135,6 +137,7 @@ export class InventoryDocumentsService {
     assertDate(input.date);
     return this.dbs.withTenant(companyId, async (tx) => {
       const doc = await this.lock(tx, companyId, id);
+      if (doc.sourceInvoiceId) throw new ConflictException(SOURCE_INVOICE_MSG);
       if (doc.status !== 'draft') throw new ConflictException('Зөвхөн ноорог баримтыг засах боломжтой');
       if (doc.type !== input.type) throw new BadRequestException('Баримтын төрлийг өөрчлөх боломжгүй');
       await this.validateInput(tx, companyId, input);
@@ -153,11 +156,46 @@ export class InventoryDocumentsService {
   remove(companyId: string, id: string): Promise<void> {
     return this.dbs.withTenant(companyId, async (tx) => {
       const doc = await this.lock(tx, companyId, id);
+      if (doc.sourceInvoiceId) throw new ConflictException(SOURCE_INVOICE_MSG);
       if (doc.status !== 'draft') {
         throw new ConflictException('Батлагдсан баримтыг устгах боломжгүй — цуцлах үйлдлийг ашиглана уу');
       }
       await tx.delete(inventoryDocuments).where(and(eq(inventoryDocuments.companyId, companyId), eq(inventoryDocuments.id, id)));
     });
+  }
+
+  /** ДОТООД (нэхэмжлэх): нэхэмжлэхээс үүсэх ноорог баримт. Мөрийн өртөг/дүнг батлахад posting бөглөнө. */
+  async createFromInvoice(
+    tx: Tx,
+    companyId: string,
+    userId: string,
+    input: {
+      type: 'receipt' | 'issue';
+      date: string;
+      warehouseId: string;
+      partnerId: string;
+      counterAccountId: string | null;
+      description: string;
+      sourceInvoiceId: string;
+      lines: { itemId: string; quantity: string; description: string | null }[];
+    },
+  ): Promise<string> {
+    const { lines, ...h } = input;
+    const [row] = await tx
+      .insert(inventoryDocuments)
+      .values({ companyId, ...h, status: 'draft', createdBy: userId })
+      .returning({ id: inventoryDocuments.id });
+    await tx.insert(inventoryDocumentLines).values(
+      lines.map((l, i) => ({
+        companyId,
+        documentId: row.id,
+        lineNo: i + 1,
+        itemId: l.itemId,
+        quantity: fmtQty(l.quantity),
+        description: l.description?.trim() || null,
+      })),
+    );
+    return row.id;
   }
 
   // ---------------------------------------------------------------- shared helpers (posting ашиглана)
@@ -264,13 +302,23 @@ export class InventoryDocumentsService {
         toWh: { id: toWh.id, code: toWh.code, name: toWh.name },
         partnerName: partners.name,
         counter: { id: counterAcc.id, code: counterAcc.code, name: counterAcc.name },
+        srcId: invoices.id,
+        srcKind: invoices.kind,
+        srcNumber: invoices.number,
       })
       .from(inventoryDocuments)
       .innerJoin(warehouses, and(eq(warehouses.companyId, companyId), eq(warehouses.id, inventoryDocuments.warehouseId)))
       .leftJoin(toWh, and(eq(toWh.companyId, companyId), eq(toWh.id, inventoryDocuments.toWarehouseId)))
       .leftJoin(partners, and(eq(partners.companyId, companyId), eq(partners.id, inventoryDocuments.partnerId)))
       .leftJoin(counterAcc, and(eq(counterAcc.companyId, companyId), eq(counterAcc.id, inventoryDocuments.counterAccountId)))
-      .where(and(eq(inventoryDocuments.companyId, companyId), inArray(inventoryDocuments.id, ids))) as Promise<HeaderRow[]>;
+      .leftJoin(invoices, and(eq(invoices.companyId, companyId), eq(invoices.id, inventoryDocuments.sourceInvoiceId)))
+      .where(and(eq(inventoryDocuments.companyId, companyId), inArray(inventoryDocuments.id, ids)))
+      .then((rows) =>
+        rows.map(({ srcId, srcKind, srcNumber, ...r }) => ({
+          ...r,
+          srcInvoice: srcId && srcKind ? { id: srcId, kind: srcKind, number: srcNumber } : null,
+        })),
+      ) as Promise<HeaderRow[]>;
   }
 
   private async lineAggregates(tx: Tx, companyId: string, ids: string[]) {
@@ -296,6 +344,7 @@ interface HeaderRow {
   toWh: { id: string; code: string; name: string } | null;
   partnerName: string | null;
   counter: { id: string; code: string; name: string } | null;
+  srcInvoice: { id: string; kind: 'sales' | 'purchase'; number: string | null } | null;
 }
 
 function toSummary(h: HeaderRow, agg: { count: number; total: string | null } | undefined): InventoryDocumentSummary {
@@ -311,6 +360,7 @@ function toSummary(h: HeaderRow, agg: { count: number; total: string | null } | 
     description: h.doc.description,
     totalAmount: agg?.total ?? null,
     lineCount: agg?.count ?? 0,
+    sourceInvoice: h.srcInvoice,
   };
 }
 

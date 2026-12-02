@@ -43,6 +43,6 @@ import { InventorySettingsService } from './settings/inventory-settings.service'
     InventoryDocumentsService,
     InventoryPostingService,
   ],
-  exports: [InventorySettingsService, InventoryDocumentsService],
+  exports: [InventorySettingsService, InventoryDocumentsService, InventoryPostingService],
 })
 export class InventoryModule {}

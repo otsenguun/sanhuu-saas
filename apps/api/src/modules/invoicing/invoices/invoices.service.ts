@@ -15,9 +15,23 @@ import {
   VatTreatmentLabel,
 } from '@sanhuu/shared';
 import Decimal from 'decimal.js';
-import { and, asc, count, desc, eq, gte, ilike, lte, or, type SQL, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, ilike, inArray, lte, or, type SQL, sql } from 'drizzle-orm';
 import { DbService, type Tx } from '../../../db/db.service';
-import { accounts, invoiceLines, invoiceNumberSequences, invoices, journalEntries, partners, paymentAllocations } from '../../../db/schema';
+import {
+  accounts,
+  inventoryDocuments,
+  invoiceLines,
+  invoiceNumberSequences,
+  invoices,
+  items,
+  journalEntries,
+  partners,
+  paymentAllocations,
+  warehouses,
+} from '../../../db/schema';
+import { InventoryDocumentsService } from '../../inventory/documents/inventory-documents.service';
+import { InventoryPostingService } from '../../inventory/posting/inventory-posting.service';
+import { InventorySettingsService } from '../../inventory/settings/inventory-settings.service';
 import { SALES_INVOICE_CANCELLED, SALES_INVOICE_POSTED } from '../../ebarimt/ebarimt.constants';
 import { JournalService } from '../../ledger/journal/journal.service';
 import { assertDate } from '../../ledger/ledger.common';
@@ -37,11 +51,12 @@ interface LineSource {
   quantity: string;
   unitPrice: string;
   vatTreatment: VatTreatment;
+  itemId: string | null;
 }
 interface Prepared {
   header: Pick<
     InvoiceRow,
-    'partnerId' | 'date' | 'dueDate' | 'reference' | 'supplierInvoiceNumber' | 'description' | 'netAmount' | 'vatAmount' | 'totalAmount'
+    'partnerId' | 'warehouseId' | 'date' | 'dueDate' | 'reference' | 'supplierInvoiceNumber' | 'description' | 'netAmount' | 'vatAmount' | 'totalAmount'
   >;
   lines: (LineSource & LineAmounts)[];
   partnerName: string;
@@ -60,6 +75,9 @@ export class InvoicesService {
     private readonly settings: InvoicingSettingsService,
     private readonly rates: TaxRatesService,
     private readonly events: EventEmitter2,
+    private readonly inventoryDocs: InventoryDocumentsService,
+    private readonly inventoryPosting: InventoryPostingService,
+    private readonly inventorySettings: InventorySettingsService,
   ) {}
 
   // ---------------------------------------------------------------- queries
@@ -170,6 +188,7 @@ export class InvoicesService {
         .orderBy(asc(invoiceLines.lineNo));
       const p = await this.prepare(tx, companyId, kind, {
         partnerId: inv.partnerId,
+        warehouseId: inv.warehouseId,
         date: inv.date,
         dueDate: inv.dueDate,
         reference: inv.reference,
@@ -181,6 +200,7 @@ export class InvoicesService {
           quantity: l.quantity,
           unitPrice: l.unitPrice,
           vatTreatment: l.vatTreatment,
+          itemId: l.itemId,
         })),
       });
       await this.replace(tx, companyId, id, p);
@@ -195,6 +215,19 @@ export class InvoicesService {
 
       const year = Number(inv.date.slice(0, 4));
       const number = await this.nextNumber(tx, companyId, kind, year);
+      const itemLines = p.lines.map((l, i) => ({ l, lineNo: i + 1 })).filter((x) => x.l.itemId);
+      const invSettings = itemLines.length ? await this.inventorySettings.ensure(tx, companyId) : null;
+      // purchase: бараатай мөрийн Дт данс = барааны бараа материалын данс (оролтын accountId-г үл тооно)
+      let journalLines = p.lines;
+      if (kind === 'purchase' && itemLines.length) {
+        const itemAcc = await this.itemAccounts(tx, companyId, itemLines.map((x) => x.l.itemId!));
+        journalLines = p.lines.map((l) => {
+          if (!l.itemId) return l;
+          const a = itemAcc.get(l.itemId) ?? invSettings!.inventoryAccountId;
+          if (!a) throw new BadRequestException('Бараа материалын данс тохируулаагүй байна (бараа материалын тохиргоо)');
+          return { ...l, accountId: a };
+        });
+      }
       const extra = inv.supplierInvoiceNumber ? ` (№ ${inv.supplierInvoiceNumber})` : '';
       const entry = await this.journal.createPostedEntry(tx, {
         companyId,
@@ -210,9 +243,12 @@ export class InvoicesService {
           partnerId: inv.partnerId,
           partyDescription: `${number} ${p.partnerName}`.slice(0, DESCRIPTION_MAX),
           vatDeductible,
-          lines: p.lines,
+          lines: journalLines,
         }),
       });
+      if (itemLines.length) {
+        await this.postInventory(tx, { companyId, userId, kind, inv, number, p, itemLines, vatDeductible, cogsAccountId: invSettings!.cogsAccountId });
+      }
 
       const now = new Date();
       await tx
@@ -249,6 +285,17 @@ export class InvoicesService {
         );
       }
       const reason = input.reason?.trim();
+      const [invDoc] = await tx
+        .select({ id: inventoryDocuments.id, status: inventoryDocuments.status })
+        .from(inventoryDocuments)
+        .where(and(eq(inventoryDocuments.companyId, companyId), eq(inventoryDocuments.sourceInvoiceId, id)));
+      if (invDoc && invDoc.status === 'posted') {
+        // Хойшхи хөдөлгөөн байвал 409 — нэхэмжлэх цуцлагдахгүй (бүгд буцна)
+        await this.inventoryPosting.cancelForInvoice(tx, companyId, invDoc.id, userId, {
+          date: input.date,
+          reason: `Нэхэмжлэх ${inv.number} цуцлагдлаа`,
+        });
+      }
       const reversal = await this.journal.reverseEntry(tx, {
         companyId,
         userId,
@@ -288,6 +335,7 @@ export class InvoicesService {
     if (dueDate < input.date) throw new BadRequestException('Төлөх хугацаа нэхэмжлэхийн огнооноос өмнө байж болохгүй');
     if (!input.lines.length) throw new BadRequestException('Нэхэмжлэх хамгийн багадаа 1 мөртэй');
 
+    await this.assertInventoryRefs(tx, companyId, input);
     const partner = await this.partnersService.assertUsablePartner(tx, companyId, input.partnerId);
     if (kind === 'sales' && !partner.isCustomer) {
       throw new BadRequestException(`${partner.name} нь худалдан авагч биш байна — харилцагчийн тохиргоонд «Худалдан авагч» сонгоно уу`);
@@ -310,12 +358,15 @@ export class InvoicesService {
     await assertAccounts(
       tx,
       companyId,
-      input.lines.map((l, i) => ({
-        accountId: l.accountId,
-        label: `${i + 1}-р мөр`,
-        types: kind === 'sales' ? ['revenue' as const] : ['expense' as const, 'asset' as const],
-        noCashBank: kind === 'purchase',
-      })),
+      input.lines
+        .map((l, i) => ({ l, i }))
+        .filter(({ l }) => !(kind === 'purchase' && l.itemId)) // бараатай худалдан авалтын мөр: accountId үл тооно
+        .map(({ l, i }) => ({
+          accountId: l.accountId,
+          label: `${i + 1}-р мөр`,
+          types: kind === 'sales' ? ['revenue' as const] : ['expense' as const, 'asset' as const],
+          noCashBank: kind === 'purchase',
+        })),
     );
 
     const rate = input.lines.some((l) => l.vatTreatment === 'standard') ? await this.rates.vatRateOn(tx, input.date) : null;
@@ -330,6 +381,7 @@ export class InvoicesService {
     return {
       header: {
         partnerId: input.partnerId,
+        warehouseId: input.warehouseId ?? null,
         date: input.date,
         dueDate,
         reference: input.reference?.trim() || null,
@@ -341,6 +393,88 @@ export class InvoicesService {
       partnerName: partner.name,
       vatPayer,
     };
+  }
+
+  private async itemAccounts(tx: Tx, companyId: string, ids: string[]): Promise<Map<string, string | null>> {
+    const rows = await tx
+      .select({ id: items.id, a: items.inventoryAccountId })
+      .from(items)
+      .where(and(eq(items.companyId, companyId), inArray(items.id, [...new Set(ids)])));
+    return new Map(rows.map((r) => [r.id, r.a]));
+  }
+
+  /** Бараа (идэвхтэй), агуулах (идэвхтэй), тоо хэмжээ ≤ 4 орон */
+  private async assertInventoryRefs(tx: Tx, companyId: string, input: InvoiceInput): Promise<void> {
+    const itemIds = [...new Set(input.lines.map((l) => l.itemId).filter((x): x is string => !!x))];
+    if (input.warehouseId) {
+      const [w] = await tx
+        .select({ name: warehouses.name, isActive: warehouses.isActive })
+        .from(warehouses)
+        .where(and(eq(warehouses.companyId, companyId), eq(warehouses.id, input.warehouseId)));
+      if (!w) throw new BadRequestException('Агуулах олдсонгүй');
+      if (!w.isActive) throw new BadRequestException(`"${w.name}" агуулах идэвхгүй байна`);
+    }
+    if (!itemIds.length) return;
+    if (!input.warehouseId) throw new BadRequestException('Бараатай мөр байгаа тул агуулах сонгоно уу');
+    const rows = await tx
+      .select({ id: items.id, code: items.code, name: items.name, isActive: items.isActive })
+      .from(items)
+      .where(and(eq(items.companyId, companyId), inArray(items.id, itemIds)));
+    const errors: string[] = [];
+    input.lines.forEach((l, i) => {
+      if (!l.itemId) return;
+      const it = rows.find((r) => r.id === l.itemId);
+      if (!it) errors.push(`${i + 1}-р мөр: бараа олдсонгүй`);
+      else if (!it.isActive) errors.push(`${i + 1}-р мөр: ${it.code} ${it.name} бараа идэвхгүй байна`);
+      if (new Decimal(l.quantity).decimalPlaces() > 4) errors.push(`${i + 1}-р мөр: барааны тоо хэмжээ 4 орноос ихгүй байна`);
+    });
+    if (errors.length) throw new BadRequestException(errors);
+  }
+
+  /**
+   * Батлахад бараа материалын баримт үүсгэж батлана. purchase: receipt (өөрийн журналгүй, мөрийн дүн = нэхэмжлэхийн Дт дүн);
+   * sales: issue (өөрийн COGS журналтай; үлдэгдэл хүрэлцэхгүй бол 409 → нэхэмжлэх буцна).
+   */
+  private async postInventory(
+    tx: Tx,
+    a: {
+      companyId: string;
+      userId: string;
+      kind: InvoiceKind;
+      inv: InvoiceRow;
+      number: string;
+      p: Prepared;
+      itemLines: { l: Prepared['lines'][number]; lineNo: number }[];
+      vatDeductible: boolean;
+      cogsAccountId: string | null;
+    },
+  ): Promise<void> {
+    const purchase = a.kind === 'purchase';
+    if (!purchase && !a.cogsAccountId) {
+      throw new BadRequestException('Борлуулсан барааны өртгийн данс тохируулаагүй байна (бараа материалын тохиргоо)');
+    }
+    const docId = await this.inventoryDocs.createFromInvoice(tx, a.companyId, a.userId, {
+      type: purchase ? 'receipt' : 'issue',
+      date: a.inv.date,
+      warehouseId: a.inv.warehouseId!,
+      partnerId: a.inv.partnerId,
+      counterAccountId: purchase ? null : a.cogsAccountId,
+      description: `${InvoiceKindLabel[a.kind]} ${a.number}`,
+      sourceInvoiceId: a.inv.id,
+      lines: a.itemLines.map(({ l }) => ({ itemId: l.itemId!, quantity: l.quantity, description: l.description })),
+    });
+    const lineAmounts = new Map<number, string>();
+    if (purchase) {
+      // Мөрийн Дт дүнтэй яг ижил (buildPostingLines-ийн дүрэм)
+      a.itemLines.forEach(({ l }, i) => {
+        const amt = a.vatDeductible ? new Decimal(l.netAmount) : new Decimal(l.netAmount).plus(l.vatAmount);
+        lineAmounts.set(i + 1, amt.toFixed(2));
+      });
+    }
+    await this.inventoryPosting.postForInvoice(tx, a.companyId, docId, a.userId, {
+      lineAmounts: purchase ? lineAmounts : undefined,
+      withJournal: !purchase,
+    });
   }
 
   private async replace(tx: Tx, companyId: string, id: string, p: Prepared): Promise<void> {
@@ -360,6 +494,7 @@ export class InvoicesService {
         lineNo: i + 1,
         description: l.description,
         accountId: l.accountId,
+        itemId: l.itemId ?? null,
         quantity: l.quantity,
         unitPrice: new Decimal(l.unitPrice).toFixed(2),
         vatTreatment: l.vatTreatment,
@@ -418,12 +553,14 @@ export class InvoicesService {
     );
     if (!row) throw new NotFoundException(NOT_FOUND);
     const lineRows = await tx
-      .select({ l: invoiceLines, accountCode: accounts.code, accountName: accounts.name })
+      .select({ l: invoiceLines, accountCode: accounts.code, accountName: accounts.name, item: { id: items.id, code: items.code, name: items.name, unit: items.unit } })
       .from(invoiceLines)
       .innerJoin(accounts, and(eq(accounts.companyId, invoiceLines.companyId), eq(accounts.id, invoiceLines.accountId)))
+      .leftJoin(items, and(eq(items.companyId, invoiceLines.companyId), eq(items.id, invoiceLines.itemId)))
       .where(and(eq(invoiceLines.companyId, companyId), eq(invoiceLines.invoiceId, id)))
       .orderBy(asc(invoiceLines.lineNo));
-    const lines: InvoiceLine[] = lineRows.map(({ l, accountCode, accountName }) => ({
+    const lines: InvoiceLine[] = lineRows.map(({ l, accountCode, accountName, item }) => ({
+      item: item && item.id ? item : null,
       id: l.id,
       lineNo: l.lineNo,
       description: l.description,
@@ -439,7 +576,19 @@ export class InvoicesService {
       totalAmount: new Decimal(l.totalAmount).toFixed(2),
     }));
     const inv = row.inv;
+    const [wh] = inv.warehouseId
+      ? await tx
+          .select({ id: warehouses.id, code: warehouses.code, name: warehouses.name })
+          .from(warehouses)
+          .where(and(eq(warehouses.companyId, companyId), eq(warehouses.id, inv.warehouseId)))
+      : [];
+    const [doc] = await tx
+      .select({ id: inventoryDocuments.id, number: inventoryDocuments.number, status: inventoryDocuments.status })
+      .from(inventoryDocuments)
+      .where(and(eq(inventoryDocuments.companyId, companyId), eq(inventoryDocuments.sourceInvoiceId, id)));
     return {
+      warehouse: wh ?? null,
+      inventoryDocument: doc ?? null,
       ...toSummary(row),
       description: inv.description,
       lines,

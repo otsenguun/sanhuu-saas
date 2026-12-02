@@ -288,6 +288,7 @@ type StoredInvoiceLine = {
   quantity: string;
   unitPrice: string;
   vatTreatment: VatTreatment;
+  itemId: string | null;
   vatRate: string;
   net: string;
   vat: string;
@@ -305,6 +306,9 @@ type StoredInvoice = {
   reference: string | null;
   description: string | null;
   supplierInvoiceNumber: string | null;
+  warehouseId: string | null;
+  /** Батлахад үүссэн бараа материалын баримт */
+  inventoryDocId?: string | null;
   lines: StoredInvoiceLine[];
   journalEntryId: string | null;
   partyAccountId: string | null;
@@ -378,6 +382,8 @@ type StoredInvDoc = {
   postedAt: string | null;
   cancelledAt: string | null;
   createdAt: string;
+  /** Нэхэмжлэхээс үүссэн бол нэхэмжлэхийн id (inventory-оос засах/цуцлах хориотой) */
+  sourceInvoiceId?: string | null;
 };
 
 /** Бараа материал (хуучин өгөгдөлд байхгүй — stockState() үүсгэнэ) */
@@ -1185,11 +1191,20 @@ function summarizeInvoice(c: MockCompany, inv: StoredInvoice): InvoiceSummary {
   };
 }
 
+function itemRefOf(c: MockCompany, itemId: string) {
+  const it = stockState(c).items.find((x) => x.id === itemId);
+  return it ? { id: it.id, code: it.code, name: it.name, unit: it.unit } : null;
+}
+
 function hydrateInvoice(c: MockCompany, inv: StoredInvoice): Invoice {
+  const wh = inv.warehouseId ? stockState(c).warehouses.find((w) => w.id === inv.warehouseId) : undefined;
+  const doc = inv.inventoryDocId ? stockState(c).docs.find((d) => d.id === inv.inventoryDocId) : undefined;
   const byId = new Map(c.accounts.map((a) => [a.id, a]));
   return {
     ...summarizeInvoice(c, inv),
     description: inv.description,
+    warehouse: wh ? { id: wh.id, code: wh.code, name: wh.name } : null,
+    inventoryDocument: doc ? { id: doc.id, number: doc.number, status: doc.status } : null,
     lines: inv.lines.map((l, i) => ({
       id: l.id,
       lineNo: i + 1,
@@ -1200,6 +1215,7 @@ function hydrateInvoice(c: MockCompany, inv: StoredInvoice): Invoice {
       quantity: l.quantity,
       unitPrice: l.unitPrice,
       vatTreatment: l.vatTreatment,
+      item: l.itemId ? itemRefOf(c, l.itemId) : null,
       vatRate: l.vatRate,
       netAmount: l.net,
       vatAmount: l.vat,
@@ -1223,6 +1239,16 @@ function buildInvoiceLines(c: MockCompany, kind: InvoiceKind, date: string, line
   lines.forEach((l, i) => {
     const a = c.accounts.find((x) => x.id === l.accountId);
     const n = `${i + 1}-р мөр`;
+    if (l.itemId) {
+      const it = stockState(c).items.find((x) => x.id === l.itemId);
+      if (!it) errors.push(`${n}: бараа олдсонгүй`);
+      else if (!it.isActive) errors.push(`${n}: «${it.name}» бараа идэвхгүй байна`);
+      if (kind === 'purchase') {
+        if (it && !(it.inventoryAccountId ?? inventorySettingsIn(c).inventoryAccountId)) errors.push(`${n}: бараа материалын данс тохируулаагүй байна`);
+        if (!c.isVatPayer && l.vatTreatment !== 'none') errors.push(`${n}: НӨАТ төлөгч биш компанид зөвхөн «НӨАТ-гүй» сонгоно`);
+        return;
+      }
+    }
     if (!a) errors.push(`${n}: данс олдсонгүй`);
     else if (a.isGroup || !a.isActive) errors.push(`${n}: ${a.code} данс идэвхгүй эсвэл бүлэг данс байна`);
     else if (kind === 'sales' && a.type !== 'revenue') errors.push(`${n}: ${a.code} данс орлогын данс биш байна`);
@@ -1237,7 +1263,11 @@ function buildInvoiceLines(c: MockCompany, kind: InvoiceKind, date: string, line
   return lines.map((l, i) => ({
     id: uid(),
     description: l.description.trim(),
-    accountId: l.accountId,
+    itemId: l.itemId ?? null,
+    accountId:
+      kind === 'purchase' && l.itemId
+        ? (stockState(c).items.find((x) => x.id === l.itemId)?.inventoryAccountId ?? inventorySettingsIn(c).inventoryAccountId ?? l.accountId)
+        : l.accountId,
     quantity: new Decimal(l.quantity).toFixed(4).replace(/\.?0+$/, ''),
     unitPrice: new Decimal(l.unitPrice).toFixed(2),
     vatTreatment: l.vatTreatment,
@@ -1257,7 +1287,10 @@ function invoiceFields(c: MockCompany, kind: InvoiceKind, input: SalesInvoiceInp
   if (kind === 'purchase' && !partner.isSupplier) fail(400, `«${partner.name}» харилцагч нийлүүлэгч биш байна`);
   const dueDate = data.dueDate || data.date;
   if (dueDate < data.date) fail(400, 'Төлөх хугацаа нэхэмжлэхийн огнооноос өмнө байж болохгүй');
+  const hasItem = data.lines.some((l) => l.itemId);
+  if (hasItem && !stockState(c).warehouses.some((w) => w.id === data.warehouseId)) fail(400, 'Агуулах олдсонгүй');
   return {
+    warehouseId: hasItem ? data.warehouseId : null,
     partnerId: data.partnerId,
     date: data.date,
     dueDate,
@@ -1288,6 +1321,51 @@ function createInvoiceIn(c: MockCompany, kind: InvoiceKind, input: SalesInvoiceI
   return inv;
 }
 
+/** Бараатай мөр байвал бараа материалын баримт үүсгэж батлана (алдаа гарвал баримтыг буцаана) */
+function postInvoiceInventory(c: MockCompany, inv: StoredInvoice, lines: StoredInvoiceLine[], kind: InvoiceKind): StoredInvDoc | null {
+  const itemLines = lines.filter((l) => l.itemId);
+  if (itemLines.length === 0 || !inv.warehouseId) return null;
+  const st = stockState(c);
+  const settings = inventorySettingsIn(c);
+  const sales = kind === 'sales';
+  if (sales && !settings.cogsAccountId) fail(400, 'Борлуулалтын өртгийн данс тохируулаагүй байна');
+  const deductible = kind === 'sales' ? true : c.isVatPayer;
+  const costOf = (l: StoredInvoiceLine) => (deductible ? l.net : new Decimal(l.net).plus(l.vat).toFixed(2));
+  const doc = createInvDocIn(c, {
+    type: sales ? 'issue' : 'receipt',
+    date: inv.date,
+    warehouseId: inv.warehouseId,
+    toWarehouseId: null,
+    partnerId: sales ? null : inv.partnerId,
+    // Орлогод харьцсан данс заавал (бичилт үүсэхгүй тул утга чухал биш)
+    counterAccountId: sales ? settings.cogsAccountId : (inv.lines[0]?.accountId ?? settings.inventoryAccountId),
+    description: '',
+    lines: itemLines.map((l) => ({
+      itemId: l.itemId!,
+      quantity: l.quantity,
+      unitCost: sales ? null : new Decimal(costOf(l)).div(l.quantity).toDecimalPlaces(6).toString(),
+      countedQuantity: null,
+      description: null,
+    })),
+  } as InventoryDocumentInput);
+  doc.sourceInvoiceId = inv.id;
+  try {
+    postInvDocIn(c, doc.id);
+  } catch (e) {
+    st.docs = st.docs.filter((d) => d.id !== doc.id);
+    throw e;
+  }
+  if (!sales) {
+    // Бараа материалын дүн = мөрийн Дт дүн (журналтай яг тэнцүү)
+    const mv = st.movements.filter((m) => m.documentId === doc.id);
+    itemLines.forEach((l, i) => {
+      doc.lines[i].amount = costOf(l);
+      if (mv[i]) mv[i].amount = costOf(l);
+    });
+  }
+  return doc;
+}
+
 function postInvoiceIn(c: MockCompany, kind: InvoiceKind, id: string, postedAt = nowIso()): StoredInvoice {
   const inv = findInvoice(c, kind, id);
   if (inv.status !== 'draft') fail(409, 'Зөвхөн ноорог нэхэмжлэхийг батлах боломжтой');
@@ -1301,10 +1379,12 @@ function postInvoiceIn(c: MockCompany, kind: InvoiceKind, id: string, postedAt =
     c,
     kind,
     inv.date,
-    inv.lines.map((l) => ({ description: l.description, accountId: l.accountId, quantity: l.quantity, unitPrice: l.unitPrice, vatTreatment: l.vatTreatment })),
+    inv.lines.map((l) => ({ description: l.description, accountId: l.accountId, quantity: l.quantity, unitPrice: l.unitPrice, vatTreatment: l.vatTreatment, itemId: l.itemId })),
   );
-  inv.lines = lines;
   assertOpenPeriod(c, inv.date);
+  const invDoc = postInvoiceInventory(c, inv, lines, kind);
+  inv.lines = lines;
+  if (invDoc) inv.inventoryDocId = invDoc.id;
   const t = invoiceTotals(inv);
   const vat = new Decimal(t.vat);
   const partnerName = partnerNameOf(c, inv.partnerId) ?? '';
@@ -1359,6 +1439,8 @@ function cancelInvoiceIn(c: MockCompany, kind: InvoiceKind, id: string, input: C
   }
   if (!inv.journalEntryId) fail(409, 'Нэхэмжлэхэд холбогдсон журналын бичилт олдсонгүй');
   const reason = data.reason?.trim();
+  const linkedDoc = inv.inventoryDocId ? stockState(c).docs.find((d) => d.id === inv.inventoryDocId) : undefined;
+  if (linkedDoc && linkedDoc.status === 'posted') cancelInvDocIn(c, linkedDoc.id, { date: data.date, reason: reason ?? '' }, postedAt);
   const rev = reverseEntry(
     c,
     inv.journalEntryId,
@@ -1765,6 +1847,10 @@ function findInvDoc(c: MockCompany, id: string): StoredInvDoc {
   return d;
 }
 
+function assertNotInvoiceDoc(d: StoredInvDoc): void {
+  if (d.sourceInvoiceId) fail(409, 'Нэхэмжлэхээс үүссэн баримт — нэхэмжлэхээр удирдана (нэхэмжлэхийг цуцлахад хамт цуцлагдана)');
+}
+
 function hydrateInvDoc(c: MockCompany, d: StoredInvDoc): InventoryDocument {
   const st = stockState(c);
   const wh = (id: string) => {
@@ -1809,7 +1895,13 @@ function hydrateInvDoc(c: MockCompany, d: StoredInvDoc): InventoryDocument {
     reversalEntryId: d.reversalEntryId,
     postedAt: d.postedAt,
     cancelledAt: d.cancelledAt,
+    sourceInvoice: sourceInvoiceOf(c, d),
   };
+}
+
+function sourceInvoiceOf(c: MockCompany, d: StoredInvDoc) {
+  const inv = d.sourceInvoiceId ? invState(c).invoices.find((x) => x.id === d.sourceInvoiceId) : undefined;
+  return inv ? { id: inv.id, kind: inv.kind, number: inv.number } : null;
 }
 
 function invDocFields(c: MockCompany, input: InventoryDocumentInput) {
@@ -1938,7 +2030,7 @@ function postInvDocIn(c: MockCompany, id: string, postedAt = nowIso()): StoredIn
   const number = `${prefix}-${year}-${String((st.seq[seqKey] ?? 0) + 1).padStart(5, '0')}`;
 
   let entryId: string | null = null;
-  if (doc.type !== 'transfer' && entryLines.length > 0) {
+  if (doc.type !== 'transfer' && entryLines.length > 0 && !(doc.sourceInvoiceId && doc.type === 'receipt')) {
     const entry = createEntry(
       c,
       { date: doc.date, description: `${InventoryDocumentTypeLabel[doc.type]} ${number}${doc.description ? ` — ${doc.description}` : ''}`.slice(0, 500), reference: number, lines: entryLines },
@@ -3534,23 +3626,27 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     updateInventoryDocument: (id, input) =>
       run(() => {
         const c = writer(WRITERS);
+        assertNotInvoiceDoc(findInvDoc(c, id));
         return hydrateInvDoc(c, updateInvDocIn(c, id, input));
       }, true),
     deleteInventoryDocument: (id) =>
       run(() => {
         const c = writer(WRITERS);
         const doc = findInvDoc(c, id);
+        assertNotInvoiceDoc(doc);
         if (doc.status !== 'draft') fail(409, 'Зөвхөн ноорог баримтыг устгах боломжтой');
         stockState(c).docs = stockState(c).docs.filter((d) => d.id !== id);
       }, true),
     postInventoryDocument: (id) =>
       run(() => {
         const c = writer(WRITERS);
+        assertNotInvoiceDoc(findInvDoc(c, id));
         return hydrateInvDoc(c, postInvDocIn(c, id));
       }, true),
     cancelInventoryDocument: (id, input) =>
       run(() => {
         const c = writer(WRITERS);
+        assertNotInvoiceDoc(findInvDoc(c, id));
         return hydrateInvDoc(c, cancelInvDocIn(c, id, input));
       }, true),
     getStockBalance: (q) =>

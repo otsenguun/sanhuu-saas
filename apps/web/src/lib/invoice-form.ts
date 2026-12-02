@@ -13,6 +13,8 @@ export type InvoiceDraftLine = {
   quantity: string;
   unitPrice: string;
   vatTreatment: VatTreatment;
+  /** Бараа материал (хоосон = бараагүй мөр) */
+  itemId: string;
 };
 
 export type InvoiceDraft = {
@@ -23,6 +25,8 @@ export type InvoiceDraft = {
   reference: string;
   supplierInvoiceNumber: string;
   description: string;
+  /** Бараатай мөр байвал заавал */
+  warehouseId: string;
   lines: InvoiceDraftLine[];
 };
 
@@ -36,6 +40,7 @@ export const emptyInvoiceLine = (patch: Partial<InvoiceDraftLine> = {}): Invoice
   quantity: '1',
   unitPrice: '',
   vatTreatment: 'standard',
+  itemId: '',
   ...patch,
 });
 
@@ -49,6 +54,7 @@ export function draftFromInvoice(inv: Invoice | null, defaults: Partial<InvoiceD
       reference: '',
       supplierInvoiceNumber: '',
       description: '',
+      warehouseId: '',
       lines: [emptyInvoiceLine()],
       ...defaults,
     };
@@ -61,6 +67,7 @@ export function draftFromInvoice(inv: Invoice | null, defaults: Partial<InvoiceD
     reference: inv.reference ?? '',
     supplierInvoiceNumber: inv.supplierInvoiceNumber ?? '',
     description: inv.description ?? '',
+    warehouseId: inv.warehouse?.id ?? '',
     lines: inv.lines.map((l) =>
       emptyInvoiceLine({
         description: l.description,
@@ -68,13 +75,14 @@ export function draftFromInvoice(inv: Invoice | null, defaults: Partial<InvoiceD
         quantity: l.quantity,
         unitPrice: l.unitPrice,
         vatTreatment: l.vatTreatment,
+        itemId: l.item?.id ?? '',
       }),
     ),
   };
 }
 
 export const isBlankInvoiceLine = (l: InvoiceDraftLine): boolean =>
-  !l.description.trim() && !l.accountId && !l.unitPrice.trim() && (l.quantity.trim() === '' || l.quantity === '1');
+  !l.description.trim() && !l.itemId && !l.accountId && !l.unitPrice.trim() && (l.quantity.trim() === '' || l.quantity === '1');
 
 /** Тоо хэмжээ: 15 хүртэл бүхэл, 4 хүртэл аравтын орон. Буруу бол null */
 export function sanitizeQuantity(raw: string): string | null {
@@ -105,6 +113,7 @@ export type InvoiceDraftErrors = {
   partnerId?: string;
   date?: string;
   dueDate?: string;
+  warehouseId?: string;
   lines?: string;
   /** key → талбар → алдаа */
   line: Record<string, Partial<Record<'description' | 'accountId' | 'quantity' | 'unitPrice' | 'vatTreatment', string>>>;
@@ -119,13 +128,17 @@ export function validateInvoiceDraft(draft: InvoiceDraft, kind: InvoiceKind, acc
   if (!isValidIsoDate(draft.date)) errors.date = 'Огноо буруу байна';
   if (draft.dueDate && !isValidIsoDate(draft.dueDate)) errors.dueDate = 'Огноо буруу байна';
   else if (draft.dueDate && isValidIsoDate(draft.date) && draft.dueDate < draft.date) errors.dueDate = 'Төлөх хугацаа огнооноос өмнө байж болохгүй';
+  if (!draft.warehouseId && draft.lines.some((l) => l.itemId && !isBlankInvoiceLine(l))) errors.warehouseId = 'Бараатай мөр байгаа тул агуулах сонгоно уу';
   const options = new Set(invoiceAccountOptions(accounts, kind).map((a) => a.id));
   const lines = draft.lines.filter((l) => !isBlankInvoiceLine(l));
   if (lines.length === 0) errors.lines = 'Хамгийн багадаа 1 мөр бөглөнө үү';
   for (const l of lines) {
     const e: InvoiceDraftErrors['line'][string] = {};
     if (!l.description.trim()) e.description = 'Тайлбар оруулна уу';
-    if (!l.accountId) e.accountId = 'Данс сонгоно';
+    // Худалдан авалтын бараатай мөрийн дансыг сервер барааны данснаас авна
+    if (kind === 'purchase' && l.itemId) {
+      /* данс шаардахгүй */
+    } else if (!l.accountId) e.accountId = 'Данс сонгоно';
     else if (!options.has(l.accountId)) e.accountId = kind === 'sales' ? 'Орлогын данс сонгоно' : 'Зардал/хөрөнгийн данс сонгоно';
     const q = safeQty(l.quantity);
     if (!/^\d{1,15}(\.\d{1,4})?$/.test(q) || new Decimal(q).lte(0)) e.quantity = 'Тоо > 0';
@@ -137,23 +150,27 @@ export function validateInvoiceDraft(draft: InvoiceDraft, kind: InvoiceKind, acc
 }
 
 export const hasInvoiceErrors = (e: InvoiceDraftErrors): boolean =>
-  !!(e.partnerId || e.date || e.dueDate || e.lines || Object.keys(e.line).length);
+  !!(e.partnerId || e.date || e.dueDate || e.warehouseId || e.lines || Object.keys(e.line).length);
 
-export function toInvoiceInput(kind: InvoiceKind, draft: InvoiceDraft): InvoiceInput {
+/** fallbackAccountId — худалдан авалтын бараатай мөрийн данс хоосон үед илгээх (сервер үл тооно) */
+export function toInvoiceInput(kind: InvoiceKind, draft: InvoiceDraft, fallbackAccountId = ''): InvoiceInput {
+  const hasItem = draft.lines.some((l) => l.itemId && !isBlankInvoiceLine(l));
   const base = {
     partnerId: draft.partnerId,
     date: draft.date,
     dueDate: draft.dueDate || null,
     reference: draft.reference.trim() || null,
     description: draft.description.trim() || null,
+    warehouseId: hasItem ? draft.warehouseId || null : null,
     lines: draft.lines
       .filter((l) => !isBlankInvoiceLine(l))
       .map((l) => ({
         description: l.description.trim(),
-        accountId: l.accountId,
+        accountId: l.accountId || (kind === 'purchase' && l.itemId ? fallbackAccountId : ''),
         quantity: safeQty(l.quantity),
         unitPrice: parseMoneyInput(l.unitPrice).toFixed(2),
         vatTreatment: l.vatTreatment,
+        itemId: l.itemId || null,
       })),
   };
   return kind === 'sales'

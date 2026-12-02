@@ -36,7 +36,7 @@ import {
   round6,
   weightedAverageIssue,
 } from '../domain/costing';
-import { InventoryDocumentsService } from '../documents/inventory-documents.service';
+import { InventoryDocumentsService, SOURCE_INVOICE_MSG } from '../documents/inventory-documents.service';
 import { InventorySettingsService, type InventorySettingsRow } from '../settings/inventory-settings.service';
 
 type DocRow = typeof inventoryDocuments.$inferSelect;
@@ -82,8 +82,34 @@ export class InventoryPostingService {
   // ---------------------------------------------------------------- post
 
   post(companyId: string, id: string, userId: string): Promise<InventoryDocument> {
-    return this.dbs.withTenant(companyId, async (tx) => {
+    return this.dbs.withTenant(companyId, (tx) => this.postInTx(tx, companyId, id, userId, undefined, false));
+  }
+
+  /**
+   * ДОТООД: нэхэмжлэхийн transaction-д баримт батлах. `opts.lineAmounts` (lineNo → дүн) — орлогын мөрийн өртгийг
+   * урьдчилан тооцсон дүнгээр (нэгж өртөг = дүн / тоо, 6 орон) батлана; `withJournal:false` — өөрийн журналгүй.
+   */
+  postForInvoice(
+    tx: Tx,
+    companyId: string,
+    id: string,
+    userId: string,
+    opts: { lineAmounts?: Map<number, string>; withJournal?: boolean } = {},
+  ): Promise<InventoryDocument> {
+    return this.postInTx(tx, companyId, id, userId, opts, true);
+  }
+
+  private async postInTx(
+    tx: Tx,
+    companyId: string,
+    id: string,
+    userId: string,
+    opts: { lineAmounts?: Map<number, string>; withJournal?: boolean } | undefined,
+    internal: boolean,
+  ): Promise<InventoryDocument> {
+    {
       const doc = await this.docs.lock(tx, companyId, id);
+      if (doc.sourceInvoiceId && !internal) throw new ConflictException(SOURCE_INVOICE_MSG);
       if (doc.status !== 'draft') throw new ConflictException('Зөвхөн ноорог баримтыг батлах боломжтой');
       const lines = await tx
         .select()
@@ -118,8 +144,9 @@ export class InventoryPostingService {
       for (const l of lines) {
         const it = itemMap.get(l.itemId)!;
         if (doc.type === 'receipt') {
-          const unitCost = d(l.unitCost ?? 0);
-          const amount = receiptAmount(l.quantity, unitCost);
+          const fixed = opts?.lineAmounts?.get(l.lineNo);
+          const amount = fixed !== undefined ? round2(fixed) : receiptAmount(l.quantity, d(l.unitCost ?? 0));
+          const unitCost = fixed !== undefined ? round6(amount.div(l.quantity)) : d(l.unitCost ?? 0);
           await this.receiveIn(ctx, l, doc.warehouseId, d(l.quantity), unitCost, amount, doc.date);
           await this.setLine(tx, l.id, { unitCost: fmtUnitCost(unitCost), amount: fmtMoney(amount) });
           flows.push({ item: it, kind: 'in', amount });
@@ -137,7 +164,7 @@ export class InventoryPostingService {
         }
       }
 
-      const entryId = await this.createJournal(ctx, userId, settings, flows);
+      const entryId = opts?.withJournal === false ? null : await this.createJournal(ctx, userId, settings, flows);
       const number = await this.nextNumber(tx, companyId, doc.type, Number(doc.date.slice(0, 4)));
       await this.flushBalances(tx, companyId, bal);
       const now = new Date();
@@ -146,15 +173,33 @@ export class InventoryPostingService {
         .set({ status: 'posted', number, journalEntryId: entryId, postedAt: now, postedBy: userId, updatedAt: now })
         .where(and(eq(inventoryDocuments.companyId, companyId), eq(inventoryDocuments.id, id)));
       return this.docs.load(tx, companyId, id);
-    });
+    }
   }
 
   // ---------------------------------------------------------------- cancel
 
   cancel(companyId: string, id: string, userId: string, input: CancelInventoryDocumentInput): Promise<InventoryDocument> {
     assertDate(input.date);
-    return this.dbs.withTenant(companyId, async (tx) => {
+    return this.dbs.withTenant(companyId, (tx) => this.cancelInTx(tx, companyId, id, userId, input, false));
+  }
+
+  /** ДОТООД: нэхэмжлэхийг цуцлахад холбогдсон баримтыг цуцлах (нэг transaction) */
+  cancelForInvoice(tx: Tx, companyId: string, id: string, userId: string, input: CancelInventoryDocumentInput): Promise<InventoryDocument> {
+    assertDate(input.date);
+    return this.cancelInTx(tx, companyId, id, userId, input, true);
+  }
+
+  private async cancelInTx(
+    tx: Tx,
+    companyId: string,
+    id: string,
+    userId: string,
+    input: CancelInventoryDocumentInput,
+    internal: boolean,
+  ): Promise<InventoryDocument> {
+    {
       const doc = await this.docs.lock(tx, companyId, id);
+      if (doc.sourceInvoiceId && !internal) throw new ConflictException(SOURCE_INVOICE_MSG);
       if (doc.status === 'draft') throw new ConflictException('Ноорог баримтыг цуцлах шаардлагагүй — устгана уу');
       if (doc.status === 'cancelled') throw new ConflictException('Баримт аль хэдийн цуцлагдсан байна');
       if (input.date < doc.date) {
@@ -236,7 +281,7 @@ export class InventoryPostingService {
         })
         .where(and(eq(inventoryDocuments.companyId, companyId), eq(inventoryDocuments.id, id)));
       return this.docs.load(tx, companyId, id);
-    });
+    }
   }
 
   // ---------------------------------------------------------------- movements

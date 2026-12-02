@@ -26,6 +26,7 @@ import { Amount } from '@/components/ledger';
 import { InvoiceStatusBadge, PaymentStatusBadge } from '@/components/invoicing';
 import { invoiceListPath, isOverdue } from '@/lib/invoicing';
 import { InvoiceEbarimtCard } from './InvoiceEbarimtCard';
+import { InvStatusBadge } from '@/components/inventory';
 import { CashDocStatusBadge } from '@/components/treasury';
 import { MoneyInput } from '@/components/MoneyInput';
 import { Button, Card, ConfirmDialog, ErrorAlert, Field, Input, LinkButton, Modal, PageHeader, PageLoader, Badge } from '@/components/ui';
@@ -101,6 +102,11 @@ function CancelDialog({ kind, inv, onClose }: { kind: InvoiceKind; inv: Invoice;
           <b className="font-mono">{inv.number}</b> нэхэмжлэхийн журналын бичилт (<span className="font-mono">{inv.journalEntryNumber}</span>) сторно
           хийгдэж, нэхэмжлэх «Цуцлагдсан» төлөвт шилжинэ.
         </p>
+        {inv.inventoryDocument && (
+          <p className="text-sm text-slate-600">
+            Холбогдсон бараа материалын баримт (<span className="font-mono">{inv.inventoryDocument.number ?? 'ноорог'}</span>) мөн хамт цуцлагдаж, нөөц буцаан тусна. Хойно нь өөр хөдөлгөөн байвал цуцлах боломжгүй.
+          </p>
+        )}
         {hasAllocations && (
           <ErrorAlert error="Төлбөрийн тулгалттай нэхэмжлэхийг цуцлах боломжгүй. Эхлээд тулгалтыг хасна уу." />
         )}
@@ -511,6 +517,17 @@ function InvoiceDetailPage({ kind }: { kind: InvoiceKind }) {
                 </Link>
               )}
             </InfoItem>
+            {inv.warehouse && (
+              <InfoItem label="Агуулах">{`${inv.warehouse.code} · ${inv.warehouse.name}`}</InfoItem>
+            )}
+            {inv.inventoryDocument && (
+              <InfoItem label="Бараа материалын баримт">
+                <Link to={`/inventory/documents/${inv.inventoryDocument.id}`} className="font-mono font-medium text-blue-700 hover:underline">
+                  {inv.inventoryDocument.number ?? 'Баримт харах'}
+                </Link>{' '}
+                <InvStatusBadge status={inv.inventoryDocument.status} />
+              </InfoItem>
+            )}
             <InfoItem label="Сторно бичилт">
               {inv.reversalEntryId && (
                 <Link to={`/journal/${inv.reversalEntryId}`} className="font-medium text-blue-700 hover:underline">
@@ -553,7 +570,14 @@ function InvoiceDetailPage({ kind }: { kind: InvoiceKind }) {
               {inv.lines.map((l) => (
                 <tr key={l.id}>
                   <td className="px-3 py-1.5 text-slate-400">{l.lineNo}</td>
-                  <td className="px-3 py-1.5">{l.description}</td>
+                  <td className="px-3 py-1.5">
+                    {l.item && (
+                      <span className="mr-1 font-mono text-xs text-slate-500">
+                        {l.item.code} · {l.item.name}
+                      </span>
+                    )}
+                    {l.description}
+                  </td>
                   <td className="px-3 py-1.5 text-slate-600">
                     <span className="font-mono text-xs">{l.accountCode}</span> {l.accountName}
                   </td>

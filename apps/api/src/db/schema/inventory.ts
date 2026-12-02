@@ -15,6 +15,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import { accounts, journalEntries } from './ledger';
@@ -155,6 +156,11 @@ export const inventoryDocuments = inventory.table(
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     cancelledBy: uuid('cancelled_by').references(() => users.id),
     cancelReason: text('cancel_reason'),
+    /**
+     * Нэхэмжлэхээс автоматаар үүссэн бол (invoicing.invoices.id). FK-гүй (schema хоорондын circular import-оос
+     * зайлсхийнэ) — апп удирдана. Ийм баримтыг inventory-оос засах/устгах/цуцлахгүй, нэхэмжлэхээр цуцална.
+     */
+    sourceInvoiceId: uuid('source_invoice_id'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -162,6 +168,9 @@ export const inventoryDocuments = inventory.table(
     unique('inv_documents_company_number_uq').on(t.companyId, t.number),
     unique('inv_documents_company_id_uq').on(t.companyId, t.id),
     index('inv_documents_company_date_idx').on(t.companyId, t.date),
+    uniqueIndex('inv_documents_source_invoice_uq')
+      .on(t.companyId, t.sourceInvoiceId)
+      .where(sql`source_invoice_id is not null`),
     foreignKey({
       name: 'inv_documents_warehouse_fk',
       columns: [t.companyId, t.warehouseId],

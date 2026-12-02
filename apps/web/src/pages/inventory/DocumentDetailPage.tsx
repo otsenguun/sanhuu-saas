@@ -11,6 +11,7 @@ import {
 } from '@/api/hooks';
 import { Amount } from '@/components/ledger';
 import { InvStatusBadge, InvTypeBadge, Qty } from '@/components/inventory';
+import { invoicePath } from '@/lib/invoicing';
 import { Button, Card, ConfirmDialog, ErrorAlert, Field, Input, LinkButton, Modal, PageHeader, PageLoader } from '@/components/ui';
 import { useToast } from '@/components/toast-context';
 import { formatDate, formatDateTime, isValidIsoDate, today } from '@/lib/dates';
@@ -137,7 +138,7 @@ export function InventoryDocumentDetailPage() {
           </Link>
         }
         actions={
-          canEdit && (
+          canEdit && !doc.sourceInvoice && (
             <>
               {doc.status === 'draft' && (
                 <>
@@ -178,6 +179,13 @@ export function InventoryDocumentDetailPage() {
 
       <Card className="p-4">
         <dl className="grid grid-cols-2 gap-4 md:grid-cols-4">
+          {doc.sourceInvoice && (
+            <InfoItem label="Нэхэмжлэх">
+              <Link to={invoicePath(doc.sourceInvoice.kind, doc.sourceInvoice.id)} className="font-mono font-medium text-blue-700 hover:underline">
+                {doc.sourceInvoice.number ?? 'Нэхэмжлэх харах'}
+              </Link>
+            </InfoItem>
+          )}
           <InfoItem label="Огноо">{formatDate(doc.date)}</InfoItem>
           <InfoItem label="Төрөл">
             <InvTypeBadge type={doc.type} />
@@ -212,6 +220,11 @@ export function InventoryDocumentDetailPage() {
           <InfoItem label="Батлагдсан">{formatDateTime(doc.postedAt)}</InfoItem>
           <InfoItem label="Цуцлагдсан">{formatDateTime(doc.cancelledAt)}</InfoItem>
         </dl>
+        {doc.sourceInvoice && (
+          <p className="mt-4 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-sm text-blue-900">
+            Нэхэмжлэх: {doc.sourceInvoice.number ?? '—'}. Энэ баримт нэхэмжлэхээс автоматаар үүссэн тул энд засах, батлах, цуцлах боломжгүй — нэхэмжлэхээр удирдана. Нэхэмжлэхийг цуцлахад хамт цуцлагдана.
+          </p>
+        )}
         {doc.status === 'draft' && (
           <p className="mt-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
             Ноорог баримт нөөц, тайланд тусахгүй. Батлахад дугаар олгогдож, өртөг тооцогдон, журналын бичилт үүснэ.

@@ -14,6 +14,7 @@ import {
   unique,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { items, warehouses } from './inventory';
 import { accounts, journalEntries } from './ledger';
 import { partners } from './partners';
 import { companies, users } from './platform';
@@ -121,6 +122,8 @@ export const invoices = invoicing.table(
     partyAccountId: uuid('party_account_id'),
     journalEntryId: uuid('journal_entry_id'),
     reversalEntryId: uuid('reversal_entry_id'),
+    /** Бараатай (itemId) мөр байвал заавал — бараа материалын хөдөлгөөний агуулах */
+    warehouseId: uuid('warehouse_id'),
     cancelDate: date('cancel_date'),
     cancelReason: text('cancel_reason'),
     createdBy: uuid('created_by')
@@ -136,6 +139,11 @@ export const invoices = invoicing.table(
   (t) => [
     unique('invoices_company_number_uq').on(t.companyId, t.number),
     unique('invoices_company_id_uq').on(t.companyId, t.id),
+    foreignKey({
+      name: 'invoices_warehouse_fk',
+      columns: [t.companyId, t.warehouseId],
+      foreignColumns: [warehouses.companyId, warehouses.id],
+    }),
     foreignKey({ name: 'invoices_partner_fk', columns: [t.companyId, t.partnerId], foreignColumns: [partners.companyId, partners.id] }),
     foreignKey({
       name: 'invoices_party_account_fk',
@@ -187,6 +195,8 @@ export const invoiceLines = invoicing.table(
     netAmount: money('net_amount').notNull(),
     vatAmount: money('vat_amount').notNull(),
     totalAmount: money('total_amount').notNull(),
+    /** Бараа материал (заавал биш) */
+    itemId: uuid('item_id'),
   },
   (t) => [
     unique('invoice_lines_invoice_line_uq').on(t.invoiceId, t.lineNo),
@@ -199,6 +209,11 @@ export const invoiceLines = invoicing.table(
       name: 'invoice_lines_account_fk',
       columns: [t.companyId, t.accountId],
       foreignColumns: [accounts.companyId, accounts.id],
+    }),
+    foreignKey({
+      name: 'invoice_lines_item_fk',
+      columns: [t.companyId, t.itemId],
+      foreignColumns: [items.companyId, items.id],
     }),
     index('invoice_lines_company_invoice_idx').on(t.companyId, t.invoiceId),
     check('invoice_lines_amounts_chk', sql`quantity > 0 and unit_price > 0 and net_amount > 0 and vat_amount >= 0`),

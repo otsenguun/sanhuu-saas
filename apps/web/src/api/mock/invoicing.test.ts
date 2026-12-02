@@ -48,6 +48,7 @@ describe('mock invoicing API', () => {
     quantity: '2',
     unitPrice: '1000.00',
     vatTreatment: 'standard',
+    itemId: null,
     ...patch,
   });
   const purchaseLine = (patch: Partial<InvoiceLineInput> = {}): InvoiceLineInput => ({
@@ -55,12 +56,13 @@ describe('mock invoicing API', () => {
     accountId: byCode('7107'),
     quantity: '1',
     unitPrice: '500.00',
+    itemId: null,
     vatTreatment: 'standard',
     ...patch,
   });
 
   const draftSales = (lines = [salesLine()], extra: Record<string, unknown> = {}) =>
-    api.createInvoice('sales', { partnerId: customer.id, date: '2026-03-10', dueDate: '2026-04-10', lines, ...extra });
+    api.createInvoice('sales', { warehouseId: null, partnerId: customer.id, date: '2026-03-10', dueDate: '2026-04-10', lines, ...extra });
 
   /** Батлагдсан орлогын (receipt) баримт: харьцсан данс = авлага */
   async function postedReceipt(amount: string, partnerId = customer.id, counter = '1201') {
@@ -102,9 +104,9 @@ describe('mock invoicing API', () => {
   });
 
   it('validates partner role, account type, due date and non-VAT-payer restriction', async () => {
-    await errorOf(api.createInvoice('sales', { partnerId: supplier.id, date: '2026-03-10', lines: [salesLine()] }), 400);
+    await errorOf(api.createInvoice('sales', { warehouseId: null, partnerId: supplier.id, date: '2026-03-10', lines: [salesLine()] }), 400);
     await errorOf(draftSales([salesLine({ accountId: byCode('7107') })]), 400);
-    await errorOf(api.createInvoice('purchase', { partnerId: supplier.id, date: '2026-03-10', lines: [purchaseLine({ accountId: byCode('6101') })] }), 400);
+    await errorOf(api.createInvoice('purchase', { warehouseId: null, partnerId: supplier.id, date: '2026-03-10', lines: [purchaseLine({ accountId: byCode('6101') })] }), 400);
     await errorOf(draftSales([salesLine()], { dueDate: '2026-03-01' }), 400);
     await errorOf(draftSales([]), 400);
 
@@ -116,7 +118,7 @@ describe('mock invoicing API', () => {
   });
 
   it('defaults due date to the invoice date', async () => {
-    const inv = await api.createInvoice('sales', { partnerId: customer.id, date: '2026-03-10', lines: [salesLine()] });
+    const inv = await api.createInvoice('sales', { warehouseId: null, partnerId: customer.id, date: '2026-03-10', lines: [salesLine()] });
     expect(inv.dueDate).toBe('2026-03-10');
   });
 
@@ -147,11 +149,11 @@ describe('mock invoicing API', () => {
     // Ноорог биш бол засах, устгах, дахин батлах боломжгүй
     await errorOf(api.deleteInvoice('sales', posted.id), 409);
     await errorOf(api.postInvoice('sales', posted.id), 409);
-    await errorOf(api.updateInvoice('sales', posted.id, { partnerId: customer.id, date: '2026-03-10', lines: [salesLine()] }), 409);
+    await errorOf(api.updateInvoice('sales', posted.id, { warehouseId: null, partnerId: customer.id, date: '2026-03-10', lines: [salesLine()] }), 409);
   });
 
   it('posts a purchase invoice with input VAT (payer) or VAT-inclusive cost (non-payer)', async () => {
-    const p = await api.postInvoice('purchase', (await api.createInvoice('purchase', { partnerId: supplier.id, date: '2026-03-10', supplierInvoiceNumber: 'S-77', lines: [purchaseLine()] })).id);
+    const p = await api.postInvoice('purchase', (await api.createInvoice('purchase', { warehouseId: null, partnerId: supplier.id, date: '2026-03-10', supplierInvoiceNumber: 'S-77', lines: [purchaseLine()] })).id);
     expect(p.number).toBe('ХН-2026-000001');
     expect(p.supplierInvoiceNumber).toBe('S-77');
     expect(p.vatDeductible).toBe(true);
@@ -161,7 +163,7 @@ describe('mock invoicing API', () => {
     expect(e.lines.find((l) => l.accountId === byCode('3101'))).toMatchObject({ credit: '550.00', partnerId: supplier.id });
 
     await newCompany(false);
-    const np = await api.postInvoice('purchase', (await api.createInvoice('purchase', { partnerId: supplier.id, date: '2026-03-10', lines: [purchaseLine({ vatTreatment: 'none' })] })).id);
+    const np = await api.postInvoice('purchase', (await api.createInvoice('purchase', { warehouseId: null, partnerId: supplier.id, date: '2026-03-10', lines: [purchaseLine({ vatTreatment: 'none' })] })).id);
     expect(np.vatDeductible).toBe(false);
     const ne = await api.getJournalEntry(np.journalEntryId!);
     expect(ne.lines).toHaveLength(2);
@@ -305,7 +307,7 @@ describe('mock invoicing API', () => {
 
   it('builds the VAT register with payable/refundable result and cancellations', async () => {
     await api.postInvoice('sales', (await draftSales()).id); // VAT 200
-    const purchase = await api.postInvoice('purchase', (await api.createInvoice('purchase', { partnerId: supplier.id, date: '2026-03-15', lines: [purchaseLine({ unitPrice: '1000.00' })] })).id); // VAT 100
+    const purchase = await api.postInvoice('purchase', (await api.createInvoice('purchase', { warehouseId: null, partnerId: supplier.id, date: '2026-03-15', lines: [purchaseLine({ unitPrice: '1000.00' })] })).id); // VAT 100
     let reg = await api.getVatRegister({ year: 2026, month: 3 });
     expect(reg.from).toBe('2026-03-01');
     expect(reg.to).toBe('2026-03-31');
@@ -375,5 +377,58 @@ describe('mock invoicing API', () => {
   it('type check: invoice shape', async () => {
     const inv: Invoice = await draftSales();
     expect(inv.allocations).toEqual([]);
+  });
+
+  describe('inventory integration', () => {
+    const mkItem = async () => {
+      await newCompany(true);
+      const wh = (await api.listWarehouses())[0];
+      const item = await api.createItem({ code: 'T-1', name: 'Тест бараа', type: 'goods', unit: 'ш', barcode: null, inventoryAccountId: null, salesPrice: '1500.00', isActive: true });
+      return { wh, item };
+    };
+    const itemLine = (itemId: string, patch: Partial<InvoiceLineInput> = {}) => ({ ...purchaseLine({ quantity: '10', unitPrice: '100.00', itemId, ...patch }) });
+
+    it('requires a warehouse when a line has an item', async () => {
+      const { item } = await mkItem();
+      await errorOf(api.createInvoice('purchase', { partnerId: supplier.id, date: '2026-03-10', warehouseId: null, lines: [itemLine(item.id)] }), 400);
+    });
+
+    it('purchase posting creates a linked receipt without its own journal; cancel cancels it', async () => {
+      const { wh, item } = await mkItem();
+      const d = await api.createInvoice('purchase', { partnerId: supplier.id, date: '2026-03-10', warehouseId: wh.id, lines: [itemLine(item.id)] });
+      const posted = await api.postInvoice('purchase', d.id);
+      expect(posted.warehouse?.id).toBe(wh.id);
+      expect(posted.lines[0].item?.code).toBe('T-1');
+      expect(posted.inventoryDocument).toMatchObject({ status: 'posted' });
+      const doc = await api.getInventoryDocument(posted.inventoryDocument!.id);
+      expect(doc.type).toBe('receipt');
+      expect(doc.journalEntryId).toBeNull();
+      expect(doc.sourceInvoice).toMatchObject({ id: posted.id, kind: 'purchase', number: posted.number });
+      expect(doc.lines[0].amount).toBe('1000.00');
+      expect((await api.getItem(item.id)).quantityOnHand).toBe('10');
+      // inventory-оос засах/цуцлах хориотой
+      await errorOf(api.cancelInventoryDocument(doc.id, { date: '2026-03-11', reason: '' }), 409);
+      await errorOf(api.deleteInventoryDocument(doc.id), 409);
+      const cancelled = await api.cancelInvoice('purchase', posted.id, { date: '2026-03-11' });
+      expect(cancelled.inventoryDocument?.status).toBe('cancelled');
+      expect((await api.getItem(item.id)).quantityOnHand).toBe('0');
+    });
+
+    it('sales posting issues stock with a COGS journal at average cost and 409s when insufficient', async () => {
+      const { wh, item } = await mkItem();
+      await api.postInvoice('purchase', (await api.createInvoice('purchase', { partnerId: supplier.id, date: '2026-03-10', warehouseId: wh.id, lines: [itemLine(item.id)] })).id);
+      const tooMany = await api.createInvoice('sales', { partnerId: customer.id, date: '2026-03-12', warehouseId: wh.id, lines: [salesLine({ itemId: item.id, quantity: '11' })] });
+      await errorOf(api.postInvoice('sales', tooMany.id), 409);
+      expect((await api.getInvoice('sales', tooMany.id)).status).toBe('draft');
+      const ok = await api.createInvoice('sales', { partnerId: customer.id, date: '2026-03-12', warehouseId: wh.id, lines: [salesLine({ itemId: item.id, quantity: '4' })] });
+      const posted = await api.postInvoice('sales', ok.id);
+      const doc = await api.getInventoryDocument(posted.inventoryDocument!.id);
+      expect(doc.type).toBe('issue');
+      expect(doc.lines[0].amount).toBe('400.00');
+      expect((await api.getJournalEntry(doc.journalEntryId!)).totalDebit).toBe('400.00');
+      expect((await api.getItem(item.id)).quantityOnHand).toBe('6');
+      await api.cancelInvoice('sales', posted.id, { date: '2026-03-13' });
+      expect((await api.getItem(item.id)).quantityOnHand).toBe('10');
+    });
   });
 });
