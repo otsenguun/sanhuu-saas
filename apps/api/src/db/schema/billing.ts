@@ -161,3 +161,47 @@ export const billingPayments = billing.table(
     index('payments_invoice_idx').on(t.invoiceId),
   ],
 );
+
+export const billingReceiptStatus = billing.enum('receipt_status', ['pending', 'issued', 'failed', 'disabled']);
+
+/**
+ * Захиалгын төлбөрийн e-barimt (outbox). Нэхэмжлэх paid болох transaction-д нэг мөр үүснэ (invoice_id unique).
+ * Илгээх ажил мөрийг атомаар "claim" хийнэ (status='pending' and next_attempt_at <= now → next_attempt_at-ийг lease
+ * болгон урагшлуулж, attempts+1) — зэрэг ажилласан хоёр процесс нэг баримтыг давхар илгээхгүй.
+ * bill_id_suffix-ийг нэг удаа үүсгэж retry бүрт дахин ашиглана.
+ */
+export const billingReceipts = billing.table(
+  'billing_receipts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    invoiceId: uuid('invoice_id')
+      .notNull()
+      .references(() => billingInvoices.id),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    status: billingReceiptStatus('status').notNull(),
+    /** 'B2C_RECEIPT' | 'B2B_RECEIPT' — илгээх үед тодорхойлно */
+    type: text('type'),
+    customerTin: text('customer_tin'),
+    billIdSuffix: text('bill_id_suffix').notNull(),
+    /** ДДТД */
+    receiptId: text('receipt_id'),
+    lottery: text('lottery'),
+    qrData: text('qr_data'),
+    /** PosAPI-ийн буцаасан огноо (string) */
+    receiptDate: text('receipt_date'),
+    issuedAt: ts('issued_at'),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: ts('next_attempt_at').notNull().defaultNow(),
+    /** Хэрэглэгчид харуулж болох Монгол тайлбар */
+    lastError: text('last_error'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    unique('billing_receipts_invoice_uq').on(t.invoiceId),
+    index('billing_receipts_pending_idx').on(t.nextAttemptAt).where(sql`status = 'pending'`),
+    check('billing_receipts_issued_chk', sql`(status = 'issued') = (receipt_id is not null)`),
+  ],
+);

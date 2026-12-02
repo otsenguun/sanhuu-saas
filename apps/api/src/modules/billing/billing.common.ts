@@ -60,6 +60,7 @@ export const toInvoiceDto = (inv: InvoiceRow, plan: Pick<PlanRow, 'code' | 'name
   createdAt: inv.createdAt.toISOString(),
   expiresAt: iso(inv.expiresAt),
   paidAt: iso(inv.paidAt),
+  ebarimt: null, // TODO(billing-ebarimt агент): billing_receipts-оос
 });
 
 /** QR/deeplink-ийг зөвхөн төлөх боломжтой (pending) үед буцаана */

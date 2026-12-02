@@ -149,6 +149,34 @@ export const QpayDeeplink = z.object({
 });
 export type QpayDeeplink = z.infer<typeof QpayDeeplink>;
 
+/**
+ * Захиалгын төлбөрийн e-barimt (манай SaaS-ийн борлуулалт). Нэхэмжлэх paid болох transaction-д мөр үүснэ
+ * (outbox) — дараа нь operator PosAPI руу илгээнэ; амжилтгүй бол lifecycle job backoff-оор дахин оролдоно.
+ *   pending  — илгээхийг хүлээж буй / дахин оролдож буй
+ *   issued   — ТЕГ-т бүртгэгдсэн (ddtd, qrData, lottery)
+ *   failed   — оролдлогын дээд хязгаарт хүрсэн эсвэл дахин оролдох боломжгүй алдаа (админ шалгана)
+ *   disabled — төлбөр орох үед operator e-barimt тохируулаагүй байсан (баримт гарахгүй)
+ * Үйлчлүүлэгч компанийн регистрээр ТТД олдож, компани НӨАТ төлөгч бол B2B, үгүй бол B2C.
+ */
+export const BillingReceiptStatus = z.enum(['pending', 'issued', 'failed', 'disabled']);
+export type BillingReceiptStatus = z.infer<typeof BillingReceiptStatus>;
+
+export const BillingReceipt = z.object({
+  status: BillingReceiptStatus,
+  type: z.enum(['B2C_RECEIPT', 'B2B_RECEIPT']).nullable(),
+  /** ДДТД (баримтын дугаар) */
+  ddtd: z.string().nullable(),
+  /** B2C-д сугалааны дугаар */
+  lottery: z.string().nullable(),
+  /** QR-ийн текст (вебд QR зурна) */
+  qrData: z.string().nullable(),
+  /** ISO datetime */
+  issuedAt: z.string().nullable(),
+  /** Хэрэглэгчид харуулж болох Монгол тайлбар (нууц мэдээлэлгүй) */
+  error: z.string().nullable(),
+});
+export type BillingReceipt = z.infer<typeof BillingReceipt>;
+
 export const BillingInvoice = z.object({
   id: uuid,
   /** "ТН-2026-000001" (жил бүр 1-ээс) */
@@ -162,6 +190,8 @@ export const BillingInvoice = z.object({
   /** Энэ хугацаанаас хойш pending нэхэмжлэх expired болно (төлөгдвөл ч хүлээн авна) */
   expiresAt: z.string().nullable(),
   paidAt: z.string().nullable(),
+  /** Төлөгдөөгүй нэхэмжлэхэд null */
+  ebarimt: BillingReceipt.nullable(),
 });
 export type BillingInvoice = z.infer<typeof BillingInvoice>;
 

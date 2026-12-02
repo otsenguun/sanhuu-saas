@@ -43,6 +43,13 @@
       "when": 1796231065481,
       "tag": "0005_auth_throttle_idx",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796231364712,
+      "tag": "0006_billing_receipts",
+      "breakpoints": true
     }
   ]
 }
