@@ -59,6 +59,10 @@ import type {
   DepreciationRunInput,
   DisposeAssetInput,
   FixedAssetSettingsInput,
+  CreatePayrollRunInput,
+  EmployeeInput,
+  PayrollLineInput,
+  PayrollSettingsInput,
 } from '@sanhuu/shared';
 import { api } from './index';
 import type {
@@ -68,6 +72,7 @@ import type {
   InvoiceListQuery,
   CashDocumentListQuery,
   FixedAssetListQuery,
+  PayrollEmployeeListQuery,
   InventoryDocListQuery,
   InventoryItemListQuery,
   DateRange,
@@ -1085,4 +1090,89 @@ export function useAssetDepreciationReport(query: DepreciationReportQuery) {
     enabled,
     placeholderData: keepPreviousData,
   });
+}
+
+/* ---------------- Цалин (payroll) ---------------- */
+
+const pr = (cid: string | null, ...rest: unknown[]) => ['tenant', cid, 'payroll', ...rest] as const;
+
+export function usePayrollParameters() {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: pr(cid, 'parameters'), queryFn: () => api.getPayrollParameters(), enabled });
+}
+
+export function usePayrollSettings() {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: pr(cid, 'settings'), queryFn: () => api.getPayrollSettings(), enabled });
+}
+
+export function useSavePayrollSettings() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: PayrollSettingsInput) => api.updatePayrollSettings(input), onSuccess: invalidate });
+}
+
+export function useEmployees(query: PayrollEmployeeListQuery) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: pr(cid, 'employees', query), queryFn: () => api.listEmployees(query), enabled, placeholderData: keepPreviousData });
+}
+
+export function useSaveEmployee() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: ({ id, input }: { id?: string; input: EmployeeInput }) => (id ? api.updateEmployee(id, input) : api.createEmployee(input)),
+    onSuccess: invalidate,
+  });
+}
+
+export function usePayrollRuns() {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: pr(cid, 'runs'), queryFn: () => api.listPayrollRuns(), enabled });
+}
+
+export function usePayrollRun(id: string | undefined) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: pr(cid, 'run', id), queryFn: () => api.getPayrollRun(id!), enabled: enabled && !!id });
+}
+
+export function useCreatePayrollRun() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: CreatePayrollRunInput) => api.createPayrollRun(input), onSuccess: invalidate });
+}
+
+export function useUpdatePayrollLine() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: ({ runId, lineId, input }: { runId: string; lineId: string; input: PayrollLineInput }) => api.updatePayrollLine(runId, lineId, input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRefreshPayrollRun() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (id: string) => api.refreshPayrollRun(id), onSuccess: invalidate });
+}
+
+export function useDeletePayrollRun() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (id: string) => api.deletePayrollRun(id), onSuccess: invalidate });
+}
+
+export function usePostPayrollRun() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (id: string) => api.postPayrollRun(id), onSuccess: invalidate });
+}
+
+export function useCancelPayrollRun() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (id: string) => api.cancelPayrollRun(id), onSuccess: invalidate });
+}
+
+export function usePayslip(runId: string | undefined, employeeId: string | undefined) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: pr(cid, 'payslip', runId, employeeId), queryFn: () => api.getPayslip(runId!, employeeId!), enabled: enabled && !!runId && !!employeeId });
+}
+
+export function useAnnualPayroll(year: number) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: pr(cid, 'annual', year), queryFn: () => api.getAnnualPayrollReport(year), enabled, placeholderData: keepPreviousData });
 }

@@ -149,6 +149,23 @@ import {
   type DepreciationRunPreview,
   type FixedAssetSettings,
 } from '@sanhuu/shared';
+import {
+  CreatePayrollRunInput,
+  EmployeeInput,
+  PayrollLineInput,
+  PayrollSettingsInput,
+  type AnnualPayrollReport,
+  type AnnualPayrollRow,
+  type Employee,
+  type Payslip,
+  type PayrollLine,
+  type PayrollParameters,
+  type PayrollRun,
+  type PayrollRunSummary,
+  type PayrollSettings,
+  type PayrollTotals,
+} from '@sanhuu/shared';
+import { calcLine, defaultWorkedDays, parametersFor, weekdaysInMonth } from './payroll-logic';
 import { addMonths, buildSchedule, monthAmounts, periodOf, plannedAccumulated, startPeriodOf, type DepInput } from './fixed-assets-logic';
 import { ApiRequestError, PaymentRequiredError } from '../errors';
 import { companyStore, subscriptionEvents, tokenStore } from '../session';
@@ -459,6 +476,7 @@ type MockCompany = {
   ebarimt?: EbarimtState;
   inventory?: InventoryState;
   fixedAssets?: FaState;
+  payroll?: PayrollState;
 };
 
 /* Үндсэн хөрөнгийн хадгалалтын хэлбэр */
@@ -483,6 +501,19 @@ type FaAsset = DepInput & {
 };
 type FaRun = DepreciationRun & { lines: DepreciationRunLine[] };
 type FaState = { settings: { gainAccountId: string | null; lossAccountId: string | null } | null; categories: FaCategory[]; assets: FaAsset[]; runs: FaRun[] };
+
+type StoredPayrollSettings = {
+  salaryExpenseAccountId: string | null;
+  employerNdshExpenseAccountId: string | null;
+  salaryPayableAccountId: string | null;
+  ndshPayableAccountId: string | null;
+  pitPayableAccountId: string | null;
+  deductionAccountId: string | null;
+  employerNdshRate: string | null;
+};
+type PrRun = Omit<PayrollRun, 'lines' | 'totals' | 'employeeCount'> & { lines: PayrollLine[] };
+type PayrollState = { settings: StoredPayrollSettings | null; employees: Employee[]; runs: PrRun[] };
+type PrEmployeeQuery = { search?: string; isActive?: 'true' | 'false'; page?: number; pageSize?: number };
 
 type MockInvitation = InvitationDto & { token: string; status: 'pending' | 'accepted' | 'revoked' };
 
@@ -2747,6 +2778,331 @@ function faDepreciationReportIn(c: MockCompany, q: DepreciationReportQuery): Dep
   return { from: q.from, to: q.to, rows, totals: { amount: sum('amount'), taxAmount: sum('taxAmount'), difference: sum('difference') } };
 }
 
+/* ---------------- Цалин (payroll) ---------------- */
+
+const PR_DEFAULT_ACCOUNTS: Record<keyof Omit<StoredPayrollSettings, 'employerNdshRate'>, string[]> = {
+  salaryExpenseAccountId: ['7301', '7101'],
+  employerNdshExpenseAccountId: ['7302', '7102'],
+  salaryPayableAccountId: ['3201', '3102'],
+  ndshPayableAccountId: ['3202', '3113'],
+  pitPayableAccountId: ['3303', '3112'],
+  deductionAccountId: ['1701', '1202'],
+};
+
+function prState(c: MockCompany): PayrollState {
+  c.payroll ??= { settings: null, employees: [], runs: [] };
+  const st = c.payroll;
+  if (!st.settings) {
+    const byCode = new Map(c.accounts.filter((a) => !a.isGroup).map((a) => [a.code, a.id]));
+    const pick = (codes: string[]): string | null => codes.map((k) => byCode.get(k)).find(Boolean) ?? null;
+    const s: StoredPayrollSettings = {
+      salaryExpenseAccountId: pick(PR_DEFAULT_ACCOUNTS.salaryExpenseAccountId),
+      employerNdshExpenseAccountId: pick(PR_DEFAULT_ACCOUNTS.employerNdshExpenseAccountId),
+      salaryPayableAccountId: pick(PR_DEFAULT_ACCOUNTS.salaryPayableAccountId),
+      ndshPayableAccountId: pick(PR_DEFAULT_ACCOUNTS.ndshPayableAccountId),
+      pitPayableAccountId: pick(PR_DEFAULT_ACCOUNTS.pitPayableAccountId),
+      deductionAccountId: pick(PR_DEFAULT_ACCOUNTS.deductionAccountId),
+      employerNdshRate: null,
+    };
+    st.settings = s;
+  }
+  return st;
+}
+
+function hydratePrSettings(c: MockCompany): PayrollSettings {
+  const s = prState(c).settings!;
+  return {
+    salaryExpenseAccount: settingsAccountOf(c, s.salaryExpenseAccountId),
+    employerNdshExpenseAccount: settingsAccountOf(c, s.employerNdshExpenseAccountId),
+    salaryPayableAccount: settingsAccountOf(c, s.salaryPayableAccountId),
+    ndshPayableAccount: settingsAccountOf(c, s.ndshPayableAccountId),
+    pitPayableAccount: settingsAccountOf(c, s.pitPayableAccountId),
+    deductionAccount: settingsAccountOf(c, s.deductionAccountId),
+    employerNdshRate: s.employerNdshRate,
+  };
+}
+
+function savePrSettingsIn(c: MockCompany, input: PayrollSettingsInput): PayrollSettings {
+  const d = parse(PayrollSettingsInput, input);
+  const st = prState(c);
+  st.settings = {
+    salaryExpenseAccountId: faAccount(c, d.salaryExpenseAccountId, 'Цалингийн зардлын данс'),
+    employerNdshExpenseAccountId: faAccount(c, d.employerNdshExpenseAccountId, 'Ажил олгогчийн НДШ-ийн зардлын данс'),
+    salaryPayableAccountId: faAccount(c, d.salaryPayableAccountId, 'Цалингийн өглөгийн данс'),
+    ndshPayableAccountId: faAccount(c, d.ndshPayableAccountId, 'НДШ-ийн өглөгийн данс'),
+    pitPayableAccountId: faAccount(c, d.pitPayableAccountId, 'ХХОАТ-ын өглөгийн данс'),
+    deductionAccountId: faAccount(c, d.deductionAccountId, 'Суутгалын данс'),
+    employerNdshRate: d.employerNdshRate,
+  };
+  return hydratePrSettings(c);
+}
+
+function listPrEmployeesIn(c: MockCompany, q: PrEmployeeQuery): Paginated<Employee> {
+  const s = q.search?.trim().toLowerCase();
+  const items = prState(c)
+    .employees.filter((e) => (q.isActive ? e.isActive === (q.isActive === 'true') : true))
+    .filter((e) => !s || `${e.code} ${e.lastName} ${e.firstName} ${e.registrationNumber} ${e.position ?? ''}`.toLowerCase().includes(s))
+    .sort((a, b) => a.code.localeCompare(b.code));
+  return paginate(items, q.page, q.pageSize);
+}
+
+function findPrEmployee(c: MockCompany, id: string): Employee {
+  const e = prState(c).employees.find((x) => x.id === id);
+  if (!e) fail(404, 'Ажилтан олдсонгүй');
+  return e;
+}
+
+function savePrEmployeeIn(c: MockCompany, id: string | null, input: EmployeeInput): Employee {
+  const d = parse(EmployeeInput, input);
+  const st = prState(c);
+  if (st.employees.some((e) => e.id !== id && e.code === d.code)) fail(409, `"${d.code}" кодтой ажилтан аль хэдийн байна`);
+  if (st.employees.some((e) => e.id !== id && e.registrationNumber === d.registrationNumber)) fail(409, `${d.registrationNumber} регистрийн дугаартай ажилтан аль хэдийн байна`);
+  const fields = { ...d, baseSalary: new Decimal(d.baseSalary).toFixed(2) };
+  if (!id) {
+    const e: Employee = { id: uid(), ...fields };
+    st.employees.push(e);
+    return e;
+  }
+  const e = findPrEmployee(c, id);
+  Object.assign(e, fields);
+  return e;
+}
+
+const prRunDate = (r: { year: number; month: number }): string => lastDayOf(r.year, r.month);
+const prNameOf = (e: Employee): string => `${e.lastName} ${e.firstName}`;
+
+function prTotals(lines: PayrollLine[]): PayrollTotals {
+  const sum = (k: keyof PayrollTotals): string => lines.reduce((s, l) => s.plus(l[k]), new Decimal(0)).toFixed(2);
+  return { gross: sum('gross'), employeeNdsh: sum('employeeNdsh'), employerNdsh: sum('employerNdsh'), pit: sum('pit'), advance: sum('advance'), otherDeductions: sum('otherDeductions'), net: sum('net') };
+}
+
+const prSummary = (r: PrRun): PayrollRunSummary => ({
+  id: r.id,
+  year: r.year,
+  month: r.month,
+  status: r.status,
+  scheduledDays: r.scheduledDays,
+  employeeCount: r.lines.length,
+  totals: prTotals(r.lines),
+  journalEntryId: r.journalEntryId,
+  reversalEntryId: r.reversalEntryId,
+  postedAt: r.postedAt,
+});
+
+const prFull = (r: PrRun): PayrollRun => ({ ...prSummary(r), parameters: r.parameters, employerNdshRate: r.employerNdshRate, lines: r.lines });
+
+type PrInputs = Pick<PayrollLine, 'overtime' | 'bonus' | 'otherAdditions' | 'advance' | 'otherDeductions' | 'note' | 'workedDays'>;
+
+const PR_ZERO = { overtime: '0.00', bonus: '0.00', otherAdditions: '0.00', advance: '0.00', otherDeductions: '0.00', note: null };
+
+function prBuildLine(run: PrRun, e: Employee, inp: PrInputs, id: string): PayrollLine {
+  const calc = calcLine(run.parameters, run.employerNdshRate, {
+    baseSalary: e.baseSalary,
+    workedDays: inp.workedDays,
+    scheduledDays: run.scheduledDays,
+    overtime: inp.overtime,
+    bonus: inp.bonus,
+    otherAdditions: inp.otherAdditions,
+    advance: inp.advance,
+    otherDeductions: inp.otherDeductions,
+    ndshInsured: e.ndshInsured,
+    pitCreditEligible: e.pitCreditEligible,
+  });
+  if (new Decimal(calc.net).isNeg()) fail(400, `${prNameOf(e)}: гарт олгох дүн сөрөг байна — суутгалыг багасгана уу`);
+  return {
+    id,
+    employeeId: e.id,
+    employeeCode: e.code,
+    employeeName: prNameOf(e),
+    registrationNumber: e.registrationNumber,
+    position: e.position,
+    baseSalary: e.baseSalary,
+    workedDays: inp.workedDays,
+    overtime: inp.overtime,
+    bonus: inp.bonus,
+    otherAdditions: inp.otherAdditions,
+    advance: inp.advance,
+    otherDeductions: inp.otherDeductions,
+    note: inp.note,
+    ...calc,
+  };
+}
+
+const prEmployerRate = (c: MockCompany, p: PayrollParameters): string => prState(c).settings!.employerNdshRate ?? p.employerNdshRate;
+
+const prEligible = (e: Employee, year: number, month: number): boolean =>
+  e.isActive && e.hireDate <= lastDayOf(year, month) && (!e.terminationDate || e.terminationDate >= `${periodOf(year, month)}-01`);
+
+function prDefaultInputs(run: PrRun, e: Employee): PrInputs {
+  return { workedDays: String(defaultWorkedDays(run.year, run.month, run.scheduledDays, e.hireDate, e.terminationDate)), ...PR_ZERO };
+}
+
+function createPrRunIn(c: MockCompany, input: CreatePayrollRunInput): PrRun {
+  const d = parse(CreatePayrollRunInput, input);
+  const st = prState(c);
+  if (st.runs.some((r) => r.year === d.year && r.month === d.month && r.status !== 'cancelled')) fail(409, `${d.year} оны ${d.month}-р сард цалингийн тооцоо аль хэдийн байна`);
+  const parameters = parametersFor(lastDayOf(d.year, d.month));
+  const run: PrRun = {
+    id: uid(),
+    year: d.year,
+    month: d.month,
+    status: 'draft',
+    scheduledDays: d.scheduledDays ?? weekdaysInMonth(d.year, d.month),
+    journalEntryId: null,
+    reversalEntryId: null,
+    postedAt: null,
+    parameters,
+    employerNdshRate: prEmployerRate(c, parameters),
+    lines: [],
+  };
+  run.lines = st.employees
+    .filter((e) => prEligible(e, d.year, d.month))
+    .sort((a, b) => a.code.localeCompare(b.code))
+    .map((e) => prBuildLine(run, e, prDefaultInputs(run, e), uid()));
+  st.runs.push(run);
+  return run;
+}
+
+function findPrRun(c: MockCompany, id: string): PrRun {
+  const r = prState(c).runs.find((x) => x.id === id);
+  if (!r) fail(404, 'Цалингийн тооцоо олдсонгүй');
+  return r;
+}
+
+function prDraft(c: MockCompany, id: string): PrRun {
+  const r = findPrRun(c, id);
+  if (r.status !== 'draft') fail(409, 'Зөвхөн ноорог тооцоог өөрчлөх боломжтой');
+  return r;
+}
+
+function updatePrLineIn(c: MockCompany, runId: string, lineId: string, input: PayrollLineInput): PrRun {
+  const d = parse(PayrollLineInput, input);
+  const run = prDraft(c, runId);
+  const idx = run.lines.findIndex((l) => l.id === lineId);
+  if (idx < 0) fail(404, 'Мөр олдсонгүй');
+  const old = run.lines[idx];
+  run.lines[idx] = prBuildLine(run, findPrEmployee(c, old.employeeId), d, old.id);
+  return run;
+}
+
+function refreshPrRunIn(c: MockCompany, runId: string): PrRun {
+  const run = prDraft(c, runId);
+  run.parameters = parametersFor(prRunDate(run));
+  run.employerNdshRate = prEmployerRate(c, run.parameters);
+  const old = new Map(run.lines.map((l) => [l.employeeId, l]));
+  run.lines = prState(c)
+    .employees.filter((e) => prEligible(e, run.year, run.month))
+    .sort((a, b) => a.code.localeCompare(b.code))
+    .map((e) => {
+      const o = old.get(e.id);
+      return prBuildLine(run, e, o ?? prDefaultInputs(run, e), o?.id ?? uid());
+    });
+  return run;
+}
+
+function assertPrPeriodOpen(c: MockCompany, date: string): void {
+  const p = periodFor(c, date);
+  if (p?.status === 'closed') fail(409, `${p.year} оны ${p.month}-р сарын тайлант үе хаагдсан байна`);
+}
+
+function postPrRunIn(c: MockCompany, runId: string, at = nowIso()): PrRun {
+  const run = prDraft(c, runId);
+  if (run.lines.length === 0) fail(409, 'Тооцоонд ажилтан байхгүй тул батлах боломжгүй');
+  const s = prState(c).settings!;
+  const ids = [s.salaryExpenseAccountId, s.employerNdshExpenseAccountId, s.salaryPayableAccountId, s.ndshPayableAccountId, s.pitPayableAccountId, s.deductionAccountId];
+  if (ids.some((v) => !v)) fail(409, 'Цалингийн тохиргооны дансуудыг сонгоно уу');
+  const date = prRunDate(run);
+  assertPrPeriodOpen(c, date);
+  const t = prTotals(run.lines);
+  const dedu = new Decimal(t.advance).plus(t.otherDeductions);
+  const ndshAll = new Decimal(t.employeeNdsh).plus(t.employerNdsh);
+  const rows: [string, string, string][] = [
+    [ids[0]!, t.gross, '0'],
+    [ids[1]!, t.employerNdsh, '0'],
+    [ids[2]!, '0', t.net],
+    [ids[3]!, '0', ndshAll.toFixed(2)],
+    [ids[4]!, '0', t.pit],
+    [ids[5]!, '0', dedu.toFixed(2)],
+  ];
+  const lines: JournalEntryInput['lines'] = rows
+    .filter(([, dr, cr]) => !new Decimal(dr).isZero() || !new Decimal(cr).isZero())
+    .map(([accountId, dr, cr]) => ({ accountId, debit: new Decimal(dr).toFixed(2), credit: new Decimal(cr).toFixed(2) }));
+  const e = createEntry(c, { date, description: `Цалин: ${periodOf(run.year, run.month)}`, lines }, at);
+  e.source = 'payroll';
+  postEntry(c, e.id, at);
+  run.journalEntryId = e.id;
+  run.status = 'posted';
+  run.postedAt = at;
+  return run;
+}
+
+function cancelPrRunIn(c: MockCompany, runId: string, at = nowIso()): PrRun {
+  const run = findPrRun(c, runId);
+  if (run.status !== 'posted') fail(409, 'Зөвхөн батлагдсан тооцоог цуцлах боломжтой');
+  const date = prRunDate(run);
+  assertPrPeriodOpen(c, date);
+  if (run.journalEntryId) {
+    const rev = reverseEntry(c, run.journalEntryId, { date, description: `Цалингийн цуцлалт: ${periodOf(run.year, run.month)}` }, at);
+    rev.source = 'payroll';
+    run.reversalEntryId = rev.id;
+  }
+  run.status = 'cancelled';
+  return run;
+}
+
+function prPayslipIn(c: MockCompany, runId: string, employeeId: string): Payslip {
+  const run = findPrRun(c, runId);
+  const line = run.lines.find((l) => l.employeeId === employeeId);
+  if (!line) fail(404, 'Цалингийн хуудас олдсонгүй');
+  return { companyName: c.name, year: run.year, month: run.month, status: run.status, scheduledDays: run.scheduledDays, line };
+}
+
+const PR_ANNUAL_KEYS = ['gross', 'employeeNdsh', 'employerNdsh', 'pitBeforeCredit', 'pitCredit', 'pit', 'net'] as const;
+
+function prAnnualIn(c: MockCompany, year: number): AnnualPayrollReport {
+  const rows = new Map<string, AnnualPayrollRow>();
+  for (const r of prState(c).runs.filter((x) => x.year === year && x.status === 'posted')) {
+    for (const l of r.lines) {
+      const cur: AnnualPayrollRow = rows.get(l.employeeId) ?? {
+        employeeId: l.employeeId,
+        employeeCode: l.employeeCode,
+        employeeName: l.employeeName,
+        registrationNumber: l.registrationNumber,
+        months: 0,
+        gross: '0.00',
+        employeeNdsh: '0.00',
+        employerNdsh: '0.00',
+        pitBeforeCredit: '0.00',
+        pitCredit: '0.00',
+        pit: '0.00',
+        net: '0.00',
+      };
+      cur.months += 1;
+      for (const k of PR_ANNUAL_KEYS) cur[k] = new Decimal(cur[k]).plus(l[k]).toFixed(2);
+      rows.set(l.employeeId, cur);
+    }
+  }
+  const list = [...rows.values()].sort((a, b) => a.employeeCode.localeCompare(b.employeeCode));
+  const sum = (k: (typeof PR_ANNUAL_KEYS)[number]): string => list.reduce((s, r) => s.plus(r[k]), new Decimal(0)).toFixed(2);
+  return {
+    year,
+    rows: list,
+    totals: { gross: sum('gross'), employeeNdsh: sum('employeeNdsh'), employerNdsh: sum('employerNdsh'), pitBeforeCredit: sum('pitBeforeCredit'), pitCredit: sum('pitCredit'), pit: sum('pit'), net: sum('net') },
+  };
+}
+
+function seedDemoPayroll(c: MockCompany): void {
+  const mk = (code: string, lastName: string, firstName: string, registrationNumber: string, position: string, department: string, baseSalary: string, hireDate: string) =>
+    savePrEmployeeIn(c, null, { code, lastName, firstName, registrationNumber, position, department, hireDate, baseSalary, terminationDate: null, ndshInsured: true, pitCreditEligible: true, bankName: 'Хаан банк', bankAccount: null, phone: null, isActive: true });
+  mk('А-001', 'Бат', 'Болд', 'УЙ85010112', 'Захирал', 'Удирдлага', '4500000', '2023-01-02');
+  mk('А-002', 'Дорж', 'Сараа', 'ЖН90020234', 'Ерөнхий нягтлан бодогч', 'Санхүү', '2200000', '2023-03-01');
+  mk('А-003', 'Ганбат', 'Тулга', 'ПК95030356', 'Худалдааны менежер', 'Борлуулалт', '1200000', '2024-06-03');
+  mk('А-004', 'Нямаа', 'Оюка', 'РЭ99040478', 'Туслах ажилтан', 'Захиргаа', '650000', '2025-02-10');
+  mk('А-005', 'Энх', 'Баяр', 'ШЮ88050590', 'Технологийн захирал', 'Удирдлага', '9000000', '2022-09-01');
+  const at = '2026-10-31T12:00:00.000Z';
+  postPrRunIn(c, createPrRunIn(c, { year: 2026, month: 10 }).id, at);
+}
+
 function seedDemoFixedAssets(c: MockCompany): void {
   const st = faState(c);
   const cat = (code: string) => st.categories.find((x) => x.code === code)!;
@@ -3114,6 +3470,7 @@ export function buildSeedDb(now = new Date()): MockDb {
 
   seedDemoInventory(demo);
   seedDemoFixedAssets(demo);
+  seedDemoPayroll(demo);
 
   // 1, 2-р сарыг хаасан
   for (const p of demo.periods) if (p.year === 2026 && p.month <= 2) p.status = 'closed';
@@ -4261,6 +4618,34 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       }, true),
     getAssetRegister: (q) => run(() => faRegisterIn(tenant().company, q), true),
     getAssetDepreciationReport: (q) => run(() => faDepreciationReportIn(tenant().company, q), true),
+
+    /* Payroll (Цалин) */
+    getPayrollParameters: (date) => run(() => parametersFor(date ?? today())),
+    getPayrollSettings: () => run(() => hydratePrSettings(tenant().company), true),
+    updatePayrollSettings: (input) => run(() => savePrSettingsIn(writer(['owner', 'chief_accountant']), input), true),
+    listEmployees: (q) => run(() => listPrEmployeesIn(tenant().company, q)),
+    createEmployee: (input) => run(() => savePrEmployeeIn(writer(WRITERS), null, input), true),
+    getEmployee: (id) => run(() => findPrEmployee(tenant().company, id), true),
+    updateEmployee: (id, input) => run(() => savePrEmployeeIn(writer(WRITERS), id, input), true),
+    listPayrollRuns: () =>
+      run(() => {
+        const rs = [...prState(tenant().company).runs].sort((a, b) => b.year * 12 + b.month - (a.year * 12 + a.month));
+        return rs.map(prSummary);
+      }, true),
+    createPayrollRun: (input) => run(() => prFull(createPrRunIn(writer(WRITERS), input)), true),
+    getPayrollRun: (id) => run(() => prFull(findPrRun(tenant().company, id)), true),
+    updatePayrollLine: (id, lineId, input) => run(() => prFull(updatePrLineIn(writer(WRITERS), id, lineId, input)), true),
+    refreshPayrollRun: (id) => run(() => prFull(refreshPrRunIn(writer(WRITERS), id)), true),
+    deletePayrollRun: (id) =>
+      run(() => {
+        const c = writer(WRITERS);
+        prDraft(c, id);
+        prState(c).runs = prState(c).runs.filter((r) => r.id !== id);
+      }, true),
+    postPayrollRun: (id) => run(() => prFull(postPrRunIn(writer(WRITERS), id)), true),
+    cancelPayrollRun: (id) => run(() => prFull(cancelPrRunIn(writer(WRITERS), id)), true),
+    getPayslip: (id, employeeId) => run(() => prPayslipIn(tenant().company, id, employeeId), true),
+    getAnnualPayrollReport: (year) => run(() => prAnnualIn(tenant().company, year), true),
 
     /* Inventory (Бараа материал) */
     getInventorySettings: () => run(() => hydrateInventorySettings(tenant().company), true),

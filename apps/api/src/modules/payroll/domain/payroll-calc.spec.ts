@@ -1,0 +1,130 @@
+import { STATUTORY_PARAMETER_SEEDS } from '../parameters/parameters.seed';
+import {
+  calcLine,
+  creditForGross,
+  defaultWorkedDays,
+  isEligibleInMonth,
+  progressivePit,
+  sumTotals,
+  weekdaysBetween,
+  weekdaysInMonth,
+} from './payroll-calc';
+
+const P = STATUTORY_PARAMETER_SEEDS[0];
+const base = {
+  baseSalary: '1000000.00',
+  workedDays: '22',
+  scheduledDays: 22,
+  overtime: '0.00',
+  bonus: '0.00',
+  otherAdditions: '0.00',
+  advance: '0.00',
+  otherDeductions: '0.00',
+  ndshInsured: true,
+  pitCreditEligible: true,
+};
+
+describe('payroll-calc', () => {
+  it('weekdays', () => {
+    expect(weekdaysInMonth(2026, 1)).toBe(22);
+    expect(weekdaysInMonth(2026, 2)).toBe(20);
+    expect(weekdaysBetween('2026-01-03', '2026-01-04')).toBe(0);
+    expect(weekdaysBetween('2026-01-05', '2026-01-05')).toBe(1);
+    expect(weekdaysBetween('2026-01-10', '2026-01-01')).toBe(0);
+  });
+
+  it('proration', () => {
+    expect(defaultWorkedDays(2026, 1, 22, '2020-01-01', null)).toBe('22');
+    expect(defaultWorkedDays(2026, 1, 22, '2026-01-15', null)).toBe('12'); // 15,16,19-23,26-30
+    expect(defaultWorkedDays(2026, 1, 22, '2020-01-01', '2026-01-09')).toBe('7'); // 1,2,5-9
+    expect(defaultWorkedDays(2026, 1, 22, '2026-01-12', '2026-01-16')).toBe('5');
+    expect(defaultWorkedDays(2026, 1, 20, '2026-01-15', null)).toBe('10.91'); // 20x12/22
+  });
+
+  it('eligibility', () => {
+    const e = { hireDate: '2026-02-01', terminationDate: null, isActive: true };
+    expect(isEligibleInMonth(e, 2026, 1)).toBe(false);
+    expect(isEligibleInMonth(e, 2026, 2)).toBe(true);
+    expect(isEligibleInMonth({ ...e, hireDate: '2020-01-01', terminationDate: '2026-01-31' }, 2026, 2)).toBe(false);
+    expect(isEligibleInMonth({ ...e, hireDate: '2020-01-01', terminationDate: '2026-02-01' }, 2026, 2)).toBe(true);
+    expect(isEligibleInMonth({ ...e, isActive: false }, 2026, 2)).toBe(false);
+  });
+
+  it('progressive PIT crosses brackets', () => {
+    expect(progressivePit('1000000', P.pitBrackets).toFixed(2)).toBe('100000.00');
+    expect(progressivePit('10000000', P.pitBrackets).toFixed(2)).toBe('1000000.00');
+    expect(progressivePit('12000000', P.pitBrackets).toFixed(2)).toBe('1300000.00');
+    expect(progressivePit('15000000', P.pitBrackets).toFixed(2)).toBe('1750000.00');
+    expect(progressivePit('17000000', P.pitBrackets).toFixed(2)).toBe('2150000.00');
+    expect(progressivePit('0', P.pitBrackets).toFixed(2)).toBe('0.00');
+    expect(progressivePit('0.05', P.pitBrackets).toFixed(2)).toBe('0.01');
+  });
+
+  it('credit brackets (upTo inclusive, null = no limit)', () => {
+    expect(creditForGross('500000', P.pitCredits).toFixed(2)).toBe('20000.00');
+    expect(creditForGross('500000.01', P.pitCredits).toFixed(2)).toBe('18000.00');
+    expect(creditForGross('3000000', P.pitCredits).toFixed(2)).toBe('10000.00');
+    expect(creditForGross('3000000.01', P.pitCredits).toFixed(2)).toBe('0.00');
+  });
+
+  it('full line, standard', () => {
+    expect(calcLine(base, P, '12.5')).toEqual({
+      earned: '1000000.00',
+      gross: '1000000.00',
+      ndshBase: '1000000.00',
+      employeeNdsh: '115000.00',
+      employerNdsh: '125000.00',
+      pitBeforeCredit: '88500.00',
+      pitCredit: '18000.00',
+      pit: '70500.00',
+      net: '814500.00',
+    });
+  });
+
+  it('credit capped at pitBeforeCredit; not eligible', () => {
+    const small = calcLine({ ...base, baseSalary: '100000.00' }, P, '12.5');
+    expect(small.pitBeforeCredit).toBe('8850.00');
+    expect(small.pitCredit).toBe('8850.00');
+    expect(small.pit).toBe('0.00');
+    const no = calcLine({ ...base, pitCreditEligible: false }, P, '12.5');
+    expect(no.pitCredit).toBe('0.00');
+    expect(no.pit).toBe('88500.00');
+  });
+
+  it('NDSh ceiling and uninsured', () => {
+    const hi = calcLine({ ...base, baseSalary: '12000000.00' }, P, '12.5');
+    expect(hi.ndshBase).toBe('7920000.00');
+    expect(hi.employeeNdsh).toBe('910800.00');
+    expect(hi.employerNdsh).toBe('990000.00');
+    const un = calcLine({ ...base, ndshInsured: false }, P, '12.5');
+    expect([un.ndshBase, un.employeeNdsh, un.employerNdsh]).toEqual(['0.00', '0.00', '0.00']);
+    expect(un.pitBeforeCredit).toBe('100000.00');
+  });
+
+  it('rounding half up per component', () => {
+    const x = calcLine({ ...base, baseSalary: '100.00', workedDays: '1', scheduledDays: 3 }, P, '12.5');
+    expect(x.earned).toBe('33.33');
+    expect(x.employeeNdsh).toBe('3.83'); // 3.83295
+    expect(x.employerNdsh).toBe('4.17'); // 4.16625
+    const y = calcLine({ ...base, baseSalary: '1000001.00', workedDays: '13', overtime: '100.00', bonus: '50.50' }, P, '12.5');
+    expect(y.earned).toBe('590909.68'); // 590909.6818
+    expect(y.gross).toBe('591060.18');
+    expect(y.employeeNdsh).toBe('67971.92'); // 67971.9207
+  });
+
+  it('negative net is reported', () => {
+    expect(Number(calcLine({ ...base, advance: '2000000.00' }, P, '12.5').net)).toBeLessThan(0);
+  });
+
+  it('totals', () => {
+    const a = calcLine(base, P, '12.5');
+    const t = sumTotals([
+      { ...a, advance: '0.00', otherDeductions: '0.00' },
+      { ...a, advance: '5.00', otherDeductions: '0.00' },
+    ]);
+    expect(t.gross).toBe('2000000.00');
+    expect(t.advance).toBe('5.00');
+    expect(t.pit).toBe((2 * Number(a.pit)).toFixed(2));
+  });
+});
+

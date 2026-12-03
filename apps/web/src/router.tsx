@@ -235,6 +235,30 @@ export const router = createBrowserRouter([
                     lazy: () => import('@/pages/fixed-assets/FixedAssetSettingsPage').then((m) => ({ Component: m.FixedAssetSettingsPage })),
                   },
                   {
+                    path: '/payroll/employees',
+                    lazy: () => import('@/pages/payroll/EmployeesPage').then((m) => ({ Component: m.EmployeesPage })),
+                  },
+                  {
+                    path: '/payroll/runs',
+                    lazy: () => import('@/pages/payroll/RunsPages').then((m) => ({ Component: m.PayrollRunsPage })),
+                  },
+                  {
+                    path: '/payroll/runs/:id',
+                    lazy: () => import('@/pages/payroll/RunsPages').then((m) => ({ Component: m.PayrollRunDetailPage })),
+                  },
+                  {
+                    path: '/payroll/runs/:id/payslips/:employeeId',
+                    lazy: () => import('@/pages/payroll/PayslipPage').then((m) => ({ Component: m.PayslipPage })),
+                  },
+                  {
+                    path: '/payroll/reports/annual',
+                    lazy: () => import('@/pages/payroll/AnnualReportPage').then((m) => ({ Component: m.AnnualPayrollReportPage })),
+                  },
+                  {
+                    path: '/settings/payroll',
+                    lazy: () => import('@/pages/payroll/PayrollSettingsPage').then((m) => ({ Component: m.PayrollSettingsPage })),
+                  },
+                  {
                     path: '/settings/inventory',
                     lazy: () => import('@/pages/inventory/InventorySettingsPage').then((m) => ({ Component: m.InventorySettingsPage })),
                   },

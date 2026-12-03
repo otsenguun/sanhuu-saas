@@ -141,7 +141,21 @@ import type {
   DisposeAssetInput,
   FixedAssetSettings,
   FixedAssetSettingsInput,
+  AnnualPayrollReport,
+  CreatePayrollRunInput,
+  Employee,
+  EmployeeInput,
+  EmployeeListQuery,
+  PayrollLineInput,
+  PayrollParameters,
+  PayrollRun,
+  PayrollRunSummary,
+  PayrollSettings,
+  PayrollSettingsInput,
+  Payslip,
 } from '@sanhuu/shared';
+
+export type PayrollEmployeeListQuery = Partial<Omit<EmployeeListQuery, 'page' | 'pageSize'>> & { page?: number; pageSize?: number };
 
 export type FixedAssetListQuery = Partial<Omit<AssetListQuery, 'page' | 'pageSize'>> & { page?: number; pageSize?: number };
 
@@ -387,6 +401,28 @@ export interface ApiClient {
   cancelDepreciationRun(id: string): Promise<DepreciationRun>;
   getAssetRegister(query: AssetRegisterQuery): Promise<AssetRegisterReport>;
   getAssetDepreciationReport(query: DepreciationReportQuery): Promise<DepreciationReport>;
+
+  // Payroll (Цалин)
+  getPayrollParameters(date?: string): Promise<PayrollParameters>;
+  getPayrollSettings(): Promise<PayrollSettings>;
+  /** owner, chief_accountant */
+  updatePayrollSettings(input: PayrollSettingsInput): Promise<PayrollSettings>;
+  listEmployees(query: PayrollEmployeeListQuery): Promise<Paginated<Employee>>;
+  /** код эсвэл РД давхардвал 409 */
+  createEmployee(input: EmployeeInput): Promise<Employee>;
+  getEmployee(id: string): Promise<Employee>;
+  updateEmployee(id: string, input: EmployeeInput): Promise<Employee>;
+  listPayrollRuns(): Promise<PayrollRunSummary[]>;
+  /** тухайн сард draft/posted байвал 409 */
+  createPayrollRun(input: CreatePayrollRunInput): Promise<PayrollRun>;
+  getPayrollRun(id: string): Promise<PayrollRun>;
+  updatePayrollLine(runId: string, lineId: string, input: PayrollLineInput): Promise<PayrollRun>;
+  refreshPayrollRun(id: string): Promise<PayrollRun>;
+  deletePayrollRun(id: string): Promise<void>;
+  postPayrollRun(id: string): Promise<PayrollRun>;
+  cancelPayrollRun(id: string): Promise<PayrollRun>;
+  getPayslip(runId: string, employeeId: string): Promise<Payslip>;
+  getAnnualPayrollReport(year: number): Promise<AnnualPayrollReport>;
 
   // Members & invitations
   listMembers(): Promise<MembersOverview>;

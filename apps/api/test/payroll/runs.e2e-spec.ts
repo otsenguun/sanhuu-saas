@@ -1,0 +1,192 @@
+import { randomUUID } from 'node:crypto';
+import { sql } from 'drizzle-orm';
+import { type Client, client, createCompany, type LedgerTestContext } from '../ledger/ledger-test-app';
+import { createPayrollTestApp, destroyPayrollTestApp } from './payroll-test-app';
+
+interface Line {
+  id: string;
+  employeeId: string;
+  employeeCode: string;
+  workedDays: string;
+  earned: string;
+  gross: string;
+  employeeNdsh: string;
+  employerNdsh: string;
+  pit: string;
+  pitCredit: string;
+  net: string;
+}
+
+describe('Payroll runs', () => {
+  let ctx: LedgerTestContext;
+  let companyId: string;
+  let A: Client;
+  let seq = 0;
+
+  beforeAll(async () => {
+    ctx = await createPayrollTestApp();
+    companyId = await createCompany(ctx, { startYear: 2026, fiscalYearStartMonth: 1, name: 'Цалин ХХК' });
+    A = client(ctx, companyId);
+  });
+  afterAll(() => destroyPayrollTestApp(ctx));
+
+  async function insertEmployee(over: { code: string; hire: string; term?: string | null; salary: string; active?: boolean; insured?: boolean }) {
+    const id = randomUUID();
+    const n = ++seq;
+    await ctx.db.withTenant(companyId, (tx) =>
+      tx.execute(
+        sql`insert into payroll.employees (id, company_id, code, last_name, first_name, registration_number, hire_date, termination_date, base_salary, is_active, ndsh_insured)
+            values (${id}, ${companyId}, ${over.code}, 'Овог', ${'Нэр' + n}, ${'АА0000000' + n}, ${over.hire}, ${over.term ?? null}, ${over.salary}, ${over.active ?? true}, ${over.insured ?? true})`,
+      ),
+    );
+    return id;
+  }
+  async function entryLines(entryId: string) {
+    const r = await ctx.db.withTenant(companyId, (tx) =>
+      tx.execute(
+        sql`select a.code, l.debit::text as debit, l.credit::text as credit from ledger.journal_lines l join ledger.accounts a on a.id = l.account_id where l.entry_id = ${entryId} order by a.code`,
+      ),
+    );
+    return r.rows as { code: string; debit: string; credit: string }[];
+  }
+  const lineBody = (over: Record<string, unknown>) => ({ workedDays: '22', overtime: '0.00', bonus: '0.00', otherAdditions: '0.00', advance: '0.00', otherDeductions: '0.00', note: null, ...over });
+
+  let e1: string;
+  let e2: string;
+  let runId: string;
+  let lines: Line[];
+
+  it('create: eligible employees only, mid-month hire prorated, totals', async () => {
+    e1 = await insertEmployee({ code: 'E1', hire: '2020-01-01', salary: '1000000.00' });
+    e2 = await insertEmployee({ code: 'E2', hire: '2026-01-15', salary: '1100000.00' });
+    await insertEmployee({ code: 'E3', hire: '2026-02-01', salary: '900000.00' });
+    await insertEmployee({ code: 'E4', hire: '2020-01-01', term: '2025-12-31', salary: '900000.00' });
+    await insertEmployee({ code: 'E5', hire: '2020-01-01', salary: '900000.00', active: false });
+    await insertEmployee({ code: 'E6', hire: '2020-01-01', term: '2026-01-31', salary: '800000.00', insured: false });
+
+    await A.post('/payroll/runs', { year: 2026, month: 1 }).expect(201).then((r) => {
+      runId = r.body.id;
+      lines = r.body.lines;
+      expect(r.body.status).toBe('draft');
+      expect(r.body.scheduledDays).toBe(22);
+      expect(r.body.employerNdshRate).toBe('12.5');
+      expect(r.body.parameters.minimumWage).toBe('792000.00');
+    });
+    expect(lines.map((l) => l.employeeCode)).toEqual(['E1', 'E2', 'E6']);
+    const l1 = lines[0];
+    expect([l1.workedDays, l1.gross, l1.employeeNdsh, l1.employerNdsh, l1.pitCredit, l1.pit, l1.net]).toEqual([
+      '22.00', '1000000.00', '115000.00', '125000.00', '18000.00', '70500.00', '814500.00',
+    ]);
+    const l2 = lines[1];
+    expect([l2.workedDays, l2.earned, l2.net]).toEqual(['12.00', '600000.00', '495900.00']);
+    const l6 = lines[2];
+    expect([l6.employeeNdsh, l6.employerNdsh]).toEqual(['0.00', '0.00']);
+
+    await A.post('/payroll/runs', { year: 2026, month: 1 }).expect(409);
+    const list = (await A.get('/payroll/runs').expect(200)).body;
+    expect(list).toHaveLength(1);
+    expect(list[0].employeeCount).toBe(3);
+  });
+
+  it('edit line: bonus/advance recalculated; net < 0 -> 400; worked days > scheduled -> 400', async () => {
+    const l = lines.find((x) => x.employeeCode === 'E1')!;
+    const r = (await A.put(`/payroll/runs/${runId}/lines/${l.id}`, lineBody({ bonus: '200000.00', advance: '50000.00', note: 'Шагнал' })).expect(200)).body;
+    const u = r.lines.find((x: Line) => x.employeeCode === 'E1');
+    expect([u.gross, u.employeeNdsh, u.employerNdsh, u.pitCredit, u.pit, u.net]).toEqual([
+      '1200000.00', '138000.00', '150000.00', '16000.00', '90200.00', '921800.00',
+    ]);
+    const e2l = lines.find((x) => x.employeeCode === 'E2')!;
+    const bad = await A.put(`/payroll/runs/${runId}/lines/${e2l.id}`, lineBody({ workedDays: '12', advance: '5000000.00' })).expect(400);
+    expect(JSON.stringify(bad.body)).toContain('Овог Нэр2');
+    await A.put(`/payroll/runs/${runId}/lines/${e2l.id}`, lineBody({ workedDays: '23' })).expect(400);
+    await A.put(`/payroll/runs/${runId}/lines/${e2l.id}`, lineBody({ workedDays: '12' })).expect(200);
+  });
+
+  it('refresh: adds new, removes ineligible, keeps manual inputs', async () => {
+    await ctx.db.withTenant(companyId, async (tx) => {
+      await tx.execute(sql`update payroll.employees set is_active = false where company_id = ${companyId} and code = 'E6'`);
+      await tx.execute(sql`update payroll.employees set base_salary = '1100000.00' where company_id = ${companyId} and code = 'E1'`);
+    });
+    const e7 = await insertEmployee({ code: 'E7', hire: '2020-01-01', salary: '500000.00' });
+    const r = (await A.post(`/payroll/runs/${runId}/refresh`).expect(200)).body;
+    expect(r.lines.map((x: Line) => x.employeeCode)).toEqual(['E1', 'E2', 'E7']);
+    const u = r.lines.find((x: Line) => x.employeeCode === 'E1');
+    // base 1.1M + bonus 200k = 1.3M gross; advance 50k kept
+    expect(u.gross).toBe('1300000.00');
+    expect(r.lines.find((x: Line) => x.employeeCode === 'E7').employeeId).toBe(e7);
+    // restore
+    await ctx.db.withTenant(companyId, async (tx) => {
+      await tx.execute(sql`update payroll.employees set base_salary = '1000000.00' where company_id = ${companyId} and code = 'E1'`);
+      await tx.execute(sql`update payroll.employees set is_active = false where company_id = ${companyId} and code = 'E7'`);
+    });
+    const r2 = (await A.post(`/payroll/runs/${runId}/refresh`).expect(200)).body;
+    expect(r2.lines.map((x: Line) => x.employeeCode)).toEqual(['E1', 'E2']);
+    expect(r2.lines[0].gross).toBe('1200000.00');
+    expect(r2.totals.gross).toBe('1800000.00');
+    lines = r2.lines;
+  });
+
+  it('roles; post -> exact balanced journal; immutable afterwards; payslip', async () => {
+    await client(ctx, companyId, 'viewer').post(`/payroll/runs/${runId}/post`).expect(403);
+    await client(ctx, companyId, 'viewer').post('/payroll/runs', { year: 2026, month: 2 }).expect(403);
+    await client(ctx, companyId, 'viewer').get('/payroll/runs').expect(200);
+
+    const r = (await A.post(`/payroll/runs/${runId}/post`).expect(200)).body;
+    expect(r.status).toBe('posted');
+    expect(r.totals).toMatchObject({ gross: '1800000.00', employeeNdsh: '207000.00', employerNdsh: '225000.00', pit: '125300.00', advance: '50000.00', net: '1417700.00' });
+    const jl = await entryLines(r.journalEntryId);
+    expect(jl).toEqual([
+      { code: '1701', debit: '0.00', credit: '50000.00' },
+      { code: '3201', debit: '0.00', credit: '1417700.00' },
+      { code: '3202', debit: '0.00', credit: '432000.00' },
+      { code: '3303', debit: '0.00', credit: '125300.00' },
+      { code: '7301', debit: '1800000.00', credit: '0.00' },
+      { code: '7302', debit: '225000.00', credit: '0.00' },
+    ]);
+
+    await A.post(`/payroll/runs/${runId}/post`).expect(409);
+    await A.post(`/payroll/runs/${runId}/refresh`).expect(409);
+    await A.put(`/payroll/runs/${runId}/lines/${lines[0].id}`, lineBody({})).expect(409);
+    await A.del(`/payroll/runs/${runId}`).expect(409);
+    await A.post('/payroll/runs', { year: 2026, month: 1 }).expect(409);
+
+    const ps = (await A.get(`/payroll/runs/${runId}/payslips/${e1}`).expect(200)).body;
+    expect(ps.companyName).toBe('Цалин ХХК');
+    expect([ps.year, ps.month, ps.status, ps.line.net]).toEqual([2026, 1, 'posted', '921800.00']);
+    await A.get(`/payroll/runs/${runId}/payslips/${randomUUID()}`).expect(404);
+  });
+
+  it('cancel -> reversal; new run for the same month allowed; delete draft', async () => {
+    const c = (await A.post(`/payroll/runs/${runId}/cancel`).expect(200)).body;
+    expect(c.status).toBe('cancelled');
+    const rev = await entryLines(c.reversalEntryId);
+    expect(rev.find((x) => x.code === '7301')).toEqual({ code: '7301', debit: '0.00', credit: '1800000.00' });
+    expect(rev.find((x) => x.code === '3201')).toEqual({ code: '3201', debit: '1417700.00', credit: '0.00' });
+    await A.post(`/payroll/runs/${runId}/cancel`).expect(409);
+
+    const n = (await A.post('/payroll/runs', { year: 2026, month: 1 }).expect(201)).body;
+    expect(n.id).not.toBe(runId);
+    expect(n.lines).toHaveLength(2);
+    runId = n.id;
+    expect(((await A.get('/payroll/runs').expect(200)).body as unknown[]).length).toBe(2);
+
+    // closed period -> post 409
+    const periods = (await A.get('/ledger/periods?year=2026').expect(200)).body as { id: string; month: number }[];
+    const jan = periods.find((p) => p.month === 1)!;
+    await A.post(`/ledger/periods/${jan.id}/close`).expect(200);
+    await A.post(`/payroll/runs/${runId}/post`).expect(409);
+    await A.post(`/ledger/periods/${jan.id}/reopen`).expect(200);
+
+    await A.del(`/payroll/runs/${runId}`).expect(204);
+    await A.get(`/payroll/runs/${runId}`).expect(404);
+  });
+
+  it('post fails with 400 when settings account is missing', async () => {
+    await ctx.db.withTenant(companyId, (tx) =>
+      tx.execute(sql`update payroll.settings set pit_payable_account_id = null where company_id = ${companyId}`),
+    );
+    const n = (await A.post('/payroll/runs', { year: 2026, month: 2 }).expect(201)).body;
+    const r = await A.post(`/payroll/runs/${n.id}/post`).expect(400);
+    expect(JSON.stringify(r.body)).toContain('ХХОАТ');
+  });
+});

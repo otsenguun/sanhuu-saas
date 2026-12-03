@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest';
+import { emptyEmployeeDraft, employeeToDraft, isLineDirty, lineToDraft, parseEmployeeDraft, parseLineDraft, toEmployeeInput, toLineInput } from './payroll';
+
+const valid = () => ({ ...emptyEmployeeDraft('2026-12-01'), code: 'А-9', lastName: 'Бат', firstName: 'Болд', registrationNumber: 'уй85010112', baseSalary: '1,200,000.5' });
+
+describe('employee form mapping', () => {
+  it('uppercases regno, normalizes salary and nulls blanks', () => {
+    const i = toEmployeeInput({ ...valid(), position: '  ', terminationDate: '' });
+    expect(i).toMatchObject({ registrationNumber: 'УЙ85010112', baseSalary: '1200000.50', position: null, terminationDate: null, ndshInsured: true });
+    expect(parseEmployeeDraft(valid()).ok).toBe(true);
+  });
+
+  it('reports field errors (regno, termination before hire)', () => {
+    const bad = parseEmployeeDraft({ ...valid(), registrationNumber: 'AB123', terminationDate: '2026-11-01', code: '' });
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) {
+      expect(Object.keys(bad.errors)).toEqual(expect.arrayContaining(['registrationNumber', 'terminationDate', 'code']));
+    }
+  });
+
+  it('round-trips an employee', () => {
+    const e = { id: '3f2504e0-4f89-41d3-9a0c-0305e82c3301', ...(parseEmployeeDraft(valid()) as { data: object }).data } as Parameters<typeof employeeToDraft>[0];
+    expect(toEmployeeInput(employeeToDraft(e)).baseSalary).toBe('1200000.50');
+  });
+});
+
+describe('line draft mapping', () => {
+  const line = { workedDays: '22', overtime: '0.00', bonus: '50000.00', otherAdditions: '0.00', advance: '100000.00', otherDeductions: '0.00' } as Parameters<typeof lineToDraft>[0];
+
+  it('blanks zeros and maps back to contract input', () => {
+    const d = lineToDraft(line);
+    expect(d).toMatchObject({ overtime: '', bonus: '50000.00' });
+    expect(toLineInput(d, null)).toMatchObject({ workedDays: '22', overtime: '0.00', bonus: '50000.00', advance: '100000.00', note: null });
+  });
+
+  it('detects dirtiness and validates worked days', () => {
+    const d = lineToDraft(line);
+    expect(isLineDirty(d, line)).toBe(false);
+    expect(isLineDirty({ ...d, bonus: '50000' }, line)).toBe(false);
+    expect(isLineDirty({ ...d, advance: '1' }, line)).toBe(true);
+    expect(parseLineDraft({ ...d, workedDays: 'abc' }, null).ok).toBe(false);
+    expect(parseLineDraft({ ...d, workedDays: '21.5' }, null).ok).toBe(true);
+  });
+});

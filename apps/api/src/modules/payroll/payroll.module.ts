@@ -1,5 +1,10 @@
 import { Module } from '@nestjs/common';
 import { LedgerModule } from '../ledger/ledger.module';
+import { EmployeesService } from './employees/employees.service';
+import { PayrollController } from './payroll.controller';
+import { PayrollAnnualService } from './reports/annual.service';
+import { PayrollRunsController } from './runs/payroll-runs.controller';
+import { PayrollRunsService } from './runs/payroll-runs.service';
 import { PayrollParametersService } from './parameters/parameters.service';
 import { PayrollSettingsService } from './settings/payroll-settings.service';
 
@@ -13,13 +18,18 @@ import { PayrollSettingsService } from './settings/payroll-settings.service';
   imports: [LedgerModule],
   controllers: [
     // --- агент A ---
+    PayrollController,
     // --- агент B ---
+    PayrollRunsController,
   ],
   providers: [
     PayrollParametersService,
     PayrollSettingsService,
     // --- агент A ---
+    EmployeesService,
+    PayrollAnnualService,
     // --- агент B ---
+    PayrollRunsService,
   ],
 })
 export class PayrollModule {}

@@ -25,6 +25,7 @@ import {
   History,
   ShieldCheck,
   UserCog,
+  Banknote,
   Coins,
   FileText,
   HandCoins,
@@ -97,6 +98,14 @@ const NAV: NavSection[] = [
     ],
   },
   {
+    title: 'Цалин',
+    items: [
+      { to: '/payroll/employees', label: 'Ажилтан', icon: Users },
+      { to: '/payroll/runs', label: 'Цалингийн тооцоо', icon: Banknote },
+      { to: '/payroll/reports/annual', label: 'Жилийн тайлан', icon: ClipboardList },
+    ],
+  },
+  {
     title: 'Мөнгөн хөрөнгө',
     items: [
       { to: '/treasury/accounts', label: 'Касс, харилцах', icon: Wallet },
@@ -126,6 +135,7 @@ const NAV: NavSection[] = [
       { to: '/settings/invoicing', label: 'Борлуулалтын тохиргоо', icon: Settings2 },
       { to: '/settings/inventory', label: 'Бараа материалын тохиргоо', icon: Settings2 },
       { to: '/settings/fixed-assets', label: 'Үндсэн хөрөнгийн тохиргоо', icon: Settings2 },
+      { to: '/settings/payroll', label: 'Цалингийн тохиргоо', icon: Settings2 },
       { to: '/settings/ebarimt', label: 'e-barimt тохиргоо', icon: Settings2 },
       { to: '/settings/opening-balances', label: 'Эхний үлдэгдэл', icon: Coins },
       { to: '/settings/billing', label: 'Захиалга', icon: CreditCard },

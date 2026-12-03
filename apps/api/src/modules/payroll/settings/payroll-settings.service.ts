@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
+import type { PayrollSettings, PayrollSettingsInput } from '@sanhuu/shared';
 import { and, eq, inArray } from 'drizzle-orm';
-import type { Tx } from '../../../db/db.service';
+import { DbService, type Tx } from '../../../db/db.service';
 import { accounts, payrollSettings } from '../../../db/schema';
+import { assertAccounts } from '../../invoicing/invoicing.common';
 
 /** Стандарт дансны кодууд */
 export const DEFAULT_PAYROLL_ACCOUNT_CODES = {
@@ -22,6 +24,60 @@ export type PayrollSettingsRow = typeof payrollSettings.$inferSelect;
  */
 @Injectable()
 export class PayrollSettingsService {
+  constructor(private readonly dbs: DbService) {}
+
+  get(companyId: string): Promise<PayrollSettings> {
+    return this.dbs.withTenant(companyId, async (tx) => this.toDto(tx, companyId, await this.ensure(tx, companyId)));
+  }
+
+  update(companyId: string, input: PayrollSettingsInput): Promise<PayrollSettings> {
+    return this.dbs.withTenant(companyId, async (tx) => {
+      await assertAccounts(tx, companyId, [
+        { accountId: input.salaryExpenseAccountId, label: 'Цалингийн зардлын данс', types: ['expense'] },
+        { accountId: input.employerNdshExpenseAccountId, label: 'Ажил олгогчийн НДШ-ийн зардлын данс', types: ['expense'] },
+        { accountId: input.salaryPayableAccountId, label: 'Цалингийн өглөгийн данс', types: ['liability'] },
+        { accountId: input.ndshPayableAccountId, label: 'НДШ-ийн өглөгийн данс', types: ['liability'] },
+        { accountId: input.pitPayableAccountId, label: 'ХХОАТ-ын өглөгийн данс', types: ['liability'] },
+        { accountId: input.deductionAccountId, label: 'Суутгалын данс', types: ['asset'] },
+      ]);
+      await this.ensure(tx, companyId);
+      const [row] = await tx
+        .update(payrollSettings)
+        .set({ ...input, updatedAt: new Date() })
+        .where(eq(payrollSettings.companyId, companyId))
+        .returning();
+      return this.toDto(tx, companyId, row);
+    });
+  }
+
+  private async toDto(tx: Tx, companyId: string, row: PayrollSettingsRow): Promise<PayrollSettings> {
+    const ids = [
+      row.salaryExpenseAccountId,
+      row.employerNdshExpenseAccountId,
+      row.salaryPayableAccountId,
+      row.ndshPayableAccountId,
+      row.pitPayableAccountId,
+      row.deductionAccountId,
+    ].filter((x): x is string => !!x);
+    const accs = ids.length
+      ? await tx
+          .select({ id: accounts.id, code: accounts.code, name: accounts.name })
+          .from(accounts)
+          .where(and(eq(accounts.companyId, companyId), inArray(accounts.id, ids)))
+      : [];
+    const byId = new Map(accs.map((a) => [a.id, a]));
+    const ref = (id: string | null) => (id ? (byId.get(id) ?? null) : null);
+    return {
+      salaryExpenseAccount: ref(row.salaryExpenseAccountId),
+      employerNdshExpenseAccount: ref(row.employerNdshExpenseAccountId),
+      salaryPayableAccount: ref(row.salaryPayableAccountId),
+      ndshPayableAccount: ref(row.ndshPayableAccountId),
+      pitPayableAccount: ref(row.pitPayableAccountId),
+      deductionAccount: ref(row.deductionAccountId),
+      employerNdshRate: row.employerNdshRate === null ? null : String(Number(row.employerNdshRate)),
+    };
+  }
+
   async ensure(tx: Tx, companyId: string): Promise<PayrollSettingsRow> {
     const [existing] = await tx.select().from(payrollSettings).where(eq(payrollSettings.companyId, companyId)).limit(1);
     if (existing) return existing;
