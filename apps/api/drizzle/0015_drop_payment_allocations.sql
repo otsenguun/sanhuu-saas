@@ -1,0 +1,1 @@
+DROP TABLE "invoicing"."payment_allocations" CASCADE;

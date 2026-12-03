@@ -117,6 +117,25 @@ import {
   type Warehouse,
 } from '@sanhuu/shared';
 import {
+  AutoSettleInput,
+  CreateSettlementInput,
+  OpenItemQuery,
+  type AutoSettleResult,
+  type OpenItem,
+  type OpenItemDetail,
+  type OpenItemDocument,
+  type PartnerLedger,
+} from '@sanhuu/shared';
+import {
+  buildOpenItems,
+  buildSummary,
+  checkSettlement,
+  planAutoSettle,
+  queryOpenItems,
+  type ArapLine,
+  type StoredSettlement as ArapSettlement,
+} from './arap-logic';
+import {
   assertLatest,
   balanceOf,
   computeBalanceReport,
@@ -173,7 +192,7 @@ import { addMonths, buildSchedule, monthAmounts, periodOf, plannedAccumulated, s
 import { ApiRequestError, PaymentRequiredError } from '../errors';
 import { companyStore, subscriptionEvents, tokenStore } from '../session';
 import { safeStorage } from '@/lib/storage';
-import { endOfMonth, today } from '@/lib/dates';
+import { endOfMonth, today, toIsoDate as toIso } from '@/lib/dates';
 import { descendantIds } from '@/lib/account-tree';
 import {
   computeGeneralLedger,
@@ -480,6 +499,8 @@ type MockCompany = {
   inventory?: InventoryState;
   fixedAssets?: FaState;
   payroll?: PayrollState;
+  /** Авлага/өглөгийн тулгалтууд (хуучин өгөгдөлд байхгүй) */
+  arap?: { settlements: ArapSettlement[] };
 };
 
 /* Үндсэн хөрөнгийн хадгалалтын хэлбэр */
@@ -587,6 +608,7 @@ function buildAccounts(): Account[] {
       parentId: parent?.id ?? null,
       isGroup: t.isGroup ?? false,
       isActive: true,
+      partnerLedger: t.partnerLedger ?? null,
     });
   }
   return [...byCode.values()];
@@ -765,6 +787,7 @@ function reverseEntry(c: MockCompany, id: string, input: ReverseInput, postedAt 
   c.entries.push(rev);
   orig.status = 'reversed';
   orig.reversedById = rev.id;
+  arapOnReverse(c, orig, rev, postedAt);
   return rev;
 }
 
@@ -794,6 +817,181 @@ function ledgerLines(c: MockCompany): LedgerLine[] {
     }
   }
   return out;
+}
+
+/* ---------------- Авлага / өглөг (arap) ---------------- */
+
+function arapStateOf(c: MockCompany): { settlements: ArapSettlement[] } {
+  // Хуучин хадгалагдсан өгөгдөл: тэмдэггүй дансанд стандарт тэмдэг онооно
+  for (const a of c.accounts) {
+    if (a.partnerLedger === undefined) a.partnerLedger = a.isGroup ? null : a.code === '1201' ? 'receivable' : a.code === '3101' ? 'payable' : null;
+  }
+  return (c.arap ??= { settlements: [] });
+}
+
+function arapLines(c: MockCompany): ArapLine[] {
+  const accById = new Map(c.accounts.map((a) => [a.id, a]));
+  const invoices = invState(c).invoices;
+  const out: ArapLine[] = [];
+  for (const e of c.entries) {
+    if (e.status === 'draft' || !e.number) continue;
+    let document: OpenItemDocument | null = null;
+    let dueDate = e.date;
+    if (e.sourceDocumentId && e.source === 'invoicing') {
+      const inv = invoices.find((i) => i.id === e.sourceDocumentId);
+      if (inv) {
+        document = { type: inv.kind === 'sales' ? 'sales_invoice' : 'purchase_invoice', id: inv.id, number: inv.number };
+        if (inv.journalEntryId === e.id) dueDate = inv.dueDate;
+      }
+    } else if (e.sourceDocumentId && e.source === 'treasury') {
+      const d = c.cashDocs.find((x) => x.id === e.sourceDocumentId);
+      if (d) document = { type: d.type === 'receipt' ? 'cash_receipt' : 'cash_payment', id: d.id, number: d.number };
+    } else if (e.source === 'inventory') document = { type: 'inventory', id: e.sourceDocumentId, number: null };
+    else if (e.source === 'fixed_assets') document = { type: 'fixed_asset', id: e.sourceDocumentId, number: null };
+    else if (e.source === 'payroll') document = { type: 'payroll', id: e.sourceDocumentId, number: null };
+    for (const l of e.lines) {
+      const a = accById.get(l.accountId);
+      if (!a?.partnerLedger || !l.partnerId) continue;
+      out.push({
+        lineId: l.id,
+        entryId: e.id,
+        entryNumber: e.number,
+        source: e.source,
+        document,
+        date: e.date,
+        dueDate,
+        partnerId: l.partnerId,
+        partnerName: partnerNameOf(c, l.partnerId) ?? '',
+        accountId: a.id,
+        accountCode: a.code,
+        side: a.partnerLedger,
+        debit: l.debit,
+        credit: l.credit,
+        description: l.description ?? e.description,
+      });
+    }
+  }
+  return out;
+}
+
+const arapItemsIn = (c: MockCompany, asOf: string): OpenItem[] => buildOpenItems(arapLines(c), arapStateOf(c).settlements, asOf);
+
+function arapUnassigned(c: MockCompany): number {
+  const ledger = new Set(c.accounts.filter((a) => a.partnerLedger).map((a) => a.id));
+  let n = 0;
+  for (const e of c.entries) {
+    if (e.status === 'draft' || !e.number) continue;
+    for (const l of e.lines) if (ledger.has(l.accountId) && !l.partnerId && !new Decimal(l.debit).minus(l.credit).isZero()) n++;
+  }
+  return n;
+}
+
+function arapDetailIn(c: MockCompany, lineId: string, asOf: string): OpenItemDetail {
+  const items = arapItemsIn(c, asOf);
+  const byId = new Map(items.map((i) => [i.lineId, i]));
+  const item = byId.get(lineId);
+  if (!item) fail(404, 'Тооцооны мөр олдсонгүй');
+  const settlements = arapStateOf(c)
+    .settlements.filter((s) => s.debitLineId === lineId || s.creditLineId === lineId)
+    .map((s) => {
+      const counterpart = byId.get(s.debitLineId === lineId ? s.creditLineId : s.debitLineId);
+      return counterpart ? { ...s, counterpart } : null;
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return { ...item, settlements };
+}
+
+function arapCandidatesIn(c: MockCompany, lineId: string, asOf: string): OpenItem[] {
+  const items = arapItemsIn(c, asOf);
+  const item = items.find((i) => i.lineId === lineId);
+  if (!item) fail(404, 'Тооцооны мөр олдсонгүй');
+  return items.filter(
+    (i) => i.status === 'open' && i.partnerId === item.partnerId && i.accountId === item.accountId && i.direction !== item.direction,
+  );
+}
+
+function createSettlementIn(
+  c: MockCompany,
+  input: CreateSettlementInput,
+  kind: 'manual' | 'auto',
+  today: string,
+  createdAt = nowIso(),
+  items: OpenItem[] = arapItemsIn(c, today),
+): ArapSettlement {
+  const err = checkSettlement(new Map(items.map((i) => [i.lineId, i])), input);
+  if (err) fail(err.status, err.message);
+  const d = items.find((i) => i.lineId === input.debitLineId)!;
+  const s: ArapSettlement = {
+    id: uid(),
+    debitLineId: input.debitLineId,
+    creditLineId: input.creditLineId,
+    partnerId: d.partnerId,
+    accountId: d.accountId,
+    amount: new Decimal(input.amount).toFixed(2),
+    date: today,
+    kind,
+    createdAt,
+    createdByName: null,
+  };
+  arapStateOf(c).settlements.push(s);
+  return s;
+}
+
+function autoSettleIn(c: MockCompany, input: AutoSettleInput, today: string): AutoSettleResult {
+  const data = parse(AutoSettleInput, input);
+  const items = arapItemsIn(c, today).filter(
+    (i) => i.side === data.side && i.partnerId === data.partnerId && (!data.accountId || i.accountId === data.accountId),
+  );
+  const plan = planAutoSettle(items);
+  let total = new Decimal(0);
+  for (const p of plan) {
+    arapStateOf(c).settlements.push({
+      id: uid(),
+      debitLineId: p.debitLineId,
+      creditLineId: p.creditLineId,
+      partnerId: p.partnerId,
+      accountId: p.accountId,
+      amount: p.amount,
+      date: today,
+      kind: 'auto',
+      createdAt: nowIso(),
+      createdByName: null,
+    });
+    total = total.plus(p.amount);
+  }
+  return { created: plan.length, amount: total.toFixed(2) };
+}
+
+/** Бичилтийг сторнодоход: эх мөрийн бусад тулгалтыг устгаж, эх ↔ сторно мөрийг reversal-аар хаана */
+function arapOnReverse(c: MockCompany, orig: StoredEntry, rev: StoredEntry, at: string): void {
+  const st = arapStateOf(c);
+  const accById = new Map(c.accounts.map((a) => [a.id, a]));
+  orig.lines.forEach((l, i) => {
+    const r = rev.lines[i];
+    if (!r || !l.partnerId || !accById.get(l.accountId)?.partnerLedger) return;
+    const net = new Decimal(l.debit).minus(l.credit);
+    if (net.isZero()) return;
+    st.settlements = st.settlements.filter((s) => s.debitLineId !== l.id && s.creditLineId !== l.id);
+    st.settlements.push({
+      id: uid(),
+      debitLineId: net.gt(0) ? l.id : r.id,
+      creditLineId: net.gt(0) ? r.id : l.id,
+      partnerId: l.partnerId,
+      accountId: l.accountId,
+      amount: net.abs().toFixed(2),
+      date: rev.date,
+      kind: 'reversal',
+      createdAt: at,
+      createdByName: null,
+    });
+  });
+}
+
+function validatePartnerLedger(type: Account['type'], isGroup: boolean, pl: PartnerLedger | null | undefined): void {
+  if (!pl) return;
+  if (isGroup) fail(400, 'Бүлэг дансыг тооцооны данс болгох боломжгүй');
+  if (type !== 'asset' && type !== 'liability') fail(400, 'Зөвхөн хөрөнгө, өр төлбөрийн данс тооцооны данс байж болно');
 }
 
 /* ---------------- Харилцагч ---------------- */
@@ -3951,7 +4149,9 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
           parentId,
           isGroup: data.isGroup,
           isActive: true,
+          partnerLedger: data.partnerLedger,
         };
+        validatePartnerLedger(account.type, account.isGroup, account.partnerLedger);
         company.accounts.push(account);
         return account;
       }, true),
@@ -3974,6 +4174,12 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         }
         if (data.name !== undefined) account.name = data.name.trim();
         if (data.isActive !== undefined) account.isActive = data.isActive;
+        if (data.partnerLedger !== undefined && data.partnerLedger !== account.partnerLedger) {
+          validatePartnerLedger(account.type, account.isGroup, data.partnerLedger);
+          const used = arapStateOf(company).settlements.some((s) => s.accountId === account.id);
+          if (used) fail(409, 'Тулгалттай мөртэй дансны тооцооны тэмдгийг өөрчлөх боломжгүй');
+          account.partnerLedger = data.partnerLedger;
+        }
         return account;
       }, true),
 
@@ -4536,6 +4742,36 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       }, true),
 
     listUnallocatedPayments: (q) => run(() => unallocatedPaymentsIn(tenant().company, q.partnerId, q.kind)),
+
+    /* Авлага / өглөг */
+    getArapSummary: (date) =>
+      run(() => {
+        const { company } = tenant();
+        const d = date ?? toIso(clock());
+        return buildSummary(arapItemsIn(company, d), d, arapUnassigned(company));
+      }),
+    listOpenItems: (q) =>
+      run(() => {
+        const { company } = tenant();
+        const data = parse(OpenItemQuery, q);
+        return queryOpenItems(arapItemsIn(company, toIso(clock())), data);
+      }),
+    getOpenItem: (lineId) => run(() => arapDetailIn(tenant().company, lineId, toIso(clock()))),
+    listSettlementCandidates: (lineId) => run(() => arapCandidatesIn(tenant().company, lineId, toIso(clock()))),
+    createSettlement: (input) =>
+      run(() => {
+        const company = writer(WRITERS);
+        return createSettlementIn(company, parse(CreateSettlementInput, input), 'manual', toIso(clock()));
+      }, true),
+    autoSettle: (input) => run(() => autoSettleIn(writer(WRITERS), input, toIso(clock())), true),
+    deleteSettlement: (id) =>
+      run(() => {
+        const st = arapStateOf(writer(WRITERS));
+        const s = st.settlements.find((x) => x.id === id);
+        if (!s) fail(404, 'Тулгалт олдсонгүй');
+        if (s.kind === 'reversal') fail(409, 'Сторногийн тулгалтыг устгах боломжгүй');
+        st.settlements = st.settlements.filter((x) => x.id !== id);
+      }, true),
 
     /* Invoicing: тайлан */
     getAgingReport: (q) => run(() => agingIn(tenant().company, q)),

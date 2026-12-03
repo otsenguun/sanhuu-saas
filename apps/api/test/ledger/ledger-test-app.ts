@@ -99,7 +99,8 @@ export async function destroyLedgerTestApp(ctx: LedgerTestContext | undefined): 
   for (const id of companies) {
     // RLS идэвхтэй (sanhuu_app role) үед ч ажиллахын тулд tenant тохируулна
     await db.withTenant(id, async (tx) => {
-      // treasury → ledger → partners (FK дарааллаар)
+      // arap → treasury → ledger → partners (FK дарааллаар)
+      await tx.execute(sql`delete from arap.settlements where company_id = ${id}`);
       await tx.execute(sql`delete from treasury.cash_documents where company_id = ${id}`);
       await tx.execute(sql`delete from treasury.cash_document_sequences where company_id = ${id}`);
       await tx.execute(sql`delete from treasury.transaction_templates where company_id = ${id}`);

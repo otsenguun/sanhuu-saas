@@ -38,9 +38,11 @@ export const MODULE_GROUPS: ModuleGroup[] = [
         label: 'Авлага / Өглөг',
         icon: HandCoins,
         tabs: [
+          { label: 'Нэгтгэл', to: '/arap' },
           {
             label: 'Авлага',
             children: [
+              { to: '/arap/receivables', label: 'Жагсаалт' },
               { to: '/sales/invoices', label: 'Борлуулалтын нэхэмжлэх' },
               { to: '/ebarimt/receipts', label: 'e-barimt баримт' },
               { to: '/reports/receivables-aging', label: 'Насжилт' },
@@ -49,6 +51,7 @@ export const MODULE_GROUPS: ModuleGroup[] = [
           {
             label: 'Өглөг',
             children: [
+              { to: '/arap/payables', label: 'Жагсаалт' },
               { to: '/purchases/invoices', label: 'Худалдан авалтын нэхэмжлэх' },
               { to: '/reports/payables-aging', label: 'Насжилт' },
             ],

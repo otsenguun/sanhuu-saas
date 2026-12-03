@@ -79,7 +79,7 @@ describe('Invoicing ↔ Inventory link (e2e)', () => {
     if (ctx) {
       for (const id of ctx.companies) {
         await ctx.db.withTenant(id, async (tx) => {
-          await tx.execute(sql`delete from invoicing.payment_allocations where company_id = ${id}`);
+          await tx.execute(sql`delete from arap.settlements where company_id = ${id}`);
           await tx.execute(sql`delete from invoicing.invoices where company_id = ${id}`);
           for (const t of ['layer_consumptions', 'cost_layers', 'movements', 'stock_balances', 'document_lines', 'documents', 'document_sequences', 'settings', 'items', 'warehouses']) {
             await tx.execute(sql.raw(`delete from inventory.${t} where company_id = '${id}'`));

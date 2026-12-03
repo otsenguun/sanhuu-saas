@@ -108,7 +108,7 @@ describe('mock billing', () => {
     const second = (await api.listCompanies()).find((c) => c.role === 'accountant')!;
     companyStore.set(second.id);
     expect((await api.getSubscription()).canWrite).toBe(false);
-    const err = await errorOf(api.createAccount({ code: '9999', name: 'Тест данс', type: 'asset', isGroup: false }));
+    const err = await errorOf(api.createAccount({ code: '9999', name: 'Тест данс', type: 'asset', isGroup: false, partnerLedger: null }));
     expect((err as ApiRequestError).status).toBe(402);
     await expect(api.checkout({ planCode: 'starter', period: 'monthly' })).rejects.toMatchObject({ status: 403 });
     await expect(api.listBillingInvoices()).rejects.toMatchObject({ status: 403 });

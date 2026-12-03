@@ -78,7 +78,7 @@ describe('http ApiClient', () => {
   it('maps API error messages (string[]) and handles 204', async () => {
     handler = () => json(400, { statusCode: 400, message: ['Мөр 1 буруу', 'Мөр 2 буруу'], error: 'Bad Request' });
     const api = createHttpApi('/api');
-    const err = await api.createAccount({ code: '1', name: 'x', type: 'asset', isGroup: false }).catch((e: unknown) => e);
+    const err = await api.createAccount({ code: '1', name: 'x', type: 'asset', isGroup: false, partnerLedger: null }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiRequestError);
     expect((err as ApiRequestError).message).toBe('Мөр 1 буруу\nМөр 2 буруу');
 

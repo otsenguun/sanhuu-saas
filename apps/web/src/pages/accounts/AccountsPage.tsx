@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Folder, FolderOpen, Pencil, Plus, Search } from 'lucide-react';
-import { AccountType, AccountTypeLabel, type Account } from '@sanhuu/shared';
+import { AccountType, AccountTypeLabel, PartnerLedgerLabel, type Account } from '@sanhuu/shared';
 import { useAccounts, useCurrentCompany, useUpdateAccount } from '@/api/hooks';
 import { buildAccountTree, flattenTree, searchWithAncestors } from '@/lib/account-tree';
 import { cn } from '@/lib/cn';
@@ -171,6 +171,11 @@ export function AccountsPage() {
                       <td className="px-3 py-1.5 text-slate-600">{a.normalBalance === 'debit' ? 'Дебит' : 'Кредит'}</td>
                       <td className="px-3 py-1.5">
                         {a.isGroup ? <Badge tone="amber">Бүлэг</Badge> : <Badge tone="gray">Дэд данс</Badge>}
+                        {a.partnerLedger && (
+                          <Badge tone={a.partnerLedger === 'receivable' ? 'blue' : 'green'} className="ml-1">
+                            {PartnerLedgerLabel[a.partnerLedger]}
+                          </Badge>
+                        )}
                       </td>
                       <td className="px-3 py-1.5 text-center">
                         <Switch

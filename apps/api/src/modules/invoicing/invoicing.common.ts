@@ -2,7 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import type { CompanyRole, InvoiceKind } from '@sanhuu/shared';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Tx } from '../../db/db.service';
-import { accounts, cashBankAccounts, cashDocuments, companies, paymentAllocations } from '../../db/schema';
+import { accounts, cashBankAccounts, companies } from '../../db/schema';
 
 /** Нэхэмжлэх, тулгалт бичих эрх. Унших — компанийн бүх гишүүн. */
 export const INVOICING_WRITE_ROLES: CompanyRole[] = ['owner', 'chief_accountant', 'accountant'];
@@ -66,12 +66,14 @@ export async function companyIsVatPayer(tx: Tx, companyId: string): Promise<bool
 }
 
 /**
- * Нэхэмжлэхийн хүчинтэй тулгалтын нийлбэр (цуцлагдсан/ноорог мөнгөн баримтынх тооцогдохгүй). `asOf` өгвөл
- * мөнгөн баримтын огноо ≤ asOf. Гаднах query-ийн invoicing.invoices (alias-гүй) мөртэй correlated subquery —
- * drizzle нэг хүснэгтийн select-д баганыг qualify хийдэггүй тул гаднах баганыг хүснэгтийн нэрээр шууд заана.
+ * Нэхэмжлэхийн төлөгдсөн дүн = нэхэмжлэхийн авлага/өглөгийн мөрөнд (arap) хийгдсэн тулгалтуудын нийлбэр (reversal-аас бусад
+ * бүх төрөл). Сторнодсон бичилтийн тулгалт устдаг тул цуцлагдсан баримтынх орохгүй. `asOf` өгвөл тулгалтын огноо ≤ asOf.
+ * Гаднах query-ийн invoicing.invoices (alias-гүй) мөртэй correlated subquery — drizzle нэг хүснэгтийн select-д баганыг
+ * qualify хийдэггүй тул гаднах баганыг хүснэгтийн нэрээр шууд заана.
  */
 export const paidSql = (asOf?: string) => sql<string>`coalesce((
-  select sum(pa.amount) from ${paymentAllocations} pa
-    join ${cashDocuments} cd on cd.company_id = pa.company_id and cd.id = pa.cash_document_id
-   where pa.company_id = "invoices"."company_id" and pa.invoice_id = "invoices"."id" and cd.status = 'posted'
-   ${asOf ? sql`and cd.date <= ${asOf}` : sql``}), 0)`;
+  select sum(s.amount) from arap.settlements s
+    join ledger.journal_lines jl on jl.company_id = s.company_id and jl.entry_id = "invoices"."journal_entry_id"
+     and jl.account_id = "invoices"."party_account_id" and jl.partner_id = "invoices"."partner_id"
+   where s.company_id = "invoices"."company_id" and s.kind <> 'reversal' and jl.id in (s.debit_line_id, s.credit_line_id)
+   ${asOf ? sql`and s.date <= ${asOf}` : sql``}), 0)`;

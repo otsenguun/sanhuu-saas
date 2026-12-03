@@ -40,6 +40,11 @@ export const AccountTypeLabel: Record<AccountType, string> = {
 export const NormalBalance = z.enum(['debit', 'credit']);
 export type NormalBalance = z.infer<typeof NormalBalance>;
 
+/** Харилцагчаар тооцоо хөтлөх (нээлттэй тооцоо) данс: авлагын эсвэл өглөгийн тал. null = үгүй. */
+export const PartnerLedger = z.enum(['receivable', 'payable']);
+export type PartnerLedger = z.infer<typeof PartnerLedger>;
+export const PartnerLedgerLabel: Record<PartnerLedger, string> = { receivable: 'Авлагын тооцоо', payable: 'Өглөгийн тооцоо' };
+
 export const Account = z.object({
   id: uuid,
   code: z.string(),
@@ -50,6 +55,8 @@ export const Account = z.object({
   /** Бүлэг данс: гүйлгээ бичихгүй, зөвхөн нэгтгэнэ */
   isGroup: z.boolean(),
   isActive: z.boolean(),
+  /** Тооцооны данс (зөвхөн бүлэг биш хөрөнгө/өр төлбөрийн дансанд) */
+  partnerLedger: PartnerLedger.nullable(),
 });
 export type Account = z.infer<typeof Account>;
 
@@ -60,6 +67,7 @@ export const CreateAccountInput = z.object({
   normalBalance: NormalBalance.optional(),
   parentId: uuid.nullable().optional(),
   isGroup: z.boolean().default(false),
+  partnerLedger: PartnerLedger.nullable().default(null),
 });
 export type CreateAccountInput = z.infer<typeof CreateAccountInput>;
 
@@ -67,6 +75,8 @@ export const UpdateAccountInput = z.object({
   name: z.string().min(2).max(200).optional(),
   isActive: z.boolean().optional(),
   parentId: uuid.nullable().optional(),
+  /** Өөрчлөхөд: тулгалттай (arap.settlements) мөртэй данснаас тэмдгийг авах → 409 */
+  partnerLedger: PartnerLedger.nullable().optional(),
 });
 export type UpdateAccountInput = z.infer<typeof UpdateAccountInput>;
 

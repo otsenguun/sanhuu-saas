@@ -221,39 +221,7 @@ export const invoiceLines = invoicing.table(
   ],
 );
 
-/** Төлбөрийн тулгалт: батлагдсан мөнгөн баримт (treasury) → батлагдсан нэхэмжлэх. Цуцлагдсан баримтынх тооцогдохгүй. */
-export const paymentAllocations = invoicing.table(
-  'payment_allocations',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    companyId: uuid('company_id')
-      .notNull()
-      .references(() => companies.id),
-    cashDocumentId: uuid('cash_document_id').notNull(),
-    invoiceId: uuid('invoice_id').notNull(),
-    amount: money('amount').notNull(),
-    createdBy: uuid('created_by')
-      .notNull()
-      .references(() => users.id),
-    createdAt: createdAt(),
-  },
-  (t) => [
-    unique('payment_allocations_doc_invoice_uq').on(t.companyId, t.cashDocumentId, t.invoiceId),
-    foreignKey({
-      name: 'payment_allocations_cash_document_fk',
-      columns: [t.companyId, t.cashDocumentId],
-      foreignColumns: [cashDocuments.companyId, cashDocuments.id],
-    }),
-    foreignKey({
-      name: 'payment_allocations_invoice_fk',
-      columns: [t.companyId, t.invoiceId],
-      foreignColumns: [invoices.companyId, invoices.id],
-    }),
-    index('payment_allocations_company_invoice_idx').on(t.companyId, t.invoiceId),
-    index('payment_allocations_company_doc_idx').on(t.companyId, t.cashDocumentId),
-    check('payment_allocations_amount_pos_chk', sql`amount > 0`),
-  ],
-);
+/** Нэхэмжлэх ↔ мөнгөн баримтын тулгалт arap.settlements (kind=allocation) руу шилжсэн (migration 0014/0015). */
 
 /** Нэхэмжлэхийн дугаарын тоолуур (компани × цуврал (БН/ХН) × он), SELECT ... FOR UPDATE — завсаргүй */
 export const invoiceNumberSequences = invoicing.table(

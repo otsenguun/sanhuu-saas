@@ -12,6 +12,7 @@ const acc = (id: string, code: string, patch: Partial<Account> = {}): Account =>
   parentId: null,
   isGroup: false,
   isActive: true,
+  partnerLedger: null,
   ...patch,
 });
 

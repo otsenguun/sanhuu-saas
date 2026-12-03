@@ -363,7 +363,8 @@ describe('Invoicing: settings, invoices, allocations, reports (e2e)', () => {
       expect(await getInvoice(A, 'sales', inv.s1.id)).toMatchObject({ paidAmount: '3000.00', paymentStatus: 'partial' });
       const s2 = await getInvoice(A, 'sales', inv.s2.id);
       expect(s2).toMatchObject({ paidAmount: '0.00', outstanding: '1100.00', paymentStatus: 'unpaid' });
-      expect(s2.allocations).toEqual([expect.objectContaining({ amount: '950.00', isActive: false })]);
+      // Мөнгөн баримт цуцлагдахад тулгалт устаж (нэхэмжлэх дахин нээгдэнэ), сторно тулгалт нь allocations-д орохгүй
+      expect(s2.allocations).toEqual([]);
       await allocate(A, docs.r2.id, inv.s2.id, '10.00').expect(400);
     });
 

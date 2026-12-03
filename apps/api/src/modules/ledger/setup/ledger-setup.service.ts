@@ -81,6 +81,7 @@ export class LedgerSetupService {
             parentId: a.parentCode ? idByCode.get(a.parentCode)! : null,
             isGroup: a.isGroup,
             statementLine: a.statementLine,
+            partnerLedger: a.partnerLedger,
           })),
         );
         accountsCreated = chart.length;

@@ -13,6 +13,7 @@ import { EbarimtModule } from './modules/ebarimt/ebarimt.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { FixedAssetsModule } from './modules/fixed-assets/fixed-assets.module';
 import { PayrollModule } from './modules/payroll/payroll.module';
+import { ArapModule } from './modules/arap/arap.module';
 
 @Controller('health')
 class HealthController {
@@ -38,6 +39,7 @@ class HealthController {
     InventoryModule,
     FixedAssetsModule,
     PayrollModule,
+    ArapModule,
   ],
   controllers: [HealthController],
 })

@@ -338,12 +338,38 @@ export class JournalService {
       })
       .returning({ id: journalEntries.id });
     await this.insertLines(tx, companyId, reversal.id, reversedLines);
+    await this.settleReversal(tx, companyId, original.id, reversal.id, date);
     await tx
       .update(journalEntries)
       .set({ status: 'reversed', reversedById: reversal.id, updatedAt: now })
       .where(and(eq(journalEntries.companyId, companyId), eq(journalEntries.id, original.id)));
 
     return this.loadEntry(tx, companyId, reversal.id);
+  }
+
+  /**
+   * Сторно үед тооцооны (arap) дансны харилцагчтай мөрүүд: эх мөрийн хүчинтэй тулгалтыг устгана (бусад мөрүүд дахин
+   * нээгдэнэ), дараа нь эх мөр ↔ сторно мөрийг (ижил данс, харилцагч, бүтэн дүн) kind='reversal'-аар хаана.
+   */
+  private async settleReversal(tx: Tx, companyId: string, originalId: string, reversalId: string, date: string): Promise<void> {
+    // Зэрэг тулгалтыг хүлээлгэхийн тулд эх мөрүүдийг түгжинэ
+    await tx.execute(
+      sql`select id from ledger.journal_lines where company_id = ${companyId} and entry_id = ${originalId} order by id for update`,
+    );
+    await tx.execute(sql`
+      delete from arap.settlements s
+       where s.company_id = ${companyId} and s.kind <> 'reversal'
+         and (s.debit_line_id in (select id from ledger.journal_lines where company_id = ${companyId} and entry_id = ${originalId})
+           or s.credit_line_id in (select id from ledger.journal_lines where company_id = ${companyId} and entry_id = ${originalId}))`);
+    await tx.execute(sql`
+      insert into arap.settlements (company_id, partner_id, account_id, debit_line_id, credit_line_id, amount, date, kind, created_by)
+      select o.company_id, o.partner_id, o.account_id,
+             case when o.debit > 0 then o.id else r.id end, case when o.debit > 0 then r.id else o.id end,
+             greatest(o.debit, o.credit), ${date}::date, 'reversal', null
+        from ledger.journal_lines o
+        join ledger.accounts a on a.company_id = o.company_id and a.id = o.account_id and a.partner_ledger is not null
+        join ledger.journal_lines r on r.company_id = o.company_id and r.entry_id = ${reversalId} and r.line_no = o.line_no
+       where o.company_id = ${companyId} and o.entry_id = ${originalId} and o.partner_id is not null`);
   }
 
   /** Батлахын өмнөх нийтлэг шалгалт; огнооны нээлттэй үеийг (FOR SHARE түгжсэн) буцаана */

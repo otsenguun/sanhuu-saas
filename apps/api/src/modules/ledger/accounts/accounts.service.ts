@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import type { Account, CreateAccountInput, UpdateAccountInput } from '@sanhuu/shared';
 import { and, asc, eq } from 'drizzle-orm';
 import { DbService, type Tx } from '../../../db/db.service';
-import { accounts } from '../../../db/schema';
+import { accounts, settlements } from '../../../db/schema';
 import { defaultNormalBalance } from '../domain/chart';
 import { type AccountRow, PG_UNIQUE_VIOLATION, pgErrorCode, toAccountDto } from '../ledger.common';
 
@@ -31,6 +31,7 @@ export class AccountsService {
           this.assertValidParent(parent, input.type);
         }
 
+        this.assertPartnerLedgerAllowed(input.partnerLedger, input.type, input.isGroup ?? false);
         const [row] = await tx
           .insert(accounts)
           .values({
@@ -41,6 +42,7 @@ export class AccountsService {
             normalBalance: input.normalBalance ?? defaultNormalBalance(input.type),
             parentId: input.parentId ?? null,
             isGroup: input.isGroup ?? false,
+            partnerLedger: input.partnerLedger ?? null,
           })
           .returning();
         return toAccountDto(row);
@@ -64,6 +66,20 @@ export class AccountsService {
       const patch: Partial<typeof accounts.$inferInsert> = {};
       if (input.name !== undefined) patch.name = input.name.trim();
       if (input.isActive !== undefined) patch.isActive = input.isActive;
+      if (input.partnerLedger !== undefined && input.partnerLedger !== current.partnerLedger) {
+        this.assertPartnerLedgerAllowed(input.partnerLedger, current.type, current.isGroup);
+        if (input.partnerLedger === null) {
+          const [used] = await tx
+            .select({ id: settlements.id })
+            .from(settlements)
+            .where(and(eq(settlements.companyId, companyId), eq(settlements.accountId, id)))
+            .limit(1);
+          if (used) {
+            throw new ConflictException('Энэ дансанд тулгалт хийгдсэн тул тооцооны тэмдгийг авах боломжгүй — эхлээд тулгалтуудыг устгана уу');
+          }
+        }
+        patch.partnerLedger = input.partnerLedger;
+      }
       if (input.parentId !== undefined && input.parentId !== current.parentId) {
         if (input.parentId !== null) {
           if (input.parentId === id) throw new BadRequestException('Данс өөрийгөө эцэг данс болгох боломжгүй');
@@ -82,6 +98,15 @@ export class AccountsService {
         .returning();
       return toAccountDto(row);
     });
+  }
+
+  /** Тооцооны тэмдэг зөвхөн бүлэг биш хөрөнгө/өр төлбөрийн дансанд */
+  private assertPartnerLedgerAllowed(value: Account['partnerLedger'] | undefined, type: AccountRow['type'], isGroup: boolean): void {
+    if (!value) return;
+    if (isGroup) throw new BadRequestException('Бүлэг дансанд тооцооны тэмдэг тавих боломжгүй');
+    if (type !== 'asset' && type !== 'liability') {
+      throw new BadRequestException('Тооцооны тэмдэг зөвхөн хөрөнгө эсвэл өр төлбөрийн дансанд тавигдана');
+    }
   }
 
   private duplicateCode(code: string) {

@@ -35,6 +35,7 @@ const acc = (id: string, code: string, extra: Partial<Account> = {}): Account =>
   parentId: null,
   isGroup: false,
   isActive: true,
+  partnerLedger: null,
   ...extra,
 });
 const ACCOUNTS = [acc('a-1101', '1101'), acc('a-6101', '6101'), acc('a-1201', '1201'), acc('a-7103', '7103'), acc('g-110', '110', { isGroup: true })];

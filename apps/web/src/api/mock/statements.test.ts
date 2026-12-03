@@ -108,7 +108,7 @@ describe('mock statements', () => {
 
   it('reports unmapped accounts (unbalanced) until mapped to a compatible line', async () => {
     await freshCompany();
-    const acc = await api.createAccount({ code: '9001', name: 'Холбоогүй хөрөнгө', type: 'asset', isGroup: false });
+    const acc = await api.createAccount({ code: '9001', name: 'Холбоогүй хөрөнгө', type: 'asset', isGroup: false, partnerLedger: null });
     await loadAccounts();
     await post('2026-02-01', [
       ['9001', '50000.00', '0.00'],

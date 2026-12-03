@@ -7,6 +7,7 @@ import {
   AccountTypeLabel,
   CreateAccountInput,
   NormalBalance,
+  PartnerLedgerLabel,
   type Account,
 } from '@sanhuu/shared';
 import { useCreateAccount, useUpdateAccount } from '@/api/hooks';
@@ -21,6 +22,7 @@ const AccountForm = z.object({
   parentId: z.string(),
   isGroup: z.boolean(),
   normalBalance: z.union([NormalBalance, z.literal('')]),
+  partnerLedger: z.enum(['', 'receivable', 'payable']),
 });
 type AccountForm = z.infer<typeof AccountForm>;
 
@@ -83,6 +85,7 @@ function AccountFormBody({
           parentId: editing.parentId ?? '',
           isGroup: editing.isGroup,
           normalBalance: editing.normalBalance,
+          partnerLedger: editing.partnerLedger ?? '',
         }
       : {
           code: presetParent ? presetParent.code : '',
@@ -91,11 +94,15 @@ function AccountFormBody({
           parentId: presetParent?.id ?? '',
           isGroup: false,
           normalBalance: '',
+          partnerLedger: '',
         },
   });
 
   const type = useWatch({ control, name: 'type' });
   const parentId = useWatch({ control, name: 'parentId' });
+  const isGroupW = useWatch({ control, name: 'isGroup' });
+  const effType = editing ? editing.type : type;
+  const canLedger = (editing ? !editing.isGroup : !isGroupW) && (effType === 'asset' || effType === 'liability');
 
   // Эцэг болох боломжтой: ижил төрлийн бүлэг данс (засахад өөрөө болон үр удам биш)
   const parentOptions = useMemo(() => {
@@ -117,7 +124,11 @@ function AccountFormBody({
       if (editing) {
         await update.mutateAsync({
           id: editing.id,
-          input: { name: v.name.trim(), parentId: v.parentId || null },
+          input: {
+            name: v.name.trim(),
+            parentId: v.parentId || null,
+            ...(canLedger ? { partnerLedger: v.partnerLedger || null } : {}),
+          },
         });
         toast.success('Данс шинэчлэгдлээ');
       } else {
@@ -127,6 +138,7 @@ function AccountFormBody({
           type: v.type,
           parentId: v.parentId || null,
           isGroup: v.isGroup,
+          partnerLedger: canLedger && v.partnerLedger ? v.partnerLedger : null,
           ...(v.normalBalance ? { normalBalance: v.normalBalance } : {}),
         });
         toast.success(`${v.code} данс нэмэгдлээ`);
@@ -203,6 +215,20 @@ function AccountFormBody({
         <Field label="Дансны нэр" htmlFor="name" error={errors.name?.message} required className="sm:col-span-2">
           <Input id="name" invalid={!!errors.name} {...register('name')} />
         </Field>
+        {canLedger && (
+          <Field
+            label="Тооцооны данс (авлага / өглөг)"
+            htmlFor="partnerLedger"
+            hint="Харилцагчаар нээлттэй тооцоо хөтөлнө"
+            className="sm:col-span-2"
+          >
+            <Select id="partnerLedger" {...register('partnerLedger')}>
+              <option value="">Үгүй</option>
+              <option value="receivable">{PartnerLedgerLabel.receivable}</option>
+              <option value="payable">{PartnerLedgerLabel.payable}</option>
+            </Select>
+          </Field>
+        )}
       </div>
       {!editing && (
         <Checkbox label="Бүлэг данс (гүйлгээ бичихгүй, зөвхөн дэд дансаа нэгтгэнэ)" {...register('isGroup')} />

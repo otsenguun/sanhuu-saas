@@ -8,3 +8,4 @@ export * from './ebarimt';
 export * from './inventory';
 export * from './fixed-assets';
 export * from './payroll';
+export * from './arap';

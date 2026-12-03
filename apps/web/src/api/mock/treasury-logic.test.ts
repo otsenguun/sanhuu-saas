@@ -66,9 +66,9 @@ describe('computeCashBook', () => {
 
 describe('computePartnerBalances', () => {
   const accounts: Account[] = [
-    { id: 'g120', code: '120', name: 'Авлага', type: 'asset', normalBalance: 'debit', parentId: null, isGroup: true, isActive: true },
-    { id: 'a1201', code: '1201', name: 'Дансны авлага', type: 'asset', normalBalance: 'debit', parentId: 'g120', isGroup: false, isActive: true },
-    { id: 'a3101', code: '3101', name: 'Дансны өглөг', type: 'liability', normalBalance: 'credit', parentId: null, isGroup: false, isActive: true },
+    { id: 'g120', code: '120', name: 'Авлага', type: 'asset', normalBalance: 'debit', parentId: null, isGroup: true, isActive: true, partnerLedger: null },
+    { id: 'a1201', code: '1201', name: 'Дансны авлага', type: 'asset', normalBalance: 'debit', parentId: 'g120', isGroup: false, isActive: true, partnerLedger: 'receivable' },
+    { id: 'a3101', code: '3101', name: 'Дансны өглөг', type: 'liability', normalBalance: 'credit', parentId: null, isGroup: false, isActive: true, partnerLedger: 'payable' },
   ];
   const partners = [
     { id: 'p1', name: 'Бат ХХК', registrationNumber: '1111111' },

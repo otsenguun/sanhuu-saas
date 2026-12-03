@@ -10,7 +10,7 @@
     { "code": "1104", "parent": "1100", "name": "Харилцах данс (валют)" },
     { "code": "1105", "parent": "1100", "name": "Замд яваа мөнгөн хөрөнгө" },
     { "code": "1200", "parent": "1000", "name": "Дансны авлага", "isGroup": true, "statementLine": "BS_TRADE_RECEIVABLES" },
-    { "code": "1201", "parent": "1200", "name": "Дансны авлага" },
+    { "code": "1201", "parent": "1200", "name": "Дансны авлага", "partnerLedger": "receivable" },
     { "code": "1209", "parent": "1200", "name": "Эргэлзээтэй авлагын хасагдуулга", "normalBalance": "credit" },
     { "code": "1300", "parent": "1000", "name": "Бусад авлага", "isGroup": true, "statementLine": "BS_OTHER_RECEIVABLES" },
     { "code": "1301", "parent": "1300", "name": "НӨАТ-ын авлага", "statementLine": "BS_TAX_RECEIVABLES" },
@@ -34,7 +34,7 @@
     { "code": "1600", "parent": "1000", "name": "Урьдчилж төлсөн зардал/тооцоо", "isGroup": true, "statementLine": "BS_PREPAYMENTS" },
     { "code": "1601", "parent": "1600", "name": "Урьдчилж төлсөн зардал" },
     { "code": "1602", "parent": "1600", "name": "Урьдчилж төлсөн түрээс" },
-    { "code": "1603", "parent": "1600", "name": "Бэлтгэн нийлүүлэгчид төлсөн урьдчилгаа" },
+    { "code": "1603", "parent": "1600", "name": "Бэлтгэн нийлүүлэгчид төлсөн урьдчилгаа", "partnerLedger": "payable" },
     { "code": "1700", "parent": "1000", "name": "Бусад эргэлтийн хөрөнгө", "isGroup": true, "statementLine": "BS_OTHER_CURRENT_ASSETS" },
     { "code": "1701", "parent": "1700", "name": "Бусад эргэлтийн хөрөнгө" },
 
@@ -74,7 +74,7 @@
 
     { "code": "3000", "name": "Богино хугацаат өр төлбөр", "type": "liability", "isGroup": true },
     { "code": "3100", "parent": "3000", "name": "Дансны өглөг", "isGroup": true, "statementLine": "BS_TRADE_PAYABLES" },
-    { "code": "3101", "parent": "3100", "name": "Дансны өглөг" },
+    { "code": "3101", "parent": "3100", "name": "Дансны өглөг", "partnerLedger": "payable" },
     { "code": "3102", "parent": "3100", "name": "Холбоотой талд өгөх өглөг" },
     { "code": "3200", "parent": "3000", "name": "Цалин, НДШ-ийн өглөг", "isGroup": true, "statementLine": "BS_WAGES_PAYABLE" },
     { "code": "3201", "parent": "3200", "name": "Цалингийн өглөг" },
@@ -91,7 +91,7 @@
     { "code": "3500", "parent": "3000", "name": "Бусад богино хугацаат өр төлбөр", "isGroup": true, "statementLine": "BS_OTHER_CURRENT_LIABILITIES" },
     { "code": "3501", "parent": "3500", "name": "Ногдол ашгийн өглөг", "statementLine": "BS_DIVIDENDS_PAYABLE" },
     { "code": "3502", "parent": "3500", "name": "Урьдчилж орсон орлого", "statementLine": "BS_DEFERRED_REVENUE" },
-    { "code": "3503", "parent": "3500", "name": "Худалдан авагчаас авсан урьдчилгаа", "statementLine": "BS_DEFERRED_REVENUE" },
+    { "code": "3503", "parent": "3500", "name": "Худалдан авагчаас авсан урьдчилгаа", "statementLine": "BS_DEFERRED_REVENUE", "partnerLedger": "receivable" },
     { "code": "3504", "parent": "3500", "name": "Богино хугацаат нөөц", "statementLine": "BS_SHORT_TERM_PROVISIONS" },
     { "code": "3509", "parent": "3500", "name": "Бусад богино хугацаат өглөг" },
 

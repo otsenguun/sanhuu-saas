@@ -29,6 +29,8 @@ export const ledger = pgSchema('ledger');
 
 export const accountType = ledger.enum('account_type', ['asset', 'liability', 'equity', 'revenue', 'expense']);
 export const normalBalance = ledger.enum('normal_balance', ['debit', 'credit']);
+/** Харилцагчаар нээлттэй тооцоо хөтлөх данс (arap) */
+export const partnerLedger = ledger.enum('partner_ledger', ['receivable', 'payable']);
 export const periodStatus = ledger.enum('period_status', ['open', 'closed']);
 export const entryStatus = ledger.enum('entry_status', ['draft', 'posted', 'reversed']);
 /**
@@ -63,6 +65,7 @@ export const accounts = ledger.table(
      * null бол стандарт дансны төлөвлөгөө / эцэг данснаас өвлөнө.
      */
     statementLine: text('statement_line'),
+    partnerLedger: partnerLedger('partner_ledger'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -181,6 +184,7 @@ export const journalLines = ledger.table(
   },
   (t) => [
     unique('journal_lines_entry_line_uq').on(t.entryId, t.lineNo),
+    unique('journal_lines_company_id_uq').on(t.companyId, t.id),
     foreignKey({
       name: 'journal_lines_entry_fk',
       columns: [t.companyId, t.entryId],

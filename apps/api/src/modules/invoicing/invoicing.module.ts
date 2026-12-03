@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ArapModule } from '../arap/arap.module';
 import { InventoryModule } from '../inventory/inventory.module';
 import { LedgerModule } from '../ledger/ledger.module';
 import { PartnersModule } from '../partners/partners.module';
@@ -16,7 +17,7 @@ import { TaxRatesService } from './settings/tax-rates.service';
  * үүсгэнэ; treasury-ийн мөнгөн баримтыг зөвхөн уншина (тулгалтад). LEDGER_INITIALIZED-д тохиргоо үүсгэнэ.
  */
 @Module({
-  imports: [LedgerModule, PartnersModule, InventoryModule],
+  imports: [ArapModule, LedgerModule, PartnersModule, InventoryModule],
   controllers: [SalesInvoicesController, PurchaseInvoicesController, InvoicingController],
   providers: [InvoicesService, AllocationsService, InvoicingReportsService, InvoicingSettingsService, TaxRatesService],
   exports: [InvoicingSettingsService],

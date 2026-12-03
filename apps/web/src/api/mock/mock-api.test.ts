@@ -122,10 +122,10 @@ describe('mock API', () => {
   });
 
   it('validates new accounts against the parent group', async () => {
-    await expectApiError(api.createAccount({ code: '1104', name: 'Буруу эцэг', type: 'asset', parentId: byCode('1101'), isGroup: false }), 400);
-    await expectApiError(api.createAccount({ code: '1104', name: 'Өөр төрөл', type: 'expense', parentId: byCode('110'), isGroup: false }), 400);
-    const created = await api.createAccount({ code: '1104', name: 'Харилцах данс — ХХБ', type: 'asset', parentId: byCode('110'), isGroup: false });
+    await expectApiError(api.createAccount({ code: '1104', name: 'Буруу эцэг', type: 'asset', parentId: byCode('1101'), isGroup: false, partnerLedger: null }), 400);
+    await expectApiError(api.createAccount({ code: '1104', name: 'Өөр төрөл', type: 'expense', parentId: byCode('110'), isGroup: false, partnerLedger: null }), 400);
+    const created = await api.createAccount({ code: '1104', name: 'Харилцах данс — ХХБ', type: 'asset', parentId: byCode('110'), isGroup: false, partnerLedger: null });
     expect(created.normalBalance).toBe('debit');
-    await expectApiError(api.createAccount({ code: '1104', name: 'Давхар', type: 'asset', parentId: byCode('110'), isGroup: false }), 409);
+    await expectApiError(api.createAccount({ code: '1104', name: 'Давхар', type: 'asset', parentId: byCode('110'), isGroup: false, partnerLedger: null }), 409);
   });
 });

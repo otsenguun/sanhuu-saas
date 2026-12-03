@@ -26,7 +26,6 @@ import {
   items,
   journalEntries,
   partners,
-  paymentAllocations,
   warehouses,
 } from '../../../db/schema';
 import { InventoryDocumentsService } from '../../inventory/documents/inventory-documents.service';
@@ -598,7 +597,7 @@ export class InvoicesService {
       cancelDate: inv.cancelDate,
       cancelReason: inv.cancelReason,
       postedAt: inv.postedAt ? inv.postedAt.toISOString() : null,
-      allocations: await selectAllocations(tx, companyId, eq(paymentAllocations.invoiceId, id)),
+      allocations: await selectAllocations(tx, companyId, { invoiceId: id }),
     };
   }
 }

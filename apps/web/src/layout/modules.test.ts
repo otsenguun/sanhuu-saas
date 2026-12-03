@@ -24,6 +24,10 @@ describe('matchNav', () => {
     expect(m('/reports/statement-mapping')).toEqual(['reports', 'Тайлангийн мөр', undefined]);
     expect(m('/reports/receivables-aging')).toEqual(['settlements', 'Авлага', 'Насжилт']);
     expect(m('/reports/payables-aging')).toEqual(['settlements', 'Өглөг', 'Насжилт']);
+    expect(m('/arap')).toEqual(['settlements', 'Нэгтгэл', undefined]);
+    expect(m('/arap/receivables?partnerId=1')).toEqual(['settlements', 'Авлага', 'Жагсаалт']);
+    expect(m('/arap/payables')).toEqual(['settlements', 'Өглөг', 'Жагсаалт']);
+    expect(moduleHref(MODULE_GROUPS.flatMap((g) => g.modules).find((x) => x.key === 'settlements')!, undefined)).toBe('/arap');
     expect(m('/settings/fixed-assets')?.[0]).toBe('settings');
     expect(m('/fixed-assets/assets/1')?.[0]).toBe('fixed-assets');
   });

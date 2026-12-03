@@ -15,7 +15,7 @@ import Decimal from 'decimal.js';
 import { and, asc, eq, gt, inArray, lte, not, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 import { DbService } from '../../../db/db.service';
-import { accounts, cashDocuments, invoiceLines, invoices, journalEntries, journalLines, partners, paymentAllocations } from '../../../db/schema';
+import { accounts, cashDocuments, invoiceLines, invoices, journalEntries, journalLines, partners } from '../../../db/schema';
 import { netToSides } from '../../ledger/domain/money';
 import { assertDate, assertDateRange, BOOKED_STATUSES, OPENING_SOURCE } from '../../ledger/ledger.common';
 import { openingAt } from '../../ledger/reports/reports.service';
@@ -139,13 +139,21 @@ export class InvoicingReportsService {
         .orderBy(asc(journalEntries.date), asc(journalEntries.number), asc(journalLines.lineNo));
 
       const activeDocIds = [...new Set(movements.filter((m) => m.docPostedId && m.docPostedStatus === 'posted').map((m) => m.docPostedId!))];
+      // Мөнгөн баримтын тооцооны мөр хаасан нэхэмжлэхүүд (arap тулгалтаар)
       const allocs = activeDocIds.length
-        ? await tx
-            .select({ docId: paymentAllocations.cashDocumentId, number: invoices.number })
-            .from(paymentAllocations)
-            .innerJoin(invoices, and(eq(invoices.companyId, paymentAllocations.companyId), eq(invoices.id, paymentAllocations.invoiceId)))
-            .where(and(eq(paymentAllocations.companyId, companyId), inArray(paymentAllocations.cashDocumentId, activeDocIds)))
-            .orderBy(asc(invoices.number))
+        ? (
+            await tx.execute<{ doc_id: string; number: string | null }>(sql`
+              select distinct cd.id as doc_id, i.number
+                from treasury.cash_documents cd
+                join ledger.journal_lines cl on cl.company_id = cd.company_id and cl.entry_id = cd.journal_entry_id
+                join arap.settlements s on s.company_id = cd.company_id and s.kind <> 'reversal'
+                 and cl.id in (s.debit_line_id, s.credit_line_id)
+                join ledger.journal_lines ol on ol.company_id = s.company_id and ol.id = case when s.debit_line_id = cl.id then s.credit_line_id else s.debit_line_id end
+                join invoicing.invoices i on i.company_id = cd.company_id and i.journal_entry_id = ol.entry_id
+                 and i.partner_id = s.partner_id and i.party_account_id = s.account_id
+               where cd.company_id = ${companyId} and cd.id in (${sql.join(activeDocIds.map((id) => sql`${id}`), sql`, `)})
+               order by i.number`)
+          ).rows.map((r) => ({ docId: r.doc_id, number: r.number }))
         : [];
       const allocByDoc = new Map<string, string[]>();
       for (const a of allocs) allocByDoc.set(a.docId, [...(allocByDoc.get(a.docId) ?? []), a.number ?? '']);

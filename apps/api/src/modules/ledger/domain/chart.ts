@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AccountType, NormalBalance } from '@sanhuu/shared';
+import { AccountType, NormalBalance, PartnerLedger } from '@sanhuu/shared';
 
 export function defaultNormalBalance(type: AccountType): NormalBalance {
   return type === 'asset' || type === 'expense' ? 'debit' : 'credit';
@@ -17,6 +17,8 @@ export const SeedAccount = z.object({
     .string()
     .regex(/^[A-Z][A-Z0-9_]*$/)
     .optional(),
+  /** Харилцагчаар нээлттэй тооцоо хөтлөх данс (авлага/өглөг) — arap */
+  partnerLedger: PartnerLedger.optional(),
 });
 export type SeedAccount = z.infer<typeof SeedAccount>;
 
@@ -36,6 +38,7 @@ export interface ResolvedSeedAccount {
   isGroup: boolean;
   /** Seed-д шууд заасан тайлангийн мөрийн код (өвлөсөн бол null) */
   statementLine: string | null;
+  partnerLedger: PartnerLedger | null;
 }
 
 /**
@@ -71,6 +74,7 @@ export function resolveChart(input: unknown): ResolvedSeedAccount[] {
       normalBalance: a.normalBalance ?? defaultNormalBalance(type),
       isGroup: a.isGroup ?? false,
       statementLine: a.statementLine ?? null,
+      partnerLedger: a.partnerLedger ?? null,
     };
     byCode.set(a.code, resolved);
     out.push(resolved);

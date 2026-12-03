@@ -1,4 +1,4 @@
-import type { AccountType, CashBankKind, CashDocType, NormalBalance, PartnerType } from '@sanhuu/shared';
+import type { PartnerLedger, AccountType, CashBankKind, CashDocType, NormalBalance, PartnerType } from '@sanhuu/shared';
 
 /** Mock-д ашиглах дансны төлөвлөгөөний загвар (Монгол стандартад ойролцоо, хялбаршуулсан) */
 export type AccountTemplate = {
@@ -8,6 +8,7 @@ export type AccountTemplate = {
   isGroup?: boolean;
   parent?: string;
   normalBalance?: NormalBalance;
+  partnerLedger?: PartnerLedger;
 };
 
 export const CHART_TEMPLATE: AccountTemplate[] = [
@@ -18,7 +19,7 @@ export const CHART_TEMPLATE: AccountTemplate[] = [
   { code: '1102', name: 'Харилцах данс — Хаан банк', type: 'asset', parent: '110' },
   { code: '1103', name: 'Харилцах данс — Голомт банк', type: 'asset', parent: '110' },
   { code: '120', name: 'Авлага', type: 'asset', isGroup: true, parent: '100' },
-  { code: '1201', name: 'Дансны авлага', type: 'asset', parent: '120' },
+  { code: '1201', name: 'Дансны авлага', type: 'asset', parent: '120', partnerLedger: 'receivable' },
   { code: '1202', name: 'Ажилтнаас авах авлага', type: 'asset', parent: '120' },
   { code: '1203', name: 'НӨАТ-ын авлага', type: 'asset', parent: '120' },
   { code: '130', name: 'Бараа материал', type: 'asset', isGroup: true, parent: '100' },
@@ -34,7 +35,7 @@ export const CHART_TEMPLATE: AccountTemplate[] = [
   { code: '2109', name: 'Хуримтлагдсан элэгдэл', type: 'asset', parent: '210', normalBalance: 'credit' },
   // Өр төлбөр
   { code: '300', name: 'Богино хугацаат өр төлбөр', type: 'liability', isGroup: true },
-  { code: '3101', name: 'Дансны өглөг', type: 'liability', parent: '300' },
+  { code: '3101', name: 'Дансны өглөг', type: 'liability', parent: '300', partnerLedger: 'payable' },
   { code: '3102', name: 'Цалингийн өглөг', type: 'liability', parent: '300' },
   { code: '311', name: 'Татварын өр', type: 'liability', isGroup: true, parent: '300' },
   { code: '3111', name: 'НӨАТ-ын өглөг', type: 'liability', parent: '311' },

@@ -107,6 +107,18 @@ export const router = createBrowserRouter([
                     lazy: () => import('@/pages/reports/GeneralLedgerPage').then((m) => ({ Component: m.GeneralLedgerPage })),
                   },
                   {
+                    path: '/arap',
+                    lazy: () => import('@/pages/arap/ArapOverviewPage').then((m) => ({ Component: m.ArapOverviewPage })),
+                  },
+                  {
+                    path: '/arap/receivables',
+                    lazy: () => import('@/pages/arap/OpenItemsPage').then((m) => ({ Component: m.ReceivablesPage })),
+                  },
+                  {
+                    path: '/arap/payables',
+                    lazy: () => import('@/pages/arap/OpenItemsPage').then((m) => ({ Component: m.PayablesPage })),
+                  },
+                  {
                     path: '/reports/partner-balances',
                     lazy: () => import('@/pages/reports/PartnerBalancesPage').then((m) => ({ Component: m.PartnerBalancesPage })),
                   },

@@ -11,6 +11,7 @@ const acc = (id: string, type: Account['type']): Account => ({
   parentId: null,
   isGroup: false,
   isActive: true,
+  partnerLedger: null,
 });
 const UUID_P = '11111111-1111-4111-8111-111111111111';
 const UUID_A = '22222222-2222-4222-8222-222222222222';

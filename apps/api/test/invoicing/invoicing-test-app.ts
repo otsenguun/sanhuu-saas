@@ -20,7 +20,7 @@ export async function destroyInvoicingTestApp(ctx: LedgerTestContext | undefined
   if (!ctx) return;
   for (const id of ctx.companies) {
     await ctx.db.withTenant(id, async (tx) => {
-      await tx.execute(sql`delete from invoicing.payment_allocations where company_id = ${id}`);
+      await tx.execute(sql`delete from arap.settlements where company_id = ${id}`);
       await tx.execute(sql`delete from invoicing.invoices where company_id = ${id}`);
       await tx.execute(sql`delete from invoicing.invoice_number_sequences where company_id = ${id}`);
       await tx.execute(sql`delete from invoicing.invoicing_settings where company_id = ${id}`);

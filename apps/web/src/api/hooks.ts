@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { AutoSettleInput, CreateSettlementInput, OpenItemQuery, PartnerLedger } from '@sanhuu/shared';
 import type {
   OrgUnitInput,
   EbarimtSettingsInput,
@@ -115,6 +116,7 @@ export const qk = {
   invoices: (cid: string | null, kind: InvoiceKind, q: InvoiceListQuery) => ['tenant', cid, 'invoicing', 'invoices', kind, 'list', q] as const,
   invoice: (cid: string | null, kind: InvoiceKind, id: string | undefined) => ['tenant', cid, 'invoicing', 'invoices', kind, 'detail', id] as const,
   unallocated: (cid: string | null, q: UnallocatedPaymentsQuery) => ['tenant', cid, 'invoicing', 'unallocated', q] as const,
+  arap: (cid: string | null, ...rest: unknown[]) => ['tenant', cid, 'arap', ...rest] as const,
   aging: (cid: string | null, q: AgingQuery) => ['tenant', cid, 'invoicing', 'reports', 'aging', q] as const,
   statementOfAccount: (cid: string | null, q: StatementQuery) => ['tenant', cid, 'invoicing', 'reports', 'statement', q] as const,
   ebarimtSettings: (cid: string | null) => ['tenant', cid, 'ebarimt', 'settings'] as const,
@@ -678,6 +680,41 @@ export function useCreateAllocation() {
 export function useDeleteAllocation() {
   const invalidate = useInvalidateTenant();
   return useMutation({ mutationFn: (id: string) => api.deleteAllocation(id), onSuccess: invalidate });
+}
+
+export function useArapSummary(date: string) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: qk.arap(cid, 'summary', date), queryFn: () => api.getArapSummary(date), enabled, placeholderData: keepPreviousData });
+}
+
+export function useOpenItems(query: Partial<OpenItemQuery> & { side: PartnerLedger }) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: qk.arap(cid, 'items', query), queryFn: () => api.listOpenItems(query), enabled, placeholderData: keepPreviousData });
+}
+
+export function useOpenItem(lineId: string | null) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: qk.arap(cid, 'item', lineId), queryFn: () => api.getOpenItem(lineId!), enabled: enabled && !!lineId });
+}
+
+export function useSettlementCandidates(lineId: string | null) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: qk.arap(cid, 'candidates', lineId), queryFn: () => api.listSettlementCandidates(lineId!), enabled: enabled && !!lineId });
+}
+
+export function useCreateSettlement() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: CreateSettlementInput) => api.createSettlement(input), onSuccess: invalidate });
+}
+
+export function useAutoSettle() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: AutoSettleInput) => api.autoSettle(input), onSuccess: invalidate });
+}
+
+export function useDeleteSettlement() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (id: string) => api.deleteSettlement(id), onSuccess: invalidate });
 }
 
 export function useAgingReport(query: AgingQuery | null) {

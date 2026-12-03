@@ -1,4 +1,14 @@
 import type {
+  ArapSummary,
+  AutoSettleInput,
+  AutoSettleResult,
+  CreateSettlementInput,
+  OpenItem,
+  OpenItemDetail,
+  OpenItemPage,
+  OpenItemQuery,
+  PartnerLedger,
+  Settlement,
   EbarimtSendDataResult,
   EbarimtSettings,
   EbarimtSettingsInput,
@@ -337,6 +347,16 @@ export interface ApiClient {
   createAllocation(input: AllocationInput): Promise<PaymentAllocation>;
   deleteAllocation(id: string): Promise<void>;
   listUnallocatedPayments(query: UnallocatedPaymentsQuery): Promise<UnallocatedPayment[]>;
+
+  // Авлага / өглөг (arap)
+  getArapSummary(date?: string): Promise<ArapSummary>;
+  listOpenItems(query: Partial<OpenItemQuery> & { side: PartnerLedger }): Promise<OpenItemPage>;
+  getOpenItem(lineId: string): Promise<OpenItemDetail>;
+  listSettlementCandidates(lineId: string): Promise<OpenItem[]>;
+  /** owner, chief_accountant, accountant */
+  createSettlement(input: CreateSettlementInput): Promise<Settlement>;
+  autoSettle(input: AutoSettleInput): Promise<AutoSettleResult>;
+  deleteSettlement(id: string): Promise<void>;
 
   // Invoicing: тайлан
   getAgingReport(query: AgingQuery): Promise<AgingReport>;
