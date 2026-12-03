@@ -1,182 +1,52 @@
-import { useEffect, useRef, useState, type ComponentType } from 'react';
-import { Link, NavLink, Outlet, useNavigate, useNavigation } from 'react-router';
-import {
-  BookOpen,
-  Boxes,
-  TrendingDown,
-  ClipboardList,
-  Package,
-  Warehouse,
-  BookText,
-  Building,
-  CalendarDays,
-  ChartColumn,
-  Check,
-  Clock,
-  Percent,
-  ReceiptText,
-  ShoppingCart,
-  Settings2,
-  ChevronsUpDown,
-  CreditCard,
-  FileStack,
-  Landmark,
-  Link2,
-  History,
-  ShieldCheck,
-  UserCog,
-  Banknote,
-  Coins,
-  FileText,
-  HandCoins,
-  LayoutDashboard,
-  ListTree,
-  LogOut,
-  Plus,
-  Receipt,
-  Scale,
-  Users,
-  Wallet,
-} from 'lucide-react';
-import { CompanyRoleLabel, type CompanyRole } from '@sanhuu/shared';
+import { useEffect, useRef, useState } from 'react';
+import { Link, Outlet, useLocation, useNavigate, useNavigation } from 'react-router';
+import { Building, Check, ChevronsUpDown, LogOut, Plus, ShieldCheck } from 'lucide-react';
+import { CompanyRoleLabel } from '@sanhuu/shared';
 import { useCompanies, useCurrentCompany } from '@/api/hooks';
 import { isMockApi } from '@/api';
 import { useSession } from '@/auth/session-context';
 import { cn } from '@/lib/cn';
-import { canViewAuditLog, canViewMembers } from '@/lib/permissions';
 import { Badge } from '@/components/ui';
 import { SubscriptionBadge, SubscriptionNotice } from '@/components/subscription';
 import { Logo } from './Logo';
-
-type NavItem = { to: string; label: string; icon: ComponentType<{ className?: string }>; end?: boolean; visible?: (role: CompanyRole | undefined) => boolean };
-type NavSection = { title?: string; items: NavItem[] };
-
-const NAV: NavSection[] = [
-  {
-    items: [
-      { to: '/', label: 'Хянах самбар', icon: LayoutDashboard, end: true },
-      { to: '/partners', label: 'Харилцагч', icon: Users },
-    ],
-  },
-  {
-    title: 'Ерөнхий журнал',
-    items: [
-      { to: '/journal', label: 'Журналын бичилт', icon: FileText },
-      { to: '/accounts', label: 'Дансны төлөвлөгөө', icon: ListTree },
-      { to: '/periods', label: 'Тайлант үе', icon: CalendarDays },
-    ],
-  },
-  {
-    title: 'Борлуулалт',
-    items: [
-      { to: '/sales/invoices', label: 'Борлуулалтын нэхэмжлэх', icon: ReceiptText },
-      { to: '/ebarimt/receipts', label: 'e-barimt баримтууд', icon: Receipt },
-    ],
-  },
-  {
-    title: 'Худалдан авалт',
-    items: [{ to: '/purchases/invoices', label: 'Худалдан авалтын нэхэмжлэх', icon: ShoppingCart }],
-  },
-  {
-    title: 'Бараа материал',
-    items: [
-      { to: '/inventory/items', label: 'Бараа', icon: Package },
-      { to: '/inventory/warehouses', label: 'Агуулах', icon: Warehouse },
-      { to: '/inventory/documents', label: 'Бараа материалын баримт', icon: Boxes },
-      { to: '/inventory/reports/balance', label: 'Барааны үлдэгдэл', icon: ClipboardList },
-      { to: '/inventory/reports/summary', label: 'Барааны товчоо', icon: ClipboardList },
-      { to: '/inventory/reports/item-card', label: 'Барааны карт', icon: ClipboardList },
-    ],
-  },
-  {
-    title: 'Үндсэн хөрөнгө',
-    items: [
-      { to: '/fixed-assets/assets', label: 'Хөрөнгө', icon: Building },
-      { to: '/fixed-assets/depreciation', label: 'Элэгдэл', icon: TrendingDown },
-      { to: '/fixed-assets/reports/register', label: 'Хөрөнгийн бүртгэл', icon: ClipboardList },
-      { to: '/fixed-assets/reports/depreciation', label: 'Элэгдлийн тайлан', icon: ClipboardList },
-    ],
-  },
-  {
-    title: 'Цалин',
-    items: [
-      { to: '/payroll/employees', label: 'Ажилтан', icon: Users },
-      { to: '/payroll/runs', label: 'Цалингийн тооцоо', icon: Banknote },
-      { to: '/payroll/reports/annual', label: 'Жилийн тайлан', icon: ClipboardList },
-    ],
-  },
-  {
-    title: 'Мөнгөн хөрөнгө',
-    items: [
-      { to: '/treasury/accounts', label: 'Касс, харилцах', icon: Wallet },
-      { to: '/treasury/documents', label: 'Мөнгөн баримт', icon: Receipt },
-      { to: '/treasury/templates', label: 'Гүйлгээний загвар', icon: FileStack },
-      { to: '/treasury/cash-book', label: 'Кассын дэвтэр', icon: BookOpen },
-    ],
-  },
-  {
-    title: 'Тайлан',
-    items: [
-      { to: '/reports/trial-balance', label: 'Гүйлгээ баланс', icon: Scale },
-      { to: '/reports/general-ledger', label: 'Ерөнхий дэвтэр', icon: BookText },
-      { to: '/reports/partner-balances', label: 'Авлага, өглөгийн товчоо', icon: HandCoins },
-      { to: '/reports/receivables-aging', label: 'Авлагын насжилт', icon: Clock },
-      { to: '/reports/payables-aging', label: 'Өглөгийн насжилт', icon: Clock },
-      { to: '/reports/statement', label: 'Тооцоо нийлсэн акт', icon: Scale },
-      { to: '/reports/vat-register', label: 'НӨАТ-ын бүртгэл', icon: Percent },
-      { to: '/reports/financial-position', label: 'Санхүүгийн байдлын тайлан', icon: Landmark },
-      { to: '/reports/income-statement', label: 'Орлогын дэлгэрэнгүй тайлан', icon: ChartColumn },
-      { to: '/reports/statement-mapping', label: 'Дансны тайлангийн мөр', icon: Link2 },
-    ],
-  },
-  {
-    title: 'Тохиргоо',
-    items: [
-      { to: '/settings/invoicing', label: 'Борлуулалтын тохиргоо', icon: Settings2 },
-      { to: '/settings/inventory', label: 'Бараа материалын тохиргоо', icon: Settings2 },
-      { to: '/settings/fixed-assets', label: 'Үндсэн хөрөнгийн тохиргоо', icon: Settings2 },
-      { to: '/settings/payroll', label: 'Цалингийн тохиргоо', icon: Settings2 },
-      { to: '/settings/ebarimt', label: 'e-barimt тохиргоо', icon: Settings2 },
-      { to: '/settings/opening-balances', label: 'Эхний үлдэгдэл', icon: Coins },
-      { to: '/settings/billing', label: 'Захиалга', icon: CreditCard },
-      { to: '/settings/members', label: 'Гишүүд', icon: UserCog, visible: canViewMembers },
-      { to: '/audit-log', label: 'Үйлдлийн түүх', icon: History, visible: canViewAuditLog },
-    ],
-  },
-];
+import { matchNav, moduleHref, visibleGroups, visibleTabs } from './modules';
 
 function Sidebar() {
   const { company } = useCurrentCompany();
-  const sections = NAV.map((s) => ({ ...s, items: s.items.filter((i) => !i.visible || i.visible(company?.role)) })).filter((s) => s.items.length > 0);
+  const { pathname } = useLocation();
+  const role = company?.role;
+  const activeKey = matchNav(pathname)?.module.key;
+  const groups = visibleGroups(role);
   return (
     <aside className="flex w-56 shrink-0 flex-col bg-slate-900 text-slate-300 print:hidden">
       <div className="flex h-14 items-center border-b border-slate-800 px-4">
         <Logo dark />
       </div>
-      <nav className="flex-1 overflow-y-auto px-2 py-3">
-        {sections.map((section, i) => (
+      <nav aria-label="Үндсэн цэс" className="flex-1 overflow-y-auto px-2 py-3">
+        {groups.map((group, i) => (
           <div key={i} className="mb-4">
-            {section.title && (
-              <div className="mb-1 px-2 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">{section.title}</div>
+            {group.title && (
+              <div className="mb-1 px-2 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">{group.title}</div>
             )}
             <ul className="space-y-0.5">
-              {section.items.map((item) => (
-                <li key={item.to}>
-                  <NavLink
-                    to={item.to}
-                    end={item.end}
-                    className={({ isActive }) =>
-                      cn(
+              {group.modules.map((mod) => {
+                const active = mod.key === activeKey;
+                return (
+                  <li key={mod.key}>
+                    <Link
+                      to={moduleHref(mod, role) ?? '/'}
+                      aria-current={active ? 'page' : undefined}
+                      className={cn(
                         'flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors',
-                        isActive ? 'bg-slate-800 font-medium text-white' : 'hover:bg-slate-800/60 hover:text-white',
-                      )
-                    }
-                  >
-                    <item.icon className="size-4 shrink-0" />
-                    {item.label}
-                  </NavLink>
-                </li>
-              ))}
+                        active ? 'bg-slate-800 font-medium text-white' : 'hover:bg-slate-800/60 hover:text-white',
+                      )}
+                    >
+                      <mod.icon className="size-4 shrink-0" />
+                      {mod.label}
+                    </Link>
+                  </li>
+                );
+              })}
             </ul>
           </div>
         ))}
@@ -185,6 +55,58 @@ function Sidebar() {
         <div className="border-t border-slate-800 px-4 py-2 text-[11px] text-amber-300/90">Туршилтын горим (mock API)</div>
       )}
     </aside>
+  );
+}
+
+function ModuleTabs() {
+  const { company } = useCurrentCompany();
+  const { pathname } = useLocation();
+  const active = matchNav(pathname);
+  if (!active) return null;
+  const tabs = visibleTabs(active.module, company?.role);
+  if (tabs.length === 0) return null;
+  const activeTab = tabs.find((t) => t.label === active.tab?.label);
+  const subTabs = activeTab && activeTab.children.length > 0 ? activeTab.children : null;
+
+  const tabClass = (isActive: boolean) =>
+    cn(
+      'shrink-0 whitespace-nowrap border-b-2 px-3 py-2.5 text-sm transition-colors',
+      isActive ? 'border-blue-600 font-medium text-blue-700' : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900',
+    );
+
+  return (
+    <div className="shrink-0 border-b border-slate-200 bg-white px-5 print:hidden">
+      <nav aria-label={active.module.label} className="-mb-px flex overflow-x-auto">
+        {tabs.map((t) => {
+          const isActive = t.label === activeTab?.label;
+          return (
+            <Link key={t.label} to={t.to} aria-current={isActive ? 'page' : undefined} className={tabClass(isActive)}>
+              {t.label}
+            </Link>
+          );
+        })}
+      </nav>
+      {subTabs && (
+        <nav aria-label={`${activeTab?.label} дэд цэс`} className="flex gap-1 overflow-x-auto border-t border-slate-100 py-1.5">
+          {subTabs.map((c) => {
+            const isActive = c.to === active.leaf?.to;
+            return (
+              <Link
+                key={c.to}
+                to={c.to}
+                aria-current={isActive ? 'page' : undefined}
+                className={cn(
+                  'shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 text-sm transition-colors',
+                  isActive ? 'bg-blue-50 font-medium text-blue-700' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
+                )}
+              >
+                {c.label}
+              </Link>
+            );
+          })}
+        </nav>
+      )}
+    </div>
   );
 }
 
@@ -321,6 +243,7 @@ export function AppLayout() {
           <UserMenu />
         </header>
         <SubscriptionNotice key={company?.id ?? 'none'} />
+        <ModuleTabs />
         <main className="flex-1 overflow-auto px-6 py-5 print:overflow-visible print:p-0">
           <Outlet />
         </main>
