@@ -13,3 +13,4 @@ export * from './contracts/members';
 export * from './contracts/audit';
 export * from './contracts/inventory';
 export * from './contracts/fixed-assets';
+export * from './contracts/payroll';

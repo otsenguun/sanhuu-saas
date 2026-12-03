@@ -138,7 +138,7 @@ export const JournalLine = z.object({
 export type JournalLine = z.infer<typeof JournalLine>;
 
 /** Бичилтийн эх үүсвэр: manual = журналаас гараар; treasury = мөнгөн баримт/шилжүүлгээс (журналаас засахгүй) */
-export const EntrySource = z.enum(['manual', 'treasury', 'opening', 'invoicing', 'inventory', 'fixed_assets']);
+export const EntrySource = z.enum(['manual', 'treasury', 'opening', 'invoicing', 'inventory', 'fixed_assets', 'payroll']);
 export type EntrySource = z.infer<typeof EntrySource>;
 export const EntrySourceLabel: Record<EntrySource, string> = {
   manual: 'Гар бичилт',
@@ -151,6 +151,8 @@ export const EntrySourceLabel: Record<EntrySource, string> = {
   inventory: 'Бараа материал',
   /** Үндсэн хөрөнгө (элэгдэл, олж авалт, данснаас хасалт): журналаас засахгүй — үндсэн хөрөнгийн хэсгээс */
   fixed_assets: 'Үндсэн хөрөнгө',
+  /** Цалингийн тооцоо: журналаас засахгүй — цалингийн хэсгээс цуцална */
+  payroll: 'Цалин',
 };
 
 export const JournalEntrySummary = z.object({

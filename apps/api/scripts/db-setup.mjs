@@ -21,7 +21,7 @@ import pg from 'pg';
 
 export const DEFAULT_APP_ROLE = 'sanhuu_app';
 /** Апп role-оос UPDATE/DELETE/TRUNCATE эрхийг хасах (зөвхөн нэмэгдэх) хүснэгтүүд */
-const APPEND_ONLY_TABLES = ['platform.audit_log'];
+const APPEND_ONLY_TABLES = ['platform.audit_log', 'payroll.statutory_parameters'];
 export const DEFAULT_APP_PASSWORD = 'sanhuu_app_dev';
 export const TENANT_POLICY = 'tenant_isolation';
 /** RLS тавихгүй schema-ууд (platform хүснэгтүүд хэрэглэгчийн олон компанийг харуулна) */

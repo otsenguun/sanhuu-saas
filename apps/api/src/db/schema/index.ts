@@ -7,3 +7,4 @@ export * from './invoicing';
 export * from './ebarimt';
 export * from './inventory';
 export * from './fixed-assets';
+export * from './payroll';
