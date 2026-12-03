@@ -44,7 +44,7 @@ describe('Payroll: parameters, settings, employees, annual report', () => {
     const s = (await api.get('/payroll/settings').expect(200)).body;
     expect(s.salaryExpenseAccount.code).toBe('7301');
     expect(s.deductionAccount.code).toBe('1701');
-    expect(s.employerNdshRate).toBeNull();
+    expect(s.accidentRate).toBe('0.5');
     const ok = {
       salaryExpenseAccountId: acc('7301'),
       employerNdshExpenseAccountId: acc('7302'),
@@ -52,16 +52,17 @@ describe('Payroll: parameters, settings, employees, annual report', () => {
       ndshPayableAccountId: acc('3202'),
       pitPayableAccountId: acc('3303'),
       deductionAccountId: acc('1701'),
-      employerNdshRate: '12.5',
+      accidentRate: '1.5',
     };
     const u = (await api.put('/payroll/settings', ok).expect(200)).body;
-    expect(u.employerNdshRate).toBe('12.5');
-    expect((await api.get('/payroll/settings').expect(200)).body.employerNdshRate).toBe('12.5');
+    expect(u.accidentRate).toBe('1.5');
+    expect((await api.get('/payroll/settings').expect(200)).body.accidentRate).toBe('1.5');
     await api.put('/payroll/settings', { ...ok, salaryExpenseAccountId: acc('3201') }).expect(400);
     await api.put('/payroll/settings', { ...ok, deductionAccountId: acc('7301') }).expect(400);
     await api.put('/payroll/settings', { ...ok, salaryPayableAccountId: randomUUID() }).expect(400);
-    await api.put('/payroll/settings', { ...ok, employerNdshRate: '1000' }).expect(400);
-    await api.put('/payroll/settings', { ...ok, employerNdshRate: null }).expect(200);
+    await api.put('/payroll/settings', { ...ok, accidentRate: '3' }).expect(400);
+    await api.put('/payroll/settings', { ...ok, accidentRate: '0.4' }).expect(400);
+    await api.put('/payroll/settings', { ...ok, accidentRate: '0.5' }).expect(200);
     await client(ctx, companyId, 'accountant').put('/payroll/settings', ok).expect(403);
     await client(ctx, companyId, 'viewer').get('/payroll/settings').expect(200);
   });
@@ -104,6 +105,63 @@ describe('Payroll: parameters, settings, employees, annual report', () => {
     await client(ctx, companyId, 'accountant').post('/payroll/employees', body()).expect(201);
   });
 
+  it('insured types: seeded, effective-dated list', async () => {
+    const t = (await api.get('/payroll/insured-types?date=2026-01-31').expect(200)).body;
+    const codes = t.map((x: { code: string }) => x.code);
+    expect(codes).toEqual(expect.arrayContaining(['01001', '02001', '22001', '22011']));
+    expect(new Set(codes).size).toBe(codes.length);
+    const a = t.find((x: { code: string }) => x.code === '01001');
+    expect(a.rates.pension).toEqual({ employer: '8.5', employee: '8.5' });
+    expect(a.accident).toBe(true);
+    expect((await api.get('/payroll/insured-types?date=2024-12-31').expect(200)).body).toEqual([]);
+    await api.get('/payroll/insured-types?date=bad').expect(400);
+    expect((await api.get('/payroll/insured-types').expect(200)).body.length).toBe(codes.length);
+  });
+
+  it('org units: CRUD, kind filter, 409, kind immutable, roles', async () => {
+    const b = (await api.post('/payroll/org-units', { kind: 'branch', name: 'Төв салбар' }).expect(201)).body;
+    expect(b).toMatchObject({ kind: 'branch', name: 'Төв салбар', isActive: true });
+    await api.post('/payroll/org-units', { kind: 'branch', name: 'Төв салбар' }).expect(409);
+    const d = (await api.post('/payroll/org-units', { kind: 'department', name: 'Төв салбар' }).expect(201)).body;
+    await api.post('/payroll/org-units', { kind: 'department', name: '' }).expect(400);
+    const upd = (await api.put(`/payroll/org-units/${b.id}`, { kind: 'branch', name: 'Төв', isActive: false }).expect(200)).body;
+    expect(upd).toMatchObject({ name: 'Төв', isActive: false });
+    await api.put(`/payroll/org-units/${b.id}`, { kind: 'department', name: 'Төв' }).expect(400);
+    await api.put(`/payroll/org-units/${d.id}`, { kind: 'department', name: 'Төв', isActive: true }).expect(200);
+    await api.put(`/payroll/org-units/${randomUUID()}`, { kind: 'branch', name: 'x' }).expect(404);
+    const c = await api.post('/payroll/org-units', { kind: 'branch', name: 'Баруун' }).expect(201);
+    await api.put(`/payroll/org-units/${c.body.id}`, { kind: 'branch', name: 'Төв' }).expect(409);
+    const act = (await api.get('/payroll/org-units').expect(200)).body.map((x: { name: string }) => x.name);
+    expect(act).toEqual(expect.not.arrayContaining(['Төв салбар']));
+    expect((await api.get('/payroll/org-units?kind=branch').expect(200)).body.map((x: { id: string }) => x.id)).toEqual([c.body.id]);
+    expect((await api.get('/payroll/org-units?kind=branch&includeInactive=true').expect(200)).body).toHaveLength(2);
+    await api.get('/payroll/org-units?kind=zzz').expect(400);
+    await client(ctx, companyId, 'viewer').post('/payroll/org-units', { kind: 'branch', name: 'Y' }).expect(403);
+    await client(ctx, companyId, 'viewer').get('/payroll/org-units').expect(200);
+  });
+
+  it('employees: insured type, org units, accident rate validation', async () => {
+    const br = (await api.post('/payroll/org-units', { kind: 'branch', name: 'Ажилтны салбар' }).expect(201)).body;
+    const dp = (await api.post('/payroll/org-units', { kind: 'department', name: 'Нягтлан бодох' }).expect(201)).body;
+    const off = (await api.post('/payroll/org-units', { kind: 'department', name: 'Хаасан', isActive: false }).expect(201)).body;
+    const e = await create({ branchId: br.id, departmentId: dp.id, insuredTypeCode: '22011', accidentRate: '2.5', residency: 'non_resident', taxpayerNumber: '1234567' });
+    expect(e.branch).toEqual({ id: br.id, name: 'Ажилтны салбар' });
+    expect(e.department).toEqual({ id: dp.id, name: 'Нягтлан бодох' });
+    expect(e).toMatchObject({ insuredTypeCode: '22011', accidentRate: '2.5', residency: 'non_resident', taxpayerNumber: '1234567' });
+    expect(e.insuredTypeName).toContain('');
+    expect(typeof e.insuredTypeName).toBe('string');
+    const d = await create({});
+    expect(d).toMatchObject({ insuredTypeCode: '01001', accidentRate: null, residency: 'resident', branch: null, department: null });
+    const bad = (over: Record<string, unknown>) => api.post('/payroll/employees', body(over)).expect(400);
+    await bad({ insuredTypeCode: '99999' });
+    await bad({ branchId: dp.id });
+    await bad({ departmentId: br.id });
+    await bad({ departmentId: off.id });
+    await bad({ branchId: randomUUID() });
+    await bad({ accidentRate: '3' });
+    await api.put(`/payroll/employees/${e.id}`, body({ code: e.code, registrationNumber: e.registrationNumber, insuredTypeCode: '12345' })).expect(400);
+  });
+
   it('annual report: sums posted runs only', async () => {
     const e1 = await create({ code: 'R-001', lastName: 'Анар' });
     const e2 = await create({ code: 'R-002', lastName: 'Бүрнээ' });
@@ -116,7 +174,7 @@ describe('Payroll: parameters, settings, employees, annual report', () => {
       const runId = randomUUID();
       await ctx.db.withTenant(companyId, async (tx) => {
         await tx.execute(
-          sql`insert into payroll.runs (id, company_id, year, month, status, scheduled_days, parameters, employer_ndsh_rate, created_by) values (${runId}, ${companyId}, 2031, ${month}, ${status}::payroll.run_status, 22, '{}'::jsonb, '12.5', ${ctx.userId})`,
+          sql`insert into payroll.runs (id, company_id, year, month, status, scheduled_days, parameters, created_by) values (${runId}, ${companyId}, 2031, ${month}, ${status}::payroll.run_status, 22, '{}'::jsonb, ${ctx.userId})`,
         );
         for (const l of lines) {
           await tx.execute(

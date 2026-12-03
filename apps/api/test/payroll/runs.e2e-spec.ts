@@ -69,7 +69,7 @@ describe('Payroll runs', () => {
       lines = r.body.lines;
       expect(r.body.status).toBe('draft');
       expect(r.body.scheduledDays).toBe(22);
-      expect(r.body.employerNdshRate).toBe('12.5');
+      expect(r.body.insuredTypes.map((t: { code: string }) => t.code)).toEqual(['01001']);
       expect(r.body.parameters.minimumWage).toBe('792000.00');
     });
     expect(lines.map((l) => l.employeeCode)).toEqual(['E1', 'E2', 'E6']);
@@ -188,5 +188,64 @@ describe('Payroll runs', () => {
     const n = (await A.post('/payroll/runs', { year: 2026, month: 2 }).expect(201)).body;
     const r = await A.post(`/payroll/runs/${n.id}/post`).expect(400);
     expect(JSON.stringify(r.body)).toContain('ХХОАТ');
+  });
+  it('NDSh by insured type: breakdown, accident override, snapshots, unknown code, refresh', async () => {
+    const cid = await createCompany(ctx, { startYear: 2026, fiscalYearStartMonth: 1, name: 'НДШ ХХК' });
+    const B = client(ctx, cid);
+    let n = 0;
+    const emp = async (code: string, type: string, accident: string | null = null, salary = '1500000.00') => {
+      const i = ++n;
+      await ctx.db.withTenant(cid, (tx) =>
+        tx.execute(
+          sql`insert into payroll.employees (company_id, code, last_name, first_name, registration_number, hire_date, base_salary, insured_type_code, accident_rate)
+              values (${cid}, ${code}, 'Овог', ${'Нэр' + i}, ${'ББ0000000' + i}, '2020-01-01', ${salary}, ${type}, ${accident})`,
+        ),
+      );
+    };
+    await emp('N1', '01001');
+    await emp('N2', '22011');
+    await emp('N3', '01001', '2.5');
+    await emp('N4', '02001');
+    const r = (await B.post('/payroll/runs', { year: 2026, month: 1 }).expect(201)).body;
+    expect(r.insuredTypes.map((t: { code: string }) => t.code)).toEqual(['01001', '02001', '22011']);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const by = (run: any, c: string) => run.lines.find((l: { employeeCode: string }) => l.employeeCode === c);
+    const n1 = by(r, 'N1');
+    expect([n1.insuredTypeCode, n1.accidentRate, n1.employeeNdsh, n1.employerNdsh]).toEqual(['01001', '0.5', '172500.00', '187500.00']);
+    expect(n1.ndshBreakdown).toEqual({
+      pension: { employer: '127500.00', employee: '127500.00' },
+      benefit: { employer: '15000.00', employee: '12000.00' },
+      unemployment: { employer: '7500.00', employee: '3000.00' },
+      health: { employer: '30000.00', employee: '30000.00' },
+      accident: '7500.00',
+    });
+    const n2 = by(r, 'N2');
+    expect([n2.employeeNdsh, n2.employerNdsh, n2.ndshBreakdown.accident]).toEqual(['12000.00', '22500.00', '7500.00']);
+    const n3 = by(r, 'N3');
+    expect([n3.accidentRate, n3.ndshBreakdown.accident, n3.employerNdsh]).toEqual(['2.5', '37500.00', '217500.00']);
+    const n4 = by(r, 'N4');
+    expect([n4.ndshBreakdown.accident, n4.ndshBreakdown.unemployment.employee]).toEqual(['0.00', '0.00']);
+    const sum = (k: 'employeeNdsh' | 'employerNdsh') => r.lines.reduce((a: number, l: Record<string, string>) => a + Number(l[k]), 0).toFixed(2);
+    expect([r.totals.employeeNdsh, r.totals.employerNdsh]).toEqual([sum('employeeNdsh'), sum('employerNdsh')]);
+
+    // refresh re-resolves: settings default accident rate and employee type changes
+    await ctx.db.withTenant(cid, async (tx) => {
+      await tx.execute(sql`update payroll.settings set accident_rate = '1.0' where company_id = ${cid}`);
+      await tx.execute(sql`update payroll.employees set insured_type_code = '22001' where company_id = ${cid} and code = 'N2'`);
+    });
+    const f = (await B.post(`/payroll/runs/${r.id}/refresh`).expect(200)).body;
+    expect(f.insuredTypes.map((t: { code: string }) => t.code)).toEqual(['01001', '02001', '22001']);
+    expect(by(f, 'N1').accidentRate).toBe('1');
+    expect(by(f, 'N3').accidentRate).toBe('2.5');
+    expect(by(f, 'N2').insuredTypeCode).toBe('22001');
+    expect(by(f, 'N2').ndshBreakdown.health.employee).toBe('0.00');
+
+    // unknown code -> 400 naming the employee
+    await ctx.db.withTenant(cid, (tx) => tx.execute(sql`update payroll.employees set insured_type_code = '99999' where company_id = ${cid} and code = 'N4'`));
+    const bad = await B.post(`/payroll/runs/${r.id}/refresh`).expect(400);
+    expect(JSON.stringify(bad.body)).toContain('99999');
+    expect(JSON.stringify(bad.body)).toContain('Нэр4');
+    await B.del(`/payroll/runs/${r.id}`).expect(204);
+    await B.post('/payroll/runs', { year: 2026, month: 2 }).expect(400);
   });
 });

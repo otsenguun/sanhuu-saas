@@ -42,12 +42,26 @@ import { SettingsAccount } from './invoicing';
  * Тайлан
  *   GET /api/payroll/reports/annual?year -> AnnualPayrollReport (ажилтан бүрийн жилийн нийлбэр — ХХОАТ-ын жилийн тайланд)
  *
+ * Даатгуулагчийн төрөл (глобал, огноотой; эх сурвалж: НДЕГ «Ажил олгогчийн НДШ төлөлтийн тайланд бүртгэх
+ *   даатгуулагчийн төрлийн код», 2025-10-13 баримт). Одоогоор цалин хөлс (ЦХТАО)-өөс тооцдог кодууд seed-лэгдэнэ.
+ *   GET /api/payroll/insured-types?date -> InsuredType[] (тухайн огноонд хүчинтэй, код бүрт сүүлийн мөр)
+ *
+ * Салбар / хэлтэс (компанийн жагсаалт)
+ *   GET  /api/payroll/org-units?kind=branch|department&includeInactive -> OrgUnit[]
+ *   POST /api/payroll/org-units  OrgUnitInput -> OrgUnit (201); kind+нэр давхардвал 409
+ *   PUT  /api/payroll/org-units/:id  OrgUnitInput -> OrgUnit (kind өөрчлөхгүй)
+ *
  * Тооцоо (мөр бүрт; бүх дүн round2 ROUND_HALF_UP):
  *   earned  = round2(baseSalary × workedDays / scheduledDays)
  *   gross   = earned + overtime + bonus + otherAdditions
  *   ndshBase = ndshInsured ? min(gross, minimumWage × ndshCeilingMultiplier) : 0
- *   employeeNdsh = round2(ndshBase × employeeNdshRate / 100)
- *   employerNdsh = round2(ndshBase × (settings.employerNdshRate ?? parameters.employerNdshRate) / 100)
+ *   НДШ-ийг ажилтны ДААТГУУЛАГЧИЙН ТӨРЛИЙН КОДООР (InsuredType, сарын эцэст хүчинтэй) бүрэлдэхүүн тус бүрт:
+ *     component ∈ {pension, benefit, unemployment, health}: employer_c = round2(ndshBase × rate.employer / 100),
+ *                                                            employee_c = round2(ndshBase × rate.employee / 100)
+ *     accident (ҮОМШӨ, зөвхөн ажил олгогч, type.accident=true үед): round2(ndshBase × accidentRate / 100),
+ *       accidentRate = employee.accidentRate ?? settings.accidentRate (0.5–2.5, ажил мэргэжил/салбарын эрсдэлээр)
+ *     employeeNdsh = Σ employee_c;  employerNdsh = Σ employer_c + accident
+ *   (parameters.employeeNdshRate/employerNdshRate — зөвхөн мэдээлэл, тооцоонд ХЭРЭГЛЭХГҮЙ.)
  *   taxable = gross − employeeNdsh
  *   pitBeforeCredit = Σ шатлал (pitBrackets: сарын taxable-ийн хэсэг бүрт тухайн хувь) — round2
  *   pitCredit = pitCreditEligible ? pitCredits-аас gross-ийн шатлалд харгалзах дүн : 0  (хэтрэхгүй: <= pitBeforeCredit)
@@ -56,6 +70,66 @@ import { SettingsAccount } from './invoicing';
  */
 
 const pct = z.string().regex(/^\d{1,3}(\.\d{1,4})?$/, 'Хувь буруу');
+
+/** ҮОМШӨ (үйлдвэрлэлийн осол, мэргэжлээс шалтгаалах өвчний даатгал) — ажил олгогчийн хувь 0.5–2.5 */
+export const accidentRate = pct.refine((v) => Number(v) >= 0.5 && Number(v) <= 2.5, 'ҮОМШӨ-ийн хувь 0.5–2.5 байна');
+
+export const NdshComponent = z.enum(['pension', 'benefit', 'unemployment', 'health']);
+export type NdshComponent = z.infer<typeof NdshComponent>;
+export const NdshComponentLabel: Record<NdshComponent | 'accident', string> = {
+  pension: 'Тэтгэврийн даатгал',
+  benefit: 'Тэтгэмжийн даатгал',
+  unemployment: 'Ажилгүйдлийн даатгал',
+  health: 'Эрүүл мэндийн даатгал',
+  accident: 'ҮОМШӨ-ний даатгал',
+};
+
+const RatePair = z.object({ employer: pct, employee: pct });
+
+export const InsuredType = z.object({
+  code: z.string(),
+  name: z.string(),
+  /** wage = цалин хөлс, түүнтэй адилтгах орлого (ЦХТАО); minimum_wage = хөдөлмөрийн хөлсний доод хэмжээ (ХХД) */
+  base: z.enum(['wage', 'minimum_wage']),
+  rates: z.object({ pension: RatePair, benefit: RatePair, unemployment: RatePair, health: RatePair }),
+  /** ҮОМШӨ ажил олгогч төлөх эсэх (хувь нь accidentRate-аар) */
+  accident: z.boolean(),
+  effectiveFrom: isoDate,
+});
+export type InsuredType = z.infer<typeof InsuredType>;
+
+export const DEFAULT_INSURED_TYPE_CODE = '01001';
+
+export const OrgUnitKind = z.enum(['branch', 'department']);
+export type OrgUnitKind = z.infer<typeof OrgUnitKind>;
+export const OrgUnitKindLabel: Record<OrgUnitKind, string> = { branch: 'Салбар', department: 'Хэлтэс' };
+
+export const OrgUnit = z.object({ id: uuid, kind: OrgUnitKind, name: z.string(), isActive: z.boolean() });
+export type OrgUnit = z.infer<typeof OrgUnit>;
+
+export const OrgUnitInput = z.object({
+  kind: OrgUnitKind,
+  name: z.string().trim().min(1).max(100),
+  isActive: z.boolean().default(true),
+});
+export type OrgUnitInput = z.infer<typeof OrgUnitInput>;
+
+export const Residency = z.enum(['resident', 'non_resident']);
+export type Residency = z.infer<typeof Residency>;
+export const ResidencyLabel: Record<Residency, string> = {
+  resident: 'Байнга оршин суугч',
+  non_resident: 'Оршин суугч бус',
+};
+
+/** Мөрийн НДШ-ийн задаргаа (НД-7/8 тайланд) — дүнгүүд */
+export const NdshBreakdown = z.object({
+  pension: z.object({ employer: moneyString, employee: moneyString }),
+  benefit: z.object({ employer: moneyString, employee: moneyString }),
+  unemployment: z.object({ employer: moneyString, employee: moneyString }),
+  health: z.object({ employer: moneyString, employee: moneyString }),
+  accident: moneyString,
+});
+export type NdshBreakdown = z.infer<typeof NdshBreakdown>;
 
 export const PitBracket = z.object({
   /** Сарын татвар ногдох орлогын дээд хязгаар (энэ хүртэл); null = хязгааргүй */
@@ -95,8 +169,8 @@ export const PayrollSettings = z.object({
   pitPayableAccount: SettingsAccount.nullable(),
   /** Урьдчилгаа, бусад суутгалын Кт данс */
   deductionAccount: SettingsAccount.nullable(),
-  /** null = хуулийн анхдагч employerNdshRate */
-  employerNdshRate: pct.nullable(),
+  /** ҮОМШӨ-ийн ажил олгогчийн анхдагч хувь (0.5–2.5; анхдагч 0.5). Ажилтнаар дарж болно. */
+  accidentRate: pct,
 });
 export type PayrollSettings = z.infer<typeof PayrollSettings>;
 
@@ -107,7 +181,7 @@ export const PayrollSettingsInput = z.object({
   ndshPayableAccountId: uuid,
   pitPayableAccountId: uuid,
   deductionAccountId: uuid,
-  employerNdshRate: pct.nullable(),
+  accidentRate: accidentRate,
 });
 export type PayrollSettingsInput = z.infer<typeof PayrollSettingsInput>;
 
@@ -121,11 +195,20 @@ export const Employee = z.object({
   firstName: z.string(),
   registrationNumber: z.string(),
   position: z.string().nullable(),
-  department: z.string().nullable(),
+  branch: z.object({ id: uuid, name: z.string() }).nullable(),
+  department: z.object({ id: uuid, name: z.string() }).nullable(),
   hireDate: isoDate,
   terminationDate: isoDate.nullable(),
   /** Сарын үндсэн цалин */
   baseSalary: moneyString,
+  /** Даатгуулагчийн төрлийн код (InsuredType.code) */
+  insuredTypeCode: z.string(),
+  insuredTypeName: z.string().nullable(),
+  /** ҮОМШӨ-ийн хувь (null = компанийн тохиргоо) */
+  accidentRate: pct.nullable(),
+  residency: Residency,
+  /** Татвар төлөгчийн дугаар (ТТД) */
+  taxpayerNumber: z.string().nullable(),
   ndshInsured: z.boolean(),
   /** ХХОАТ-ын хөнгөлөлт эдлэх (үндсэн ажлын байранд л) */
   pitCreditEligible: z.boolean(),
@@ -143,10 +226,15 @@ export const EmployeeInput = z
     firstName: z.string().trim().min(1).max(100),
     registrationNumber: z.string().trim().toUpperCase().regex(CITIZEN_REGNO_REGEX, 'Регистрийн дугаар буруу (АА12345678)'),
     position: z.string().trim().max(100).nullable().default(null),
-    department: z.string().trim().max(100).nullable().default(null),
+    branchId: uuid.nullable().default(null),
+    departmentId: uuid.nullable().default(null),
     hireDate: isoDate,
     terminationDate: isoDate.nullable().default(null),
     baseSalary: moneyString.refine((v) => Number(v) >= 0, 'Цалин сөрөг байж болохгүй'),
+    insuredTypeCode: z.string().trim().regex(/^\d{5}$/, 'Даатгуулагчийн төрлийн код 5 оронтой').default(DEFAULT_INSURED_TYPE_CODE),
+    accidentRate: accidentRate.nullable().default(null),
+    residency: Residency.default('resident'),
+    taxpayerNumber: z.string().trim().max(20).nullable().default(null),
     ndshInsured: z.boolean().default(true),
     pitCreditEligible: z.boolean().default(true),
     bankName: z.string().trim().max(100).nullable().default(null),
@@ -212,6 +300,10 @@ export const PayrollLine = z.object({
   otherAdditions: moneyString,
   gross: moneyString,
   ndshBase: moneyString,
+  /** Тооцоонд хэрэглэсэн даатгуулагчийн төрлийн код ба ҮОМШӨ-ийн хувь (snapshot) */
+  insuredTypeCode: z.string(),
+  accidentRate: pct,
+  ndshBreakdown: NdshBreakdown,
   employeeNdsh: moneyString,
   employerNdsh: moneyString,
   pitBeforeCredit: moneyString,
@@ -252,7 +344,8 @@ export type PayrollRunSummary = z.infer<typeof PayrollRunSummary>;
 export const PayrollRun = PayrollRunSummary.extend({
   /** Тооцоонд хэрэглэсэн үзүүлэлт (батлагдсан run-д хадгалсан snapshot) */
   parameters: PayrollParameters,
-  employerNdshRate: pct,
+  /** Тооцоонд хэрэглэсэн даатгуулагчийн төрлүүд (snapshot) */
+  insuredTypes: z.array(InsuredType),
   lines: z.array(PayrollLine),
 });
 export type PayrollRun = z.infer<typeof PayrollRun>;

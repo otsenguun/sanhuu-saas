@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
+  OrgUnitInput,
   EbarimtSettingsInput,
   IssueReceiptInput,
   AgingQuery,
@@ -1120,6 +1121,24 @@ export function useSaveEmployee() {
   const invalidate = useInvalidateTenant();
   return useMutation({
     mutationFn: ({ id, input }: { id?: string; input: EmployeeInput }) => (id ? api.updateEmployee(id, input) : api.createEmployee(input)),
+    onSuccess: invalidate,
+  });
+}
+
+export function useInsuredTypes() {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: pr(cid, 'insured-types'), queryFn: () => api.listInsuredTypes(), enabled, staleTime: 5 * 60_000 });
+}
+
+export function useOrgUnits(includeInactive = false) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: pr(cid, 'org-units', includeInactive), queryFn: () => api.listOrgUnits({ includeInactive }), enabled });
+}
+
+export function useSaveOrgUnit() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: ({ id, input }: { id?: string; input: OrgUnitInput }) => (id ? api.updateOrgUnit(id, input) : api.createOrgUnit(input)),
     onSuccess: invalidate,
   });
 }

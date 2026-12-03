@@ -153,6 +153,10 @@ import type {
   PayrollSettings,
   PayrollSettingsInput,
   Payslip,
+  InsuredType,
+  OrgUnit,
+  OrgUnitInput,
+  OrgUnitKind,
 } from '@sanhuu/shared';
 
 export type PayrollEmployeeListQuery = Partial<Omit<EmployeeListQuery, 'page' | 'pageSize'>> & { page?: number; pageSize?: number };
@@ -423,6 +427,11 @@ export interface ApiClient {
   cancelPayrollRun(id: string): Promise<PayrollRun>;
   getPayslip(runId: string, employeeId: string): Promise<Payslip>;
   getAnnualPayrollReport(year: number): Promise<AnnualPayrollReport>;
+  listInsuredTypes(date?: string): Promise<InsuredType[]>;
+  listOrgUnits(query?: { kind?: OrgUnitKind; includeInactive?: boolean }): Promise<OrgUnit[]>;
+  /** owner, chief_accountant, accountant */
+  createOrgUnit(input: OrgUnitInput): Promise<OrgUnit>;
+  updateOrgUnit(id: string, input: OrgUnitInput): Promise<OrgUnit>;
 
   // Members & invitations
   listMembers(): Promise<MembersOverview>;

@@ -18,6 +18,15 @@ describe('employee form mapping', () => {
     }
   });
 
+  it('maps insured type, residency, accident override and org refs', () => {
+    const i = toEmployeeInput({ ...valid(), insuredTypeCode: ' 22011 ', accidentRate: '1.5', residency: 'non_resident', branchId: 'b1', departmentId: '', taxpayerNumber: ' ' });
+    expect(i).toMatchObject({ insuredTypeCode: '22011', accidentRate: '1.5', residency: 'non_resident', branchId: 'b1', departmentId: null, taxpayerNumber: null });
+    expect(toEmployeeInput(valid())).toMatchObject({ insuredTypeCode: '01001', accidentRate: null, residency: 'resident' });
+    const bad = parseEmployeeDraft({ ...valid(), insuredTypeCode: '12', accidentRate: '3' });
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(Object.keys(bad.errors)).toEqual(expect.arrayContaining(['insuredTypeCode', 'accidentRate']));
+  });
+
   it('round-trips an employee', () => {
     const e = { id: '3f2504e0-4f89-41d3-9a0c-0305e82c3301', ...(parseEmployeeDraft(valid()) as { data: object }).data } as Parameters<typeof employeeToDraft>[0];
     expect(toEmployeeInput(employeeToDraft(e)).baseSalary).toBe('1200000.50');

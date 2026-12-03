@@ -74,7 +74,7 @@ export class PayrollSettingsService {
       ndshPayableAccount: ref(row.ndshPayableAccountId),
       pitPayableAccount: ref(row.pitPayableAccountId),
       deductionAccount: ref(row.deductionAccountId),
-      employerNdshRate: row.employerNdshRate === null ? null : String(Number(row.employerNdshRate)),
+      accidentRate: String(Number(row.accidentRate)),
     };
   }
 

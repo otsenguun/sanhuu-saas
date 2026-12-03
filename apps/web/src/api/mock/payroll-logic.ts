@@ -1,5 +1,5 @@
 import Decimal from 'decimal.js';
-import type { PayrollParameters } from '@sanhuu/shared';
+import type { InsuredType, NdshBreakdown, NdshComponent, PayrollParameters } from '@sanhuu/shared';
 
 /**
  * Цалингийн цэвэр тооцоо (mock). Гэрээний томьёо (packages/shared/src/contracts/payroll.ts):
@@ -34,6 +34,32 @@ export const STATUTORY_PARAMETERS: PayrollParameters[] = [
     note: 'Баталгаажаагүй: НДШ-ийн хувь, ХХОАТ-ын шатлал ба хөнгөлөлтийг албан ёсны эх сурвалжаар шалгана',
   },
 ];
+
+/** apps/api/src/modules/payroll/parameters/insured-types.seed.ts-тэй ижил утга (НДЕГ, 2025-10-13) */
+export const INSURED_TYPES_SOURCE = 'НДЕГ, даатгуулагчийн төрлийн код (2025-10-13)';
+const Z: [string, string] = ['0', '0'];
+const PENSION: [string, string] = ['8.5', '8.5'];
+const BENEFIT: [string, string] = ['1.0', '0.8'];
+const UNEMPLOYMENT: [string, string] = ['0.5', '0.2'];
+const HEALTH: [string, string] = ['2.0', '2.0'];
+const mkType = (code: string, name: string, pension: [string, string], benefit: [string, string], unemployment: [string, string], health: [string, string], accident: boolean): InsuredType => {
+  const pair = ([employer, employee]: [string, string]) => ({ employer, employee });
+  return { code, name, base: 'wage', rates: { pension: pair(pension), benefit: pair(benefit), unemployment: pair(unemployment), health: pair(health) }, accident, effectiveFrom: '2025-01-01' };
+};
+export const INSURED_TYPES: InsuredType[] = [
+  mkType('01001', 'Хөдөлмөрийн гэрээний дагуу ажиллаж байгаа үндсэн ажилтан', PENSION, BENEFIT, UNEMPLOYMENT, HEALTH, true),
+  mkType('02001', 'Иргэний хуульд заасан ажил гүйцэтгэх, хөлсөөр ажиллах болон бусад гэрээгээр ажиллагч', PENSION, BENEFIT, Z, HEALTH, false),
+  mkType('22001', 'Өндөр насны тэтгэвэр тогтоолгосон ажилтан (тэтгэврийн даатгалын шимтгэл төлнө)', PENSION, BENEFIT, Z, Z, true),
+  mkType('22011', 'Өндөр насны тэтгэвэр тогтоолгосон ажилтан (тэтгэврийн даатгалын шимтгэл төлөхгүй)', Z, BENEFIT, Z, Z, true),
+  mkType('22021', 'Цэргийн алба хаасны тэтгэвэр тогтоолгосон ажилтан (тэтгэврийн даатгалын шимтгэл төлнө)', PENSION, BENEFIT, Z, Z, true),
+  mkType('22031', 'Цэргийн алба хаасны тэтгэвэр тогтоолгосон ажилтан (тэтгэврийн даатгалын шимтгэл төлөхгүй)', Z, BENEFIT, Z, Z, true),
+  mkType('23001', 'Эрх бүхий байгууллагаас сертификат аваагүй БНСУ-ын иргэн', PENSION, BENEFIT, UNEMPLOYMENT, HEALTH, true),
+  mkType('24001', 'Эрх бүхий байгууллагаас сертификат авсан БНСУ-ын иргэн', Z, BENEFIT, UNEMPLOYMENT, HEALTH, true),
+  mkType('40001', 'Үндсэн ажлаас гадуур зэрэгцсэн хөдөлмөрийн гэрээгээр ажиллаж байгаа ажилтан', PENSION, Z, Z, HEALTH, false),
+  mkType('70011', 'Хөдөлмөрийн чадвар алдсаны тэтгэвэр тогтоолгосон ажилтан (тэтгэврийн даатгалын шимтгэл төлөхгүй)', Z, BENEFIT, Z, Z, true),
+];
+
+export const insuredTypesFor = (date: string): InsuredType[] => INSURED_TYPES.filter((t) => t.effectiveFrom <= date);
 
 /** Тухайн огноонд хүчинтэй үзүүлэлт (хамгийн сүүлийн effectiveFrom <= date; байхгүй бол хамгийн эхнийх) */
 export function parametersFor(date: string): PayrollParameters {
@@ -85,6 +111,9 @@ export type LineCalc = {
   earned: string;
   gross: string;
   ndshBase: string;
+  insuredTypeCode: string;
+  accidentRate: string;
+  ndshBreakdown: NdshBreakdown;
   employeeNdsh: string;
   employerNdsh: string;
   pitBeforeCredit: string;
@@ -116,24 +145,40 @@ export function creditFor(gross: Decimal.Value, credits: PayrollParameters['pitC
   return D(0);
 }
 
-/** net сөрөг байж болно — дуудагч (400) шалгана */
-export function calcLine(params: PayrollParameters, employerRate: string, i: LineCalcInput): LineCalc {
+const COMPONENTS: NdshComponent[] = ['pension', 'benefit', 'unemployment', 'health'];
+
+/** net сөрөг байж болно — дуудагч (400) шалгана. accidentRate = ажилтны override ?? компанийн анхдагч (дуудагч шийднэ) */
+export function calcLine(params: PayrollParameters, type: InsuredType, accidentRate: string, i: LineCalcInput): LineCalc {
   const earned = round2(D(i.baseSalary).times(i.workedDays).div(i.scheduledDays));
   const gross = earned.plus(i.overtime).plus(i.bonus).plus(i.otherAdditions);
   const ceiling = D(params.minimumWage).times(params.ndshCeilingMultiplier);
   const ndshBase = i.ndshInsured ? Decimal.min(gross, ceiling) : D(0);
-  const employeeNdsh = round2(ndshBase.times(params.employeeNdshRate).div(100));
-  const employerNdsh = round2(ndshBase.times(employerRate).div(100));
+  const f = (d: Decimal): string => d.toFixed(2);
+  const part = (rate: string): Decimal => round2(ndshBase.times(rate).div(100));
+  const bd = {} as Record<NdshComponent, { employer: string; employee: string }>;
+  let employeeNdsh = D(0);
+  let employerNdsh = D(0);
+  for (const c of COMPONENTS) {
+    const er = part(type.rates[c].employer);
+    const ee = part(type.rates[c].employee);
+    bd[c] = { employer: f(er), employee: f(ee) };
+    employerNdsh = employerNdsh.plus(er);
+    employeeNdsh = employeeNdsh.plus(ee);
+  }
+  const accident = type.accident ? part(accidentRate) : D(0);
+  employerNdsh = employerNdsh.plus(accident);
   const taxable = gross.minus(employeeNdsh);
   const pitBeforeCredit = progressivePit(taxable, params.pitBrackets);
   const pitCredit = i.pitCreditEligible ? Decimal.min(creditFor(gross, params.pitCredits), pitBeforeCredit) : D(0);
   const pit = pitBeforeCredit.minus(pitCredit);
   const net = gross.minus(employeeNdsh).minus(pit).minus(i.advance).minus(i.otherDeductions);
-  const f = (d: Decimal): string => d.toFixed(2);
   return {
     earned: f(earned),
     gross: f(gross),
     ndshBase: f(ndshBase),
+    insuredTypeCode: type.code,
+    accidentRate,
+    ndshBreakdown: { ...bd, accident: f(accident) },
     employeeNdsh: f(employeeNdsh),
     employerNdsh: f(employerNdsh),
     pitBeforeCredit: f(pitBeforeCredit),

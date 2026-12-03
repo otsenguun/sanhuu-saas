@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { Plus, Users } from 'lucide-react';
-import type { Employee } from '@sanhuu/shared';
-import { useCurrentCompany, useEmployees, useSaveEmployee } from '@/api/hooks';
+import { Info, Plus, Users } from 'lucide-react';
+import { OrgUnitKindLabel, Residency, ResidencyLabel, type Employee, type OrgUnitKind } from '@sanhuu/shared';
+import { useCurrentCompany, useEmployees, useInsuredTypes, useOrgUnits, useSaveEmployee, useSaveOrgUnit } from '@/api/hooks';
 import type { PayrollEmployeeListQuery } from '@/api/client';
 import { Amount } from '@/components/ledger';
 import { FaHead } from '@/components/fixed-assets';
@@ -10,11 +10,68 @@ import { MoneyInput } from '@/components/MoneyInput';
 import { Pagination } from '@/components/Pagination';
 import { useToast } from '@/components/toast-context';
 import { Badge, Button, Card, Checkbox, EmptyState, ErrorAlert, Field, Input, Modal, PageHeader, PageLoader, Select } from '@/components/ui';
+import { errorMessage } from '@/api/errors';
 import { cn } from '@/lib/cn';
 import { formatDate, today } from '@/lib/dates';
 import { PAGE_SIZES } from '@/lib/pagination';
 import { canWriteInvoicing } from '@/lib/permissions';
 import { emptyEmployeeDraft, employeeToDraft, parseEmployeeDraft, type EmployeeDraft } from '@/lib/payroll';
+
+/** Салбар/хэлтэс сонгох; «+» дарж шууд шинээр нэмнэ */
+function OrgUnitSelect({ id, kind, label, value, error, onChange }: { id: string; kind: OrgUnitKind; label: string; value: string; error?: string; onChange: (v: string) => void }) {
+  const q = useOrgUnits(true);
+  const save = useSaveOrgUnit();
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState('');
+  const options = (q.data ?? []).filter((u) => u.kind === kind && (u.isActive || u.id === value));
+  const add = async () => {
+    if (!name.trim()) return;
+    try {
+      const u = await save.mutateAsync({ input: { kind, name, isActive: true } });
+      onChange(u.id);
+      setName('');
+      setAdding(false);
+    } catch {
+      /* save.error */
+    }
+  };
+  return (
+    <Field label={label} htmlFor={id} error={error ?? (save.error ? errorMessage(save.error) : undefined)}>
+      <div className="flex gap-1.5">
+        <Select id={id} className="flex-1" value={value} onChange={(e) => onChange(e.target.value)}>
+          <option value="">—</option>
+          {options.map((u) => (
+            <option key={u.id} value={u.id}>
+              {u.name}
+              {u.isActive ? '' : ' (идэвхгүй)'}
+            </option>
+          ))}
+        </Select>
+        <Button type="button" icon={<Plus className="size-4" />} aria-label={`Шинэ ${OrgUnitKindLabel[kind].toLowerCase()} нэмэх`} title={`Шинэ ${OrgUnitKindLabel[kind].toLowerCase()} нэмэх`} onClick={() => setAdding((v) => !v)} />
+      </div>
+      {adding && (
+        <div className="mt-1.5 flex gap-1.5">
+          <Input
+            autoFocus
+            aria-label={`Шинэ ${OrgUnitKindLabel[kind].toLowerCase()}`}
+            placeholder={`Шинэ ${OrgUnitKindLabel[kind].toLowerCase()}`}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void add();
+              }
+            }}
+          />
+          <Button type="button" variant="primary" loading={save.isPending} onClick={() => void add()}>
+            Нэмэх
+          </Button>
+        </div>
+      )}
+    </Field>
+  );
+}
 
 function EmployeeDialog({ employee, onClose }: { employee: Employee | null; onClose: () => void }) {
   const save = useSaveEmployee();
@@ -22,6 +79,10 @@ function EmployeeDialog({ employee, onClose }: { employee: Employee | null; onCl
   const [d, setD] = useState<EmployeeDraft>(() => (employee ? employeeToDraft(employee) : emptyEmployeeDraft(today())));
   const [errors, setErrors] = useState<Partial<Record<keyof EmployeeDraft, string>>>({});
   const set = (patch: Partial<EmployeeDraft>) => setD((x) => ({ ...x, ...patch }));
+  const typesQ = useInsuredTypes();
+  const types = typesQ.data ?? [];
+  const selectedType = types.find((t) => t.code === d.insuredTypeCode.trim());
+  const [picker, setPicker] = useState(false);
 
   const submit = async () => {
     const r = parseEmployeeDraft(d);
@@ -76,25 +137,80 @@ function EmployeeDialog({ employee, onClose }: { employee: Employee | null; onCl
           void submit();
         }}
       >
-        {text('code', 'Ажилтны код', { required: true, max: 20 })}
-        {text('registrationNumber', 'Регистрийн дугаар', { required: true, max: 10 })}
         {text('lastName', 'Овог', { required: true, max: 100 })}
         {text('firstName', 'Нэр', { required: true, max: 100 })}
         {text('position', 'Албан тушаал', { max: 100 })}
-        {text('department', 'Хэлтэс', { max: 100 })}
-        {text('hireDate', 'Ажилд орсон огноо', { required: true, type: 'date' })}
-        {text('terminationDate', 'Ажлаас гарсан огноо', { type: 'date' })}
-        <Field label="Сарын үндсэн цалин (₮)" htmlFor="emp-baseSalary" required error={errors.baseSalary}>
-          <MoneyInput id="emp-baseSalary" value={d.baseSalary} invalid={!!errors.baseSalary} onValueChange={(v) => set({ baseSalary: v })} className="h-9 w-full rounded-md border border-slate-300 px-2.5 text-right text-sm" />
+        <OrgUnitSelect id="emp-branchId" kind="branch" label="Салбар" value={d.branchId} error={errors.branchId} onChange={(v) => set({ branchId: v })} />
+        <OrgUnitSelect id="emp-departmentId" kind="department" label="Хэлтэс" value={d.departmentId} error={errors.departmentId} onChange={(v) => set({ departmentId: v })} />
+        {text('registrationNumber', 'Регистрийн дугаар', { required: true, max: 10 })}
+        <Field label="Үндсэн цалин (₮)" htmlFor="emp-baseSalary" required error={errors.baseSalary} className="md:col-span-2">
+          <MoneyInput id="emp-baseSalary" value={d.baseSalary} invalid={!!errors.baseSalary} onValueChange={(v) => set({ baseSalary: v })} className="h-9 w-full rounded-md border border-slate-300 px-2.5 text-right text-sm md:w-1/2" />
         </Field>
-        {text('phone', 'Утас', { max: 30 })}
-        {text('bankName', 'Банк', { max: 100 })}
+        <Field
+          label="Даатгуулагчийн төрлийн код"
+          htmlFor="emp-insuredTypeCode"
+          required
+          error={errors.insuredTypeCode}
+          className="md:col-span-2"
+          hint={d.insuredTypeCode.trim().length === 5 && !selectedType && !typesQ.isLoading ? 'Ийм код жагсаалтад алга' : undefined}
+        >
+          <div className="flex items-center gap-2">
+            <Input id="emp-insuredTypeCode" className="w-28 font-mono" inputMode="numeric" maxLength={5} value={d.insuredTypeCode} invalid={!!errors.insuredTypeCode} onChange={(e) => set({ insuredTypeCode: e.target.value.replace(/\D/g, '') })} />
+            <Button type="button" icon={<Info className="size-4" />} aria-label="Даатгуулагчийн төрлийн жагсаалт" title="Даатгуулагчийн төрлийн жагсаалт" onClick={() => setPicker((v) => !v)} />
+            <span className="text-sm text-slate-600">{selectedType?.name}</span>
+          </div>
+          {picker && (
+            <ul className="mt-2 max-h-48 divide-y divide-slate-100 overflow-y-auto rounded-md border border-slate-200 text-sm" role="listbox" aria-label="Даатгуулагчийн төрөл">
+              {types.map((t) => (
+                <li key={t.code} role="option" aria-selected={t.code === d.insuredTypeCode}>
+                  <button
+                    type="button"
+                    className={cn('flex w-full gap-3 px-3 py-1.5 text-left hover:bg-blue-50', t.code === d.insuredTypeCode && 'bg-blue-50')}
+                    onClick={() => {
+                      set({ insuredTypeCode: t.code });
+                      setPicker(false);
+                    }}
+                  >
+                    <span className="font-mono text-xs">{t.code}</span>
+                    <span>{t.name}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Field>
+        <Field label="Оршин суух байдал" htmlFor="emp-residency">
+          <Select id="emp-residency" value={d.residency} onChange={(e) => set({ residency: e.target.value as Residency })}>
+            {Residency.options.map((r) => (
+              <option key={r} value={r}>
+                {ResidencyLabel[r]}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {text('bankName', 'Банкны нэр', { max: 100 })}
         {text('bankAccount', 'Дансны дугаар', { max: 50 })}
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 md:col-span-2">
-          <Checkbox label="НДШ төлөгч" checked={d.ndshInsured} onChange={(e) => set({ ndshInsured: e.target.checked })} />
-          <Checkbox label="ХХОАТ-ын хөнгөлөлт эдлэх (үндсэн ажлын байр)" checked={d.pitCreditEligible} onChange={(e) => set({ pitCreditEligible: e.target.checked })} />
-          <Checkbox label="Идэвхтэй" checked={d.isActive} onChange={(e) => set({ isActive: e.target.checked })} />
-        </div>
+        {text('taxpayerNumber', 'Татвар төлөгчийн дугаар', { max: 20 })}
+        {text('hireDate', 'Ажилд орсон огноо', { required: true, type: 'date' })}
+        <Field label="Төлөв" htmlFor="emp-isActive">
+          <Select id="emp-isActive" value={d.isActive ? '1' : '0'} onChange={(e) => set({ isActive: e.target.value === '1' })}>
+            <option value="1">Идэвхтэй</option>
+            <option value="0">Идэвхгүй</option>
+          </Select>
+        </Field>
+        <fieldset className="grid gap-4 rounded-md border border-slate-200 p-3 md:col-span-2 md:grid-cols-2">
+          <legend className="px-1 text-xs font-semibold text-slate-600">Нэмэлт</legend>
+          {text('code', 'Ажилтны код', { required: true, max: 20 })}
+          {text('terminationDate', 'Ажлаас гарсан огноо', { type: 'date' })}
+          {text('phone', 'Утас', { max: 30 })}
+          <Field label="ҮОМШӨ-ийн хувь (%)" htmlFor="emp-accidentRate" error={errors.accidentRate} hint="Хоосон бол компанийн анхдагч хувь">
+            <Input id="emp-accidentRate" inputMode="decimal" className="w-28" value={d.accidentRate} invalid={!!errors.accidentRate} onChange={(e) => set({ accidentRate: e.target.value.replace(/[^\d.]/g, '') })} />
+          </Field>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 md:col-span-2">
+            <Checkbox label="НДШ даатгуулдаг" checked={d.ndshInsured} onChange={(e) => set({ ndshInsured: e.target.checked })} />
+            <Checkbox label="ХХОАТ-ын хөнгөлөлт эдлэх (үндсэн ажлын байр)" checked={d.pitCreditEligible} onChange={(e) => set({ pitCreditEligible: e.target.checked })} />
+          </div>
+        </fieldset>
         <div className="md:col-span-2">
           <ErrorAlert error={save.error} />
         </div>
@@ -173,7 +289,8 @@ export function EmployeesPage() {
                 <th className="px-3 py-2">Овог нэр</th>
                 <th className="w-28 px-3 py-2">Регистр</th>
                 <th className="px-3 py-2">Албан тушаал</th>
-                <th className="px-3 py-2">Хэлтэс</th>
+                <th className="px-3 py-2">Салбар / хэлтэс</th>
+                <th className="w-24 px-3 py-2">Төрлийн код</th>
                 <th className="w-36 px-3 py-2 text-right">Үндсэн цалин</th>
                 <th className="w-28 px-3 py-2">Ажилд орсон</th>
                 <th className="w-28 px-3 py-2">Төлөв</th>
@@ -187,7 +304,8 @@ export function EmployeesPage() {
                     </td>
                     <td className="px-3 py-1.5 font-mono text-xs">{e.registrationNumber}</td>
                     <td className="px-3 py-1.5 text-slate-600">{e.position}</td>
-                    <td className="px-3 py-1.5 text-slate-600">{e.department}</td>
+                    <td className="px-3 py-1.5 text-slate-600">{[e.branch?.name, e.department?.name].filter(Boolean).join(' / ')}</td>
+                    <td className="px-3 py-1.5 font-mono text-xs" title={e.insuredTypeName ?? undefined}>{e.insuredTypeCode}</td>
                     <td className="px-3 py-1.5 text-right">
                       <Amount value={e.baseSalary} />
                     </td>

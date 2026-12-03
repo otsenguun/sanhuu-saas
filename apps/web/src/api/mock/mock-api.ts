@@ -154,18 +154,21 @@ import {
   EmployeeInput,
   PayrollLineInput,
   PayrollSettingsInput,
+  OrgUnitInput,
+  type InsuredType,
+  type OrgUnit,
+  type OrgUnitKind,
   type AnnualPayrollReport,
   type AnnualPayrollRow,
   type Employee,
   type Payslip,
   type PayrollLine,
-  type PayrollParameters,
   type PayrollRun,
   type PayrollRunSummary,
   type PayrollSettings,
   type PayrollTotals,
 } from '@sanhuu/shared';
-import { calcLine, defaultWorkedDays, parametersFor, weekdaysInMonth } from './payroll-logic';
+import { calcLine, defaultWorkedDays, insuredTypesFor, parametersFor, weekdaysInMonth } from './payroll-logic';
 import { addMonths, buildSchedule, monthAmounts, periodOf, plannedAccumulated, startPeriodOf, type DepInput } from './fixed-assets-logic';
 import { ApiRequestError, PaymentRequiredError } from '../errors';
 import { companyStore, subscriptionEvents, tokenStore } from '../session';
@@ -509,10 +512,12 @@ type StoredPayrollSettings = {
   ndshPayableAccountId: string | null;
   pitPayableAccountId: string | null;
   deductionAccountId: string | null;
-  employerNdshRate: string | null;
+  accidentRate: string;
 };
-type PrRun = Omit<PayrollRun, 'lines' | 'totals' | 'employeeCount'> & { lines: PayrollLine[] };
-type PayrollState = { settings: StoredPayrollSettings | null; employees: Employee[]; runs: PrRun[] };
+type PrRun = Omit<PayrollRun, 'lines' | 'totals' | 'employeeCount'> & { lines: PayrollLine[]; defaultAccidentRate: string };
+/** Ажилтны хадгалсан хэлбэр: салбар/хэлтэс/төрлийн нэрийг уншихад тооцно */
+type PrEmp = Omit<Employee, 'branch' | 'department' | 'insuredTypeName'> & { branchId: string | null; departmentId: string | null };
+type PayrollState = { settings: StoredPayrollSettings | null; employees: PrEmp[]; runs: PrRun[]; orgUnits: OrgUnit[] };
 type PrEmployeeQuery = { search?: string; isActive?: 'true' | 'false'; page?: number; pageSize?: number };
 
 type MockInvitation = InvitationDto & { token: string; status: 'pending' | 'accepted' | 'revoked' };
@@ -2780,7 +2785,7 @@ function faDepreciationReportIn(c: MockCompany, q: DepreciationReportQuery): Dep
 
 /* ---------------- Цалин (payroll) ---------------- */
 
-const PR_DEFAULT_ACCOUNTS: Record<keyof Omit<StoredPayrollSettings, 'employerNdshRate'>, string[]> = {
+const PR_DEFAULT_ACCOUNTS: Record<keyof Omit<StoredPayrollSettings, 'accidentRate'>, string[]> = {
   salaryExpenseAccountId: ['7301', '7101'],
   employerNdshExpenseAccountId: ['7302', '7102'],
   salaryPayableAccountId: ['3201', '3102'],
@@ -2790,7 +2795,7 @@ const PR_DEFAULT_ACCOUNTS: Record<keyof Omit<StoredPayrollSettings, 'employerNds
 };
 
 function prState(c: MockCompany): PayrollState {
-  c.payroll ??= { settings: null, employees: [], runs: [] };
+  c.payroll ??= { settings: null, employees: [], runs: [], orgUnits: [] };
   const st = c.payroll;
   if (!st.settings) {
     const byCode = new Map(c.accounts.filter((a) => !a.isGroup).map((a) => [a.code, a.id]));
@@ -2802,7 +2807,7 @@ function prState(c: MockCompany): PayrollState {
       ndshPayableAccountId: pick(PR_DEFAULT_ACCOUNTS.ndshPayableAccountId),
       pitPayableAccountId: pick(PR_DEFAULT_ACCOUNTS.pitPayableAccountId),
       deductionAccountId: pick(PR_DEFAULT_ACCOUNTS.deductionAccountId),
-      employerNdshRate: null,
+      accidentRate: '0.5',
     };
     st.settings = s;
   }
@@ -2818,7 +2823,7 @@ function hydratePrSettings(c: MockCompany): PayrollSettings {
     ndshPayableAccount: settingsAccountOf(c, s.ndshPayableAccountId),
     pitPayableAccount: settingsAccountOf(c, s.pitPayableAccountId),
     deductionAccount: settingsAccountOf(c, s.deductionAccountId),
-    employerNdshRate: s.employerNdshRate,
+    accidentRate: s.accidentRate,
   };
 }
 
@@ -2832,21 +2837,34 @@ function savePrSettingsIn(c: MockCompany, input: PayrollSettingsInput): PayrollS
     ndshPayableAccountId: faAccount(c, d.ndshPayableAccountId, 'НДШ-ийн өглөгийн данс'),
     pitPayableAccountId: faAccount(c, d.pitPayableAccountId, 'ХХОАТ-ын өглөгийн данс'),
     deductionAccountId: faAccount(c, d.deductionAccountId, 'Суутгалын данс'),
-    employerNdshRate: d.employerNdshRate,
+    accidentRate: d.accidentRate,
   };
   return hydratePrSettings(c);
+}
+
+const prToday = (): string => new Date().toISOString().slice(0, 10);
+
+function hydratePrEmployee(c: MockCompany, e: PrEmp): Employee {
+  const { branchId, departmentId, ...rest } = e;
+  const units = prState(c).orgUnits;
+  const ref = (id: string | null) => {
+    const u = id ? units.find((x) => x.id === id) : undefined;
+    return u ? { id: u.id, name: u.name } : null;
+  };
+  return { ...rest, branch: ref(branchId), department: ref(departmentId), insuredTypeName: insuredTypesFor(prToday()).find((t) => t.code === e.insuredTypeCode)?.name ?? null };
 }
 
 function listPrEmployeesIn(c: MockCompany, q: PrEmployeeQuery): Paginated<Employee> {
   const s = q.search?.trim().toLowerCase();
   const items = prState(c)
     .employees.filter((e) => (q.isActive ? e.isActive === (q.isActive === 'true') : true))
-    .filter((e) => !s || `${e.code} ${e.lastName} ${e.firstName} ${e.registrationNumber} ${e.position ?? ''}`.toLowerCase().includes(s))
+    .map((e) => hydratePrEmployee(c, e))
+    .filter((e) => !s || `${e.code} ${e.lastName} ${e.firstName} ${e.registrationNumber} ${e.position ?? ''} ${e.department?.name ?? ''} ${e.branch?.name ?? ''}`.toLowerCase().includes(s))
     .sort((a, b) => a.code.localeCompare(b.code));
   return paginate(items, q.page, q.pageSize);
 }
 
-function findPrEmployee(c: MockCompany, id: string): Employee {
+function findPrEmp(c: MockCompany, id: string): PrEmp {
   const e = prState(c).employees.find((x) => x.id === id);
   if (!e) fail(404, 'Ажилтан олдсонгүй');
   return e;
@@ -2857,19 +2875,45 @@ function savePrEmployeeIn(c: MockCompany, id: string | null, input: EmployeeInpu
   const st = prState(c);
   if (st.employees.some((e) => e.id !== id && e.code === d.code)) fail(409, `"${d.code}" кодтой ажилтан аль хэдийн байна`);
   if (st.employees.some((e) => e.id !== id && e.registrationNumber === d.registrationNumber)) fail(409, `${d.registrationNumber} регистрийн дугаартай ажилтан аль хэдийн байна`);
+  if (!insuredTypesFor(prToday()).some((t) => t.code === d.insuredTypeCode)) fail(400, `"${d.insuredTypeCode}" даатгуулагчийн төрлийн код олдсонгүй`);
+  if (d.branchId && !st.orgUnits.some((u) => u.id === d.branchId && u.kind === 'branch')) fail(400, 'Салбар олдсонгүй');
+  if (d.departmentId && !st.orgUnits.some((u) => u.id === d.departmentId && u.kind === 'department')) fail(400, 'Хэлтэс олдсонгүй');
   const fields = { ...d, baseSalary: new Decimal(d.baseSalary).toFixed(2) };
   if (!id) {
-    const e: Employee = { id: uid(), ...fields };
+    const e: PrEmp = { id: uid(), ...fields };
     st.employees.push(e);
-    return e;
+    return hydratePrEmployee(c, e);
   }
-  const e = findPrEmployee(c, id);
+  const e = findPrEmp(c, id);
   Object.assign(e, fields);
-  return e;
+  return hydratePrEmployee(c, e);
+}
+
+function listPrOrgUnitsIn(c: MockCompany, kind?: OrgUnitKind, includeInactive?: boolean): OrgUnit[] {
+  return prState(c)
+    .orgUnits.filter((u) => (!kind || u.kind === kind) && (includeInactive || u.isActive))
+    .sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name))
+    .map((u) => ({ ...u }));
+}
+
+function savePrOrgUnitIn(c: MockCompany, id: string | null, input: OrgUnitInput): OrgUnit {
+  const d = parse(OrgUnitInput, input);
+  const st = prState(c);
+  if (st.orgUnits.some((u) => u.id !== id && u.kind === d.kind && u.name.toLowerCase() === d.name.toLowerCase())) fail(409, `"${d.name}" нэртэй бүртгэл аль хэдийн байна`);
+  if (!id) {
+    const u: OrgUnit = { id: uid(), kind: d.kind, name: d.name, isActive: d.isActive };
+    st.orgUnits.push(u);
+    return { ...u };
+  }
+  const u = st.orgUnits.find((x) => x.id === id);
+  if (!u) fail(404, 'Бүртгэл олдсонгүй');
+  u.name = d.name;
+  u.isActive = d.isActive;
+  return { ...u };
 }
 
 const prRunDate = (r: { year: number; month: number }): string => lastDayOf(r.year, r.month);
-const prNameOf = (e: Employee): string => `${e.lastName} ${e.firstName}`;
+const prNameOf = (e: PrEmp): string => `${e.lastName} ${e.firstName}`;
 
 function prTotals(lines: PayrollLine[]): PayrollTotals {
   const sum = (k: keyof PayrollTotals): string => lines.reduce((s, l) => s.plus(l[k]), new Decimal(0)).toFixed(2);
@@ -2889,14 +2933,16 @@ const prSummary = (r: PrRun): PayrollRunSummary => ({
   postedAt: r.postedAt,
 });
 
-const prFull = (r: PrRun): PayrollRun => ({ ...prSummary(r), parameters: r.parameters, employerNdshRate: r.employerNdshRate, lines: r.lines });
+const prFull = (r: PrRun): PayrollRun => ({ ...prSummary(r), parameters: r.parameters, insuredTypes: r.insuredTypes, lines: r.lines });
 
 type PrInputs = Pick<PayrollLine, 'overtime' | 'bonus' | 'otherAdditions' | 'advance' | 'otherDeductions' | 'note' | 'workedDays'>;
 
 const PR_ZERO = { overtime: '0.00', bonus: '0.00', otherAdditions: '0.00', advance: '0.00', otherDeductions: '0.00', note: null };
 
-function prBuildLine(run: PrRun, e: Employee, inp: PrInputs, id: string): PayrollLine {
-  const calc = calcLine(run.parameters, run.employerNdshRate, {
+function prBuildLine(run: PrRun, e: PrEmp, inp: PrInputs, id: string): PayrollLine {
+  const type = run.insuredTypes.find((t) => t.code === e.insuredTypeCode);
+  if (!type) fail(400, `${prNameOf(e)}: "${e.insuredTypeCode}" даатгуулагчийн төрлийн код олдсонгүй`);
+  const calc = calcLine(run.parameters, type, e.accidentRate ?? run.defaultAccidentRate, {
     baseSalary: e.baseSalary,
     workedDays: inp.workedDays,
     scheduledDays: run.scheduledDays,
@@ -2928,12 +2974,12 @@ function prBuildLine(run: PrRun, e: Employee, inp: PrInputs, id: string): Payrol
   };
 }
 
-const prEmployerRate = (c: MockCompany, p: PayrollParameters): string => prState(c).settings!.employerNdshRate ?? p.employerNdshRate;
+const prAccidentRate = (c: MockCompany): string => prState(c).settings!.accidentRate;
 
-const prEligible = (e: Employee, year: number, month: number): boolean =>
+const prEligible = (e: PrEmp, year: number, month: number): boolean =>
   e.isActive && e.hireDate <= lastDayOf(year, month) && (!e.terminationDate || e.terminationDate >= `${periodOf(year, month)}-01`);
 
-function prDefaultInputs(run: PrRun, e: Employee): PrInputs {
+function prDefaultInputs(run: PrRun, e: PrEmp): PrInputs {
   return { workedDays: String(defaultWorkedDays(run.year, run.month, run.scheduledDays, e.hireDate, e.terminationDate)), ...PR_ZERO };
 }
 
@@ -2952,7 +2998,8 @@ function createPrRunIn(c: MockCompany, input: CreatePayrollRunInput): PrRun {
     reversalEntryId: null,
     postedAt: null,
     parameters,
-    employerNdshRate: prEmployerRate(c, parameters),
+    insuredTypes: insuredTypesFor(lastDayOf(d.year, d.month)),
+    defaultAccidentRate: prAccidentRate(c),
     lines: [],
   };
   run.lines = st.employees
@@ -2981,14 +3028,15 @@ function updatePrLineIn(c: MockCompany, runId: string, lineId: string, input: Pa
   const idx = run.lines.findIndex((l) => l.id === lineId);
   if (idx < 0) fail(404, 'Мөр олдсонгүй');
   const old = run.lines[idx];
-  run.lines[idx] = prBuildLine(run, findPrEmployee(c, old.employeeId), d, old.id);
+  run.lines[idx] = prBuildLine(run, findPrEmp(c, old.employeeId), d, old.id);
   return run;
 }
 
 function refreshPrRunIn(c: MockCompany, runId: string): PrRun {
   const run = prDraft(c, runId);
   run.parameters = parametersFor(prRunDate(run));
-  run.employerNdshRate = prEmployerRate(c, run.parameters);
+  run.insuredTypes = insuredTypesFor(prRunDate(run));
+  run.defaultAccidentRate = prAccidentRate(c);
   const old = new Map(run.lines.map((l) => [l.employeeId, l]));
   run.lines = prState(c)
     .employees.filter((e) => prEligible(e, run.year, run.month))
@@ -3092,13 +3140,18 @@ function prAnnualIn(c: MockCompany, year: number): AnnualPayrollReport {
 }
 
 function seedDemoPayroll(c: MockCompany): void {
-  const mk = (code: string, lastName: string, firstName: string, registrationNumber: string, position: string, department: string, baseSalary: string, hireDate: string) =>
-    savePrEmployeeIn(c, null, { code, lastName, firstName, registrationNumber, position, department, hireDate, baseSalary, terminationDate: null, ndshInsured: true, pitCreditEligible: true, bankName: 'Хаан банк', bankAccount: null, phone: null, isActive: true });
+  const unit = (kind: OrgUnitKind, name: string): string => savePrOrgUnitIn(c, null, { kind, name, isActive: true }).id;
+  const hq = unit('branch', 'Төв салбар');
+  unit('branch', 'Дархан салбар');
+  const dep = Object.fromEntries(['Удирдлага', 'Санхүү', 'Борлуулалт', 'Захиргаа'].map((n) => [n, unit('department', n)]));
+  const mk = (code: string, lastName: string, firstName: string, registrationNumber: string, position: string, department: string, baseSalary: string, hireDate: string, insuredTypeCode = '01001') =>
+    savePrEmployeeIn(c, null, { code, lastName, firstName, registrationNumber, position, branchId: hq, departmentId: dep[department], hireDate, baseSalary, terminationDate: null, insuredTypeCode, accidentRate: null, residency: 'resident', taxpayerNumber: null, ndshInsured: true, pitCreditEligible: true, bankName: 'Хаан банк', bankAccount: null, phone: null, isActive: true });
   mk('А-001', 'Бат', 'Болд', 'УЙ85010112', 'Захирал', 'Удирдлага', '4500000', '2023-01-02');
   mk('А-002', 'Дорж', 'Сараа', 'ЖН90020234', 'Ерөнхий нягтлан бодогч', 'Санхүү', '2200000', '2023-03-01');
   mk('А-003', 'Ганбат', 'Тулга', 'ПК95030356', 'Худалдааны менежер', 'Борлуулалт', '1200000', '2024-06-03');
   mk('А-004', 'Нямаа', 'Оюка', 'РЭ99040478', 'Туслах ажилтан', 'Захиргаа', '650000', '2025-02-10');
   mk('А-005', 'Энх', 'Баяр', 'ШЮ88050590', 'Технологийн захирал', 'Удирдлага', '9000000', '2022-09-01');
+  mk('А-006', 'Цэрэн', 'Дулмаа', 'ТО60060601', 'Нярав (тэтгэвэрт гарсан)', 'Захиргаа', '1500000', '2024-01-08', '22011');
   const at = '2026-10-31T12:00:00.000Z';
   postPrRunIn(c, createPrRunIn(c, { year: 2026, month: 10 }).id, at);
 }
@@ -4625,7 +4678,11 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     updatePayrollSettings: (input) => run(() => savePrSettingsIn(writer(['owner', 'chief_accountant']), input), true),
     listEmployees: (q) => run(() => listPrEmployeesIn(tenant().company, q)),
     createEmployee: (input) => run(() => savePrEmployeeIn(writer(WRITERS), null, input), true),
-    getEmployee: (id) => run(() => findPrEmployee(tenant().company, id), true),
+    getEmployee: (id) => run(() => hydratePrEmployee(tenant().company, findPrEmp(tenant().company, id)), true),
+    listInsuredTypes: (date) => run((): InsuredType[] => insuredTypesFor(date ?? today()), true),
+    listOrgUnits: (q) => run(() => listPrOrgUnitsIn(tenant().company, q?.kind, q?.includeInactive), true),
+    createOrgUnit: (input) => run(() => savePrOrgUnitIn(writer(WRITERS), null, input), true),
+    updateOrgUnit: (id, input) => run(() => savePrOrgUnitIn(writer(WRITERS), id, input), true),
     updateEmployee: (id, input) => run(() => savePrEmployeeIn(writer(WRITERS), id, input), true),
     listPayrollRuns: () =>
       run(() => {

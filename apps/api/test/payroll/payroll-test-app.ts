@@ -16,7 +16,7 @@ export async function destroyPayrollTestApp(ctx: LedgerTestContext | undefined):
   if (!ctx) return;
   for (const id of ctx.companies) {
     await ctx.db.withTenant(id, async (tx) => {
-      for (const t of ['run_lines', 'runs', 'employees', 'settings']) {
+      for (const t of ['run_lines', 'runs', 'employees', 'org_units', 'settings']) {
         await tx.execute(sql.raw(`delete from payroll.${t} where company_id = '${id}'`));
       }
     });

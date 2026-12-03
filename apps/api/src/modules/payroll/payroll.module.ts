@@ -5,6 +5,8 @@ import { PayrollController } from './payroll.controller';
 import { PayrollAnnualService } from './reports/annual.service';
 import { PayrollRunsController } from './runs/payroll-runs.controller';
 import { PayrollRunsService } from './runs/payroll-runs.service';
+import { OrgUnitsService } from './org-units/org-units.service';
+import { InsuredTypesService } from './parameters/insured-types.service';
 import { PayrollParametersService } from './parameters/parameters.service';
 import { PayrollSettingsService } from './settings/payroll-settings.service';
 
@@ -24,6 +26,8 @@ import { PayrollSettingsService } from './settings/payroll-settings.service';
   ],
   providers: [
     PayrollParametersService,
+    InsuredTypesService,
+    OrgUnitsService,
     PayrollSettingsService,
     // --- агент A ---
     EmployeesService,

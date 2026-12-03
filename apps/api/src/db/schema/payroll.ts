@@ -27,6 +27,8 @@ import { companies, users } from './platform';
 export const payroll = pgSchema('payroll');
 
 export const payrollRunStatus = payroll.enum('run_status', ['draft', 'posted', 'cancelled']);
+export const orgUnitKind = payroll.enum('org_unit_kind', ['branch', 'department']);
+export const residency = payroll.enum('residency', ['resident', 'non_resident']);
 
 const money = (name: string) => numeric(name, { precision: 19, scale: 2 });
 const rate = (name: string) => numeric(name, { precision: 7, scale: 4 });
@@ -68,8 +70,8 @@ export const payrollSettings = payroll.table(
     ndshPayableAccountId: uuid('ndsh_payable_account_id'),
     pitPayableAccountId: uuid('pit_payable_account_id'),
     deductionAccountId: uuid('deduction_account_id'),
-    /** null = хуулийн анхдагч */
-    employerNdshRate: rate('employer_ndsh_rate'),
+    /** ҮОМШӨ-ийн ажил олгогчийн анхдагч хувь (0.5–2.5) */
+    accidentRate: rate('accident_rate').notNull().default('0.5'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -83,6 +85,57 @@ export const payrollSettings = payroll.table(
   ],
 );
 
+/**
+ * Даатгуулагчийн төрөл (ГЛОБАЛ, огноотой; company_id-гүй → RLS-гүй, апп зөвхөн select/insert).
+ * Эх сурвалж: НДЕГ «Ажил олгогчийн НДШ төлөлтийн тайланд бүртгэх даатгуулагчийн төрлийн код» (2025-10-13).
+ * Хувь өөрчлөгдвөл шинэ effective_from-той мөр НЭМНЭ.
+ */
+export const insuredTypes = payroll.table(
+  'insured_types',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    code: text('code').notNull(),
+    effectiveFrom: date('effective_from', { mode: 'string' }).notNull(),
+    name: text('name').notNull(),
+    /** 'wage' (ЦХТАО) | 'minimum_wage' (ХХД) */
+    base: text('base').notNull(),
+    pensionEmployer: rate('pension_employer').notNull(),
+    pensionEmployee: rate('pension_employee').notNull(),
+    benefitEmployer: rate('benefit_employer').notNull(),
+    benefitEmployee: rate('benefit_employee').notNull(),
+    unemploymentEmployer: rate('unemployment_employer').notNull(),
+    unemploymentEmployee: rate('unemployment_employee').notNull(),
+    healthEmployer: rate('health_employer').notNull(),
+    healthEmployee: rate('health_employee').notNull(),
+    /** ҮОМШӨ ажил олгогч төлөх эсэх */
+    accident: boolean('accident').notNull(),
+    source: text('source'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('payroll_insured_types_code_from_uq').on(t.code, t.effectiveFrom),
+    check('payroll_insured_types_base_chk', sql`base in ('wage', 'minimum_wage')`),
+  ],
+);
+
+/** Салбар / хэлтэс */
+export const orgUnits = payroll.table(
+  'org_units',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: companyId(),
+    kind: orgUnitKind('kind').notNull(),
+    name: text('name').notNull(),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('payroll_org_units_company_kind_name_uq').on(t.companyId, t.kind, t.name),
+    unique('payroll_org_units_company_id_uq').on(t.companyId, t.id),
+  ],
+);
+
 export const employees = payroll.table(
   'employees',
   {
@@ -93,7 +146,14 @@ export const employees = payroll.table(
     firstName: text('first_name').notNull(),
     registrationNumber: text('registration_number').notNull(),
     position: text('position'),
-    department: text('department'),
+    branchId: uuid('branch_id'),
+    departmentId: uuid('department_id'),
+    /** Даатгуулагчийн төрлийн код (insured_types.code) */
+    insuredTypeCode: text('insured_type_code').notNull().default('01001'),
+    /** ҮОМШӨ-ийн хувь; null = компанийн тохиргоо */
+    accidentRate: rate('accident_rate'),
+    residency: residency('residency').notNull().default('resident'),
+    taxpayerNumber: text('taxpayer_number'),
     hireDate: date('hire_date', { mode: 'string' }).notNull(),
     terminationDate: date('termination_date', { mode: 'string' }),
     baseSalary: money('base_salary').notNull(),
@@ -112,6 +172,16 @@ export const employees = payroll.table(
     unique('payroll_employees_company_id_uq').on(t.companyId, t.id),
     check('payroll_employees_salary_chk', sql`base_salary >= 0`),
     check('payroll_employees_dates_chk', sql`termination_date is null or termination_date >= hire_date`),
+    foreignKey({
+      name: 'payroll_employees_branch_fk',
+      columns: [t.companyId, t.branchId],
+      foreignColumns: [orgUnits.companyId, orgUnits.id],
+    }),
+    foreignKey({
+      name: 'payroll_employees_department_fk',
+      columns: [t.companyId, t.departmentId],
+      foreignColumns: [orgUnits.companyId, orgUnits.id],
+    }),
   ],
 );
 
@@ -126,7 +196,8 @@ export const payrollRuns = payroll.table(
     scheduledDays: integer('scheduled_days').notNull(),
     /** Тооцоонд хэрэглэсэн PayrollParameters (snapshot) */
     parameters: jsonb('parameters').notNull(),
-    employerNdshRate: rate('employer_ndsh_rate').notNull(),
+    /** Тооцоонд хэрэглэсэн InsuredType[] (snapshot) */
+    insuredTypes: jsonb('insured_types').notNull().default(sql`'[]'::jsonb`),
     journalEntryId: uuid('journal_entry_id'),
     reversalEntryId: uuid('reversal_entry_id'),
     createdBy: uuid('created_by')
@@ -171,6 +242,10 @@ export const payrollLines = payroll.table(
     otherAdditions: money('other_additions').notNull().default('0'),
     gross: money('gross').notNull(),
     ndshBase: money('ndsh_base').notNull(),
+    insuredTypeCode: text('insured_type_code').notNull().default('01001'),
+    accidentRate: rate('accident_rate').notNull().default('0.5'),
+    /** NdshBreakdown (бүрэлдэхүүн тус бүрийн дүн) */
+    ndshBreakdown: jsonb('ndsh_breakdown').notNull().default(sql`'{}'::jsonb`),
     employeeNdsh: money('employee_ndsh').notNull(),
     employerNdsh: money('employer_ndsh').notNull(),
     pitBeforeCredit: money('pit_before_credit').notNull(),

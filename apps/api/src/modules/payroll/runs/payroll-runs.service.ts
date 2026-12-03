@@ -1,6 +1,8 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type {
   CreatePayrollRunInput,
+  InsuredType,
+  NdshBreakdown,
   PayrollLine,
   PayrollLineInput,
   PayrollParameters,
@@ -22,6 +24,7 @@ import {
   sumTotals,
   weekdaysInMonth,
 } from '../domain/payroll-calc';
+import { InsuredTypesService } from '../parameters/insured-types.service';
 import { PayrollParametersService } from '../parameters/parameters.service';
 import { PayrollSettingsService } from '../settings/payroll-settings.service';
 
@@ -31,6 +34,12 @@ type EmployeeRow = typeof employees.$inferSelect;
 
 const empName = (e: Pick<EmployeeRow, 'lastName' | 'firstName'>): string => `${e.lastName} ${e.firstName}`;
 const rateStr = (v: string | number): string => String(Number(v));
+
+interface Ctx {
+  parameters: PayrollParameters;
+  types: Map<string, InsuredType>;
+  defaultAccidentRate: string;
+}
 
 const toLine = (l: LineRow): PayrollLine => ({
   id: l.id,
@@ -47,6 +56,9 @@ const toLine = (l: LineRow): PayrollLine => ({
   otherAdditions: l.otherAdditions,
   gross: l.gross,
   ndshBase: l.ndshBase,
+  insuredTypeCode: l.insuredTypeCode,
+  accidentRate: rateStr(l.accidentRate),
+  ndshBreakdown: l.ndshBreakdown as NdshBreakdown,
   employeeNdsh: l.employeeNdsh,
   employerNdsh: l.employerNdsh,
   pitBeforeCredit: l.pitBeforeCredit,
@@ -64,6 +76,7 @@ export class PayrollRunsService {
     private readonly dbs: DbService,
     private readonly journal: JournalService,
     private readonly params: PayrollParametersService,
+    private readonly insuredTypes: InsuredTypesService,
     private readonly settings: PayrollSettingsService,
   ) {}
 
@@ -134,16 +147,17 @@ export class PayrollRunsService {
       const scheduledDays = input.scheduledDays ?? weekdaysInMonth(year, month);
       const parameters = await this.params.forDate(monthEnd(year, month), tx);
       const st = await this.settings.ensure(tx, companyId);
-      const employerRate = rateStr(st.employerNdshRate ?? parameters.employerNdshRate);
+      const emps = await this.eligibleEmployees(tx, companyId, year, month);
+      const types = await this.resolveTypes(tx, emps, year, month);
+      const ctx: Ctx = { parameters, types, defaultAccidentRate: rateStr(st.accidentRate) };
 
       const [run] = await tx
         .insert(payrollRuns)
-        .values({ companyId, year, month, scheduledDays, parameters, employerNdshRate: employerRate, createdBy: userId })
+        .values({ companyId, year, month, scheduledDays, parameters, insuredTypes: [...types.values()], createdBy: userId })
         .returning();
 
-      const emps = await this.eligibleEmployees(tx, companyId, year, month);
       for (const e of emps) {
-        await tx.insert(payrollLines).values(this.newLine(run, e, parameters, employerRate));
+        await tx.insert(payrollLines).values(this.newLine(run, e, ctx));
       }
       return this.detail(tx, run);
     });
@@ -154,14 +168,15 @@ export class PayrollRunsService {
       let run = await this.lockDraft(tx, companyId, id);
       const parameters = await this.params.forDate(monthEnd(run.year, run.month), tx);
       const st = await this.settings.ensure(tx, companyId);
-      const employerRate = rateStr(st.employerNdshRate ?? parameters.employerNdshRate);
+      const emps = await this.eligibleEmployees(tx, companyId, run.year, run.month);
+      const types = await this.resolveTypes(tx, emps, run.year, run.month);
+      const ctx: Ctx = { parameters, types, defaultAccidentRate: rateStr(st.accidentRate) };
       [run] = await tx
         .update(payrollRuns)
-        .set({ parameters, employerNdshRate: employerRate, updatedAt: new Date() })
+        .set({ parameters, insuredTypes: [...types.values()], updatedAt: new Date() })
         .where(eq(payrollRuns.id, id))
         .returning();
 
-      const emps = await this.eligibleEmployees(tx, companyId, run.year, run.month);
       const existing = await tx.select().from(payrollLines).where(and(eq(payrollLines.companyId, companyId), eq(payrollLines.runId, id)));
       const byEmp = new Map(existing.map((l) => [l.employeeId, l]));
       const keep = new Set(emps.map((e) => e.id));
@@ -171,10 +186,11 @@ export class PayrollRunsService {
       for (const e of emps) {
         const old = byEmp.get(e.id);
         if (!old) {
-          await tx.insert(payrollLines).values(this.newLine(run, e, parameters, employerRate));
+          await tx.insert(payrollLines).values(this.newLine(run, e, ctx));
           continue;
         }
-        const calc = this.compute(run, parameters, employerRate, {
+        const accidentRate = this.accidentOf(e, ctx);
+        const calc = this.compute(run, parameters, types.get(e.insuredTypeCode)!, accidentRate, {
           baseSalary: e.baseSalary,
           workedDays: old.workedDays,
           overtime: old.overtime,
@@ -196,6 +212,8 @@ export class PayrollRunsService {
             ndshInsured: e.ndshInsured,
             pitCreditEligible: e.pitCreditEligible,
             baseSalary: e.baseSalary,
+            insuredTypeCode: e.insuredTypeCode,
+            accidentRate,
             ...calc,
           })
           .where(eq(payrollLines.id, old.id));
@@ -215,7 +233,9 @@ export class PayrollRunsService {
       if (d(input.workedDays).gt(run.scheduledDays)) {
         throw new BadRequestException(`${line.employeeName}: ажилласан өдөр ${run.scheduledDays}-аас хэтэрч болохгүй`);
       }
-      const calc = this.compute(run, run.parameters as PayrollParameters, rateStr(run.employerNdshRate), {
+      const type = (run.insuredTypes as InsuredType[]).find((t) => t.code === line.insuredTypeCode);
+      if (!type) throw new BadRequestException(`${line.employeeName}: даатгуулагчийн төрлийн код (${line.insuredTypeCode}) олдсонгүй — тооцоог шинэчилнэ үү`);
+      const calc = this.compute(run, run.parameters as PayrollParameters, type, rateStr(line.accidentRate), {
         baseSalary: line.baseSalary,
         workedDays: input.workedDays,
         overtime: input.overtime,
@@ -337,10 +357,11 @@ export class PayrollRunsService {
   private compute(
     run: RunRow,
     p: PayrollParameters,
-    employerRate: string,
+    type: InsuredType,
+    accidentRate: string,
     i: Omit<Parameters<typeof calcLine>[0], 'scheduledDays'>,
   ) {
-    return calcLine({ ...i, scheduledDays: run.scheduledDays }, p, employerRate);
+    return calcLine({ ...i, scheduledDays: run.scheduledDays }, p, type, accidentRate);
   }
 
   private async assertPeriodOpen(tx: Tx, companyId: string, year: number, month: number): Promise<void> {
@@ -356,9 +377,26 @@ export class PayrollRunsService {
     if (d(net).lt(0)) throw new BadRequestException(`${name}: гарт олгох дүн сөрөг (${net}) байна — суутгал, урьдчилгааг засна уу`);
   }
 
-  private newLine(run: RunRow, e: EmployeeRow, p: PayrollParameters, employerRate: string): typeof payrollLines.$inferInsert {
+  private accidentOf(e: EmployeeRow, ctx: Ctx): string {
+    return e.accidentRate === null ? ctx.defaultAccidentRate : rateStr(e.accidentRate);
+  }
+
+  /** Ажилтан бүрийн даатгуулагчийн төрлийг сарын эцэст хүчинтэйгээр шийднэ; олдохгүй бол 400 */
+  private async resolveTypes(tx: Tx, emps: EmployeeRow[], year: number, month: number): Promise<Map<string, InsuredType>> {
+    const all = new Map((await this.insuredTypes.listForDate(monthEnd(year, month), tx)).map((t) => [t.code, t]));
+    const used = new Map<string, InsuredType>();
+    for (const e of emps) {
+      const t = all.get(e.insuredTypeCode);
+      if (!t) throw new BadRequestException(`${empName(e)}: даатгуулагчийн төрлийн код (${e.insuredTypeCode}) ${year} оны ${month}-р сард хүчинтэй биш байна`);
+      used.set(t.code, t);
+    }
+    return new Map([...used.entries()].sort(([a], [b]) => a.localeCompare(b)));
+  }
+
+  private newLine(run: RunRow, e: EmployeeRow, ctx: Ctx): typeof payrollLines.$inferInsert {
     const workedDays = defaultWorkedDays(run.year, run.month, run.scheduledDays, e.hireDate, e.terminationDate);
-    const { net, ...calc } = this.compute(run, p, employerRate, {
+    const accidentRate = this.accidentOf(e, ctx);
+    const { net, ...calc } = this.compute(run, ctx.parameters, ctx.types.get(e.insuredTypeCode)!, accidentRate, {
       baseSalary: e.baseSalary,
       workedDays,
       overtime: '0.00',
@@ -380,6 +418,8 @@ export class PayrollRunsService {
       ndshInsured: e.ndshInsured,
       pitCreditEligible: e.pitCreditEligible,
       baseSalary: e.baseSalary,
+      insuredTypeCode: e.insuredTypeCode,
+      accidentRate,
       workedDays,
       net,
       ...calc,
@@ -437,7 +477,7 @@ export class PayrollRunsService {
     return {
       ...this.summary(r, lines),
       parameters: r.parameters as PayrollParameters,
-      employerNdshRate: rateStr(r.employerNdshRate),
+      insuredTypes: r.insuredTypes as InsuredType[],
       lines: lines.map(toLine),
     };
   }

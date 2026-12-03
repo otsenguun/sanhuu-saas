@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { ArrowLeft, Ban, Calculator, FileText, Plus, RefreshCw, Save, Send, Trash2 } from 'lucide-react';
+import { ArrowLeft, Ban, Calculator, ChevronDown, ChevronRight, FileText, Plus, RefreshCw, Save, Send, Trash2 } from 'lucide-react';
 import type { PayrollLine, PayrollRun } from '@sanhuu/shared';
 import {
   useCancelPayrollRun,
@@ -16,7 +16,7 @@ import {
 import { EntryLink, FaHead, InfoItem } from '@/components/fixed-assets';
 import { Amount } from '@/components/ledger';
 import { MoneyInput } from '@/components/MoneyInput';
-import { ParametersSummary, PayrollStatusBadge, UnverifiedBanner } from '@/components/payroll';
+import { NdshBreakdownTable, ParametersSummary, PayrollStatusBadge, UnverifiedBanner } from '@/components/payroll';
 import { useToast } from '@/components/toast-context';
 import { Button, Card, ConfirmDialog, EmptyState, ErrorAlert, Field, InfoAlert, Input, LinkButton, Modal, PageHeader, PageLoader, Select } from '@/components/ui';
 import { currentYear, formatDateTime, MONTH_NAMES } from '@/lib/dates';
@@ -167,6 +167,7 @@ function LineRow({ run, line, editable }: { run: PayrollRun; line: PayrollLine; 
   const toast = useToast();
   const [d, setD] = useState<LineDraft>(() => lineToDraft(line));
   const [localError, setLocalError] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   const dirty = editable && isLineDirty(d, line);
   const set = (patch: Partial<LineDraft>) => {
     setD((x) => ({ ...x, ...patch }));
@@ -205,8 +206,12 @@ function LineRow({ run, line, editable }: { run: PayrollRun; line: PayrollLine; 
     <>
       <tr className={dirty ? 'bg-amber-50/60' : undefined}>
         <td className="px-2 py-1.5 whitespace-nowrap">
+          <button type="button" aria-expanded={open} aria-label="НДШ-ийн задаргаа" title="НДШ-ийн задаргаа" className="mr-1 align-middle text-slate-400 hover:text-slate-700" onClick={() => setOpen((v) => !v)}>
+            {open ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+          </button>
           <span className="font-mono text-xs text-slate-500">{line.employeeCode}</span> {line.employeeName}
         </td>
+        <td className="px-2 py-1.5 font-mono text-xs">{line.insuredTypeCode}</td>
         {editable ? (
           <td className="px-1 py-1">
             <Input aria-label="Ажилласан өдөр" inputMode="decimal" className="h-7 w-16 px-1.5 text-right text-xs" value={d.workedDays} onChange={(e) => set({ workedDays: e.target.value.replace(/[^\d.]/g, '') })} />
@@ -241,9 +246,16 @@ function LineRow({ run, line, editable }: { run: PayrollRun; line: PayrollLine; 
           )}
         </td>
       </tr>
+      {open && (
+        <tr className="bg-slate-50/70">
+          <td colSpan={18} className="px-6 py-2">
+            <NdshBreakdownTable breakdown={line.ndshBreakdown} accidentRate={line.accidentRate} employeeTotal={line.employeeNdsh} employerTotal={line.employerNdsh} />
+          </td>
+        </tr>
+      )}
       {err && (
         <tr>
-          <td colSpan={17} className="px-2 pb-1 text-xs text-red-600" role="alert">
+          <td colSpan={18} className="px-2 pb-1 text-xs text-red-600" role="alert">
             {line.employeeName}: {err}
           </td>
         </tr>
@@ -347,6 +359,7 @@ export function PayrollRunDetailPage() {
           <table className="w-full text-sm">
             <FaHead>
               <th className="px-2 py-2">Ажилтан</th>
+              <th className="px-2 py-2">Төрлийн код</th>
               <th className="px-2 py-2 text-right">Ажилласан өдөр</th>
               <th className="px-2 py-2 text-right">Үндсэн цалин</th>
               <th className="px-2 py-2 text-right">Бодогдсон</th>
@@ -370,7 +383,7 @@ export function PayrollRunDetailPage() {
               ))}
               {run.lines.length === 0 && (
                 <tr>
-                  <td colSpan={17} className="px-3 py-8 text-center text-slate-500">
+                  <td colSpan={18} className="px-3 py-8 text-center text-slate-500">
                     Энэ сард тооцоолох ажилтан алга. Ажилтан нэмээд «Шинэчлэх» дарна уу.
                   </td>
                 </tr>
@@ -378,7 +391,7 @@ export function PayrollRunDetailPage() {
             </tbody>
             <tfoot>
               <tr className="border-t-2 border-slate-300 bg-slate-50 font-semibold">
-                <td className="px-2 py-2" colSpan={7}>Нийт</td>
+                <td className="px-2 py-2" colSpan={8}>Нийт</td>
                 <td className={cell}><Amount value={t.gross} /></td>
                 <td className={cell}><Amount value={t.employeeNdsh} /></td>
                 <td colSpan={2} />
@@ -405,7 +418,7 @@ export function PayrollRunDetailPage() {
         </Card>
         <Card className="p-4">
           <h2 className="mb-3 text-sm font-semibold text-slate-800">Тооцоонд хэрэглэсэн үзүүлэлт</h2>
-          <ParametersSummary parameters={run.parameters} employerRate={run.employerNdshRate} />
+          <ParametersSummary parameters={run.parameters} insuredTypes={run.insuredTypes.filter((t) => run.lines.some((l) => l.insuredTypeCode === t.code))} />
         </Card>
       </div>
 

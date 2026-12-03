@@ -30,7 +30,7 @@ describe('mock payroll API', () => {
     expect(list.total).toBeGreaterThanOrEqual(4);
     expect((await api.getPayrollParameters()).unverified).toBe(true);
     const e = list.items[0];
-    const input = { ...e, registrationNumber: 'АБ12345678', code: 'Н-1' };
+    const input = { ...e, branchId: e.branch?.id ?? null, departmentId: e.department?.id ?? null, registrationNumber: 'АБ12345678', code: 'Н-1' };
     await expectApiError(api.createEmployee({ ...input, code: e.code }), 409);
     await expectApiError(api.createEmployee({ ...input, registrationNumber: e.registrationNumber }), 409);
     await expectApiError(api.createEmployee({ ...input, registrationNumber: 'bad' }), 400);
@@ -77,7 +77,7 @@ describe('mock payroll API', () => {
     expect((await api.createPayrollRun({ year: 2026, month: 11 })).status).toBe('draft');
   });
 
-  it('delete draft and employer rate override', async () => {
+  it('delete draft and accident rate default', async () => {
     const s = await api.getPayrollSettings();
     await api.updatePayrollSettings({
       salaryExpenseAccountId: s.salaryExpenseAccount!.id,
@@ -86,14 +86,51 @@ describe('mock payroll API', () => {
       ndshPayableAccountId: s.ndshPayableAccount!.id,
       pitPayableAccountId: s.pitPayableAccount!.id,
       deductionAccountId: s.deductionAccount!.id,
-      employerNdshRate: '10',
+      accidentRate: '1',
     });
     const run = await api.createPayrollRun({ year: 2026, month: 12, scheduledDays: 22 });
-    expect(run.employerNdshRate).toBe('10');
     const l = run.lines.find((x) => x.baseSalary === '1200000.00')!;
-    expect(l.employerNdsh).toBe('120000.00');
+    expect(l.accidentRate).toBe('1');
+    expect(l.employerNdsh).toBe('156000.00');
     await api.deletePayrollRun(run.id);
     await expectApiError(api.getPayrollRun(run.id), 404);
+  });
+});
+
+describe('mock payroll insured types and org units', () => {
+  it('uses the insured type per employee (working pensioner 22011) and snapshots types in the run', async () => {
+    tokenStore.set(null);
+    companyStore.set(null);
+    const api = createMockApi({ latency: [0, 0], persist: false });
+    await api.login({ email: DEMO_USER.email, password: DEMO_USER.password });
+    companyStore.set((await api.listCompanies()).find((c) => c.role === 'owner')!.id);
+    const types = await api.listInsuredTypes();
+    expect(types.map((t) => t.code)).toContain('22011');
+    const run = await api.createPayrollRun({ year: 2026, month: 12, scheduledDays: 22 });
+    expect(run.insuredTypes.length).toBe(types.length);
+    const l = run.lines.find((x) => x.insuredTypeCode === '22011')!;
+    expect(l.baseSalary).toBe('1500000.00');
+    expect([l.employeeNdsh, l.employerNdsh]).toEqual(['12000.00', '22500.00']);
+    const e = (await api.listEmployees({ search: 'Цэрэн' })).items[0];
+    expect(e.insuredTypeName).toContain('тэтгэвэр');
+    expect(e.department?.name).toBe('Захиргаа');
+  });
+
+  it('manages org units and rejects bad refs', async () => {
+    tokenStore.set(null);
+    companyStore.set(null);
+    const api = createMockApi({ latency: [0, 0], persist: false });
+    await api.login({ email: DEMO_USER.email, password: DEMO_USER.password });
+    companyStore.set((await api.listCompanies()).find((c) => c.role === 'owner')!.id);
+    const u = await api.createOrgUnit({ kind: 'department', name: 'Хууль эрх зүй', isActive: true });
+    await expectApiError(api.createOrgUnit({ kind: 'department', name: 'хууль эрх зүй', isActive: true }), 409);
+    await api.updateOrgUnit(u.id, { kind: 'department', name: 'Хууль', isActive: false });
+    expect((await api.listOrgUnits({ kind: 'department' })).some((x) => x.id === u.id)).toBe(false);
+    expect((await api.listOrgUnits({ kind: 'department', includeInactive: true })).find((x) => x.id === u.id)?.name).toBe('Хууль');
+    const e = (await api.listEmployees({})).items[0];
+    const input = { ...e, branchId: null, departmentId: null, code: 'Н-77', registrationNumber: 'АБ12345678' };
+    await expectApiError(api.createEmployee({ ...input, insuredTypeCode: '99999' }), 400);
+    await expectApiError(api.createEmployee({ ...input, branchId: u.id }), 400);
   });
 });
 

@@ -1,5 +1,5 @@
 import Decimal from 'decimal.js';
-import { EmployeeInput, PayrollLineInput, type Employee, type PayrollLine } from '@sanhuu/shared';
+import { DEFAULT_INSURED_TYPE_CODE, EmployeeInput, PayrollLineInput, type Employee, type PayrollLine, type Residency } from '@sanhuu/shared';
 import { parseMoneyInput } from './money-input';
 
 /** Ажилтны маягтын төлөв (бүх талбар string) */
@@ -9,7 +9,12 @@ export type EmployeeDraft = {
   firstName: string;
   registrationNumber: string;
   position: string;
-  department: string;
+  branchId: string;
+  departmentId: string;
+  insuredTypeCode: string;
+  accidentRate: string;
+  residency: Residency;
+  taxpayerNumber: string;
   hireDate: string;
   terminationDate: string;
   baseSalary: string;
@@ -27,7 +32,12 @@ export const emptyEmployeeDraft = (date: string): EmployeeDraft => ({
   firstName: '',
   registrationNumber: '',
   position: '',
-  department: '',
+  branchId: '',
+  departmentId: '',
+  insuredTypeCode: DEFAULT_INSURED_TYPE_CODE,
+  accidentRate: '',
+  residency: 'resident',
+  taxpayerNumber: '',
   hireDate: date,
   terminationDate: '',
   baseSalary: '',
@@ -45,7 +55,12 @@ export const employeeToDraft = (e: Employee): EmployeeDraft => ({
   firstName: e.firstName,
   registrationNumber: e.registrationNumber,
   position: e.position ?? '',
-  department: e.department ?? '',
+  branchId: e.branch?.id ?? '',
+  departmentId: e.department?.id ?? '',
+  insuredTypeCode: e.insuredTypeCode,
+  accidentRate: e.accidentRate ?? '',
+  residency: e.residency,
+  taxpayerNumber: e.taxpayerNumber ?? '',
   hireDate: e.hireDate,
   terminationDate: e.terminationDate ?? '',
   baseSalary: e.baseSalary,
@@ -67,7 +82,12 @@ export function toEmployeeInput(d: EmployeeDraft): EmployeeInput {
     firstName: d.firstName.trim(),
     registrationNumber: d.registrationNumber.trim().toUpperCase(),
     position: orNull(d.position),
-    department: orNull(d.department),
+    branchId: orNull(d.branchId),
+    departmentId: orNull(d.departmentId),
+    insuredTypeCode: d.insuredTypeCode.trim(),
+    accidentRate: orNull(d.accidentRate),
+    residency: d.residency,
+    taxpayerNumber: orNull(d.taxpayerNumber),
     hireDate: d.hireDate,
     terminationDate: orNull(d.terminationDate),
     baseSalary: parseMoneyInput(d.baseSalary).toFixed(2),

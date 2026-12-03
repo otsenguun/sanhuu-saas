@@ -1,5 +1,5 @@
 import Decimal from 'decimal.js';
-import type { PitBracket, PitCreditBracket } from '@sanhuu/shared';
+import type { InsuredType, NdshBreakdown, PitBracket, PitCreditBracket } from '@sanhuu/shared';
 
 /**
  * Цалингийн цэвэр тооцоо (DB-гүй). Мөнгө Decimal (ROUND_HALF_UP), бүрэлдэхүүн бүрийг тус тусад нь round2.
@@ -92,7 +92,6 @@ export function creditForGross(gross: Decimal.Value, credits: PitCreditBracket[]
 export interface CalcParams {
   minimumWage: string;
   ndshCeilingMultiplier: number;
-  employeeNdshRate: string;
   pitBrackets: PitBracket[];
   pitCredits: PitCreditBracket[];
 }
@@ -116,6 +115,7 @@ export interface CalcResult {
   ndshBase: string;
   employeeNdsh: string;
   employerNdsh: string;
+  ndshBreakdown: NdshBreakdown;
   pitBeforeCredit: string;
   pitCredit: string;
   pit: string;
@@ -123,13 +123,35 @@ export interface CalcResult {
   net: string;
 }
 
-export function calcLine(i: CalcInput, p: CalcParams, employerNdshRate: string): CalcResult {
+const COMPONENTS = ['pension', 'benefit', 'unemployment', 'health'] as const;
+export type NdshType = Pick<InsuredType, 'rates' | 'accident'>;
+
+/** Даатгуулагчийн төрлийн хувиар бүрэлдэхүүн тус бүрийг round2 хийж НДШ-ийн задаргаа гаргана */
+export function calcNdsh(ndshBase: Decimal.Value, type: NdshType, accidentRate: string): { employee: Decimal; employer: Decimal; breakdown: NdshBreakdown } {
+  const base = d(ndshBase);
+  const b = {} as NdshBreakdown;
+  let employee = d(0);
+  let employer = d(0);
+  for (const c of COMPONENTS) {
+    const er = round2(base.mul(type.rates[c].employer).div(100));
+    const ee = round2(base.mul(type.rates[c].employee).div(100));
+    b[c] = { employer: fmt(er), employee: fmt(ee) };
+    employer = employer.plus(er);
+    employee = employee.plus(ee);
+  }
+  const acc = type.accident ? round2(base.mul(accidentRate).div(100)) : d(0);
+  b.accident = fmt(acc);
+  return { employee, employer: employer.plus(acc), breakdown: b };
+}
+
+export function calcLine(i: CalcInput, p: CalcParams, type: NdshType, accidentRate: string): CalcResult {
   const earned = round2(d(i.baseSalary).mul(i.workedDays).div(i.scheduledDays));
   const gross = round2(earned.plus(i.overtime).plus(i.bonus).plus(i.otherAdditions));
   const ceiling = d(p.minimumWage).mul(p.ndshCeilingMultiplier);
   const ndshBase = i.ndshInsured ? Decimal.min(gross, ceiling) : d(0);
-  const employeeNdsh = round2(ndshBase.mul(p.employeeNdshRate).div(100));
-  const employerNdsh = round2(ndshBase.mul(employerNdshRate).div(100));
+  const ndsh = calcNdsh(ndshBase, type, accidentRate);
+  const employeeNdsh = ndsh.employee;
+  const employerNdsh = ndsh.employer;
   const taxable = gross.minus(employeeNdsh);
   const pitBeforeCredit = progressivePit(taxable, p.pitBrackets);
   const pitCredit = i.pitCreditEligible ? round2(Decimal.min(creditForGross(gross, p.pitCredits), pitBeforeCredit)) : d(0);
@@ -141,6 +163,7 @@ export function calcLine(i: CalcInput, p: CalcParams, employerNdshRate: string):
     ndshBase: fmt(ndshBase),
     employeeNdsh: fmt(employeeNdsh),
     employerNdsh: fmt(employerNdsh),
+    ndshBreakdown: ndsh.breakdown,
     pitBeforeCredit: fmt(pitBeforeCredit),
     pitCredit: fmt(pitCredit),
     pit: fmt(pit),

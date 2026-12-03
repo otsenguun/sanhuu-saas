@@ -85,6 +85,20 @@
       "when": 1796312774375,
       "tag": "0011_payroll",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796314268901,
+      "tag": "0012_payroll_insured_types",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796314276231,
+      "tag": "0013_payroll_drop_old",
+      "breakpoints": true
     }
   ]
 }
