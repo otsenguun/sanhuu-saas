@@ -390,10 +390,12 @@ export function ConfirmDialog({
   error,
   onConfirm,
   onClose,
+  size = 'sm',
 }: {
   open: boolean;
   title: ReactNode;
   children?: ReactNode;
+  size?: 'sm' | 'md' | 'lg';
   confirmLabel?: string;
   cancelLabel?: string;
   tone?: 'primary' | 'danger' | 'success';
@@ -407,7 +409,7 @@ export function ConfirmDialog({
       open={open}
       onClose={loading ? () => {} : onClose}
       title={title}
-      size="sm"
+      size={size}
       footer={
         <>
           <Button onClick={onClose} disabled={loading}>

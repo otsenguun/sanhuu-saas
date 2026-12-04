@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AutoSettleInput, CreateSettlementInput, OpenItemQuery, PartnerLedger } from '@sanhuu/shared';
-import type { CurrencyCode, ExchangeRateQuery, PostFxRevaluationInput, UpsertExchangeRatesInput } from '@sanhuu/shared';
+import type { CurrencyCode, ExchangeRateQuery, PostFxRevaluationInput, UpsertExchangeRatesInput, YearEndCloseInput } from '@sanhuu/shared';
 import type {
   OrgUnitInput,
   EbarimtSettingsInput,
@@ -1279,4 +1279,35 @@ export function usePayslip(runId: string | undefined, employeeId: string | undef
 export function useAnnualPayroll(year: number) {
   const { cid, enabled } = useTenant();
   return useQuery({ queryKey: pr(cid, 'annual', year), queryFn: () => api.getAnnualPayrollReport(year), enabled, placeholderData: keepPreviousData });
+}
+
+/* ---------------- Iteration 11b: хаалт ---------------- */
+
+export function usePeriodCloseChecklist(periodId: string | undefined) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: ['tenant', cid, 'closing', 'checklist', periodId] as const,
+    queryFn: () => api.getPeriodCloseChecklist(periodId!),
+    enabled: enabled && !!periodId,
+  });
+}
+
+export function useYearEndClose(fiscalYear: number) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: ['tenant', cid, 'closing', 'year', fiscalYear] as const,
+    queryFn: () => api.getYearEndClose(fiscalYear),
+    enabled,
+    retry: false,
+  });
+}
+
+export function useRunYearEndClose() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: YearEndCloseInput) => api.yearEndClose(input), onSuccess: invalidate });
+}
+
+export function useCancelYearEndClose() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (fiscalYear: number) => api.cancelYearEndClose(fiscalYear), onSuccess: invalidate });
 }

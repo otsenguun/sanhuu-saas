@@ -74,6 +74,10 @@ export const router = createBrowserRouter([
                     lazy: () => import('@/pages/fx/ExchangeRatesPage').then((m) => ({ Component: m.ExchangeRatesPage })),
                   },
                   {
+                    path: '/year-end-close',
+                    lazy: () => import('@/pages/closing/YearEndClosePage').then((m) => ({ Component: m.YearEndClosePage })),
+                  },
+                  {
                     path: '/fx-revaluation',
                     lazy: () => import('@/pages/fx/FxRevaluationPage').then((m) => ({ Component: m.FxRevaluationPage })),
                   },

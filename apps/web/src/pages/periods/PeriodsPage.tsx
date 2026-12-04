@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { CalendarPlus, Lock, LockOpen } from 'lucide-react';
+import { Link } from 'react-router';
+import { CalendarPlus, CircleCheck, CircleExclamationPoint, Lock, LockOpen } from 'lucide-react';
 import type { FiscalPeriod } from '@sanhuu/shared';
-import { useClosePeriod, useCreateFiscalYear, useCurrentCompany, usePeriods, useReopenPeriod } from '@/api/hooks';
+import { useClosePeriod, useCreateFiscalYear, useCurrentCompany, usePeriodCloseChecklist, usePeriods, useReopenPeriod } from '@/api/hooks';
 import {
   Badge,
   Button,
@@ -22,6 +23,40 @@ import { currentYear, formatDate, monthName, today } from '@/lib/dates';
 import { cn } from '@/lib/cn';
 
 type Action = { kind: 'close' | 'reopen'; period: FiscalPeriod } | null;
+
+/** Iteration 11b: үе хаахаас өмнөх шалгах жагсаалт (анхааруулга нь хаахыг хориглохгүй) */
+function CloseChecklist({ periodId }: { periodId: string }) {
+  const { data, isLoading, error } = usePeriodCloseChecklist(periodId);
+  if (isLoading) return <div className="mt-3 text-sm text-slate-500">Шалгаж байна…</div>;
+  if (error || !data) return <ErrorAlert className="mt-3" error={error} />;
+  return (
+    <div className="mt-3 rounded-md border border-slate-200">
+      <div className="border-b border-slate-100 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-600">
+        Хаахын өмнөх шалгалт {data.warnings ? `· ${data.warnings} анхааруулга` : '· бүгд хэвийн'}
+      </div>
+      <ul className="divide-y divide-slate-100">
+        {data.items.map((i) => (
+          <li key={i.key} className="flex items-start gap-2 px-3 py-2 text-sm">
+            {i.status === 'ok' ? (
+              <CircleCheck className="mt-0.5 size-4 shrink-0 text-emerald-600" aria-label="Хэвийн" />
+            ) : (
+              <CircleExclamationPoint className="mt-0.5 size-4 shrink-0 text-amber-600" aria-label="Анхааруулга" />
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="font-medium text-slate-800">{i.label}</div>
+              <div className="text-xs text-slate-500">{i.detail}</div>
+            </div>
+            {i.status === 'warning' && (
+              <Link to={i.link} className="shrink-0 text-xs text-blue-700 hover:underline">
+                Нээх
+              </Link>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 /** Шинэ тайлант жил: компанийн эхлэх сараас 12 үе үүснэ (аль нэг нь байвал 409) */
 function NewFiscalYearDialog({ defaultYear, onClose, onCreated }: { defaultYear: number; onClose: () => void; onCreated: (year: number) => void }) {
@@ -231,6 +266,7 @@ export function PeriodsPage() {
         title={action?.kind === 'close' ? 'Тайлант үе хаах' : 'Тайлант үе дахин нээх'}
         confirmLabel={action?.kind === 'close' ? 'Хаах' : 'Дахин нээх'}
         tone={action?.kind === 'close' ? 'primary' : 'danger'}
+        size={action?.kind === 'close' ? 'md' : 'sm'}
         loading={mutation.isPending}
         error={mutation.error}
         onConfirm={() => void confirm()}
@@ -247,6 +283,7 @@ export function PeriodsPage() {
               : 'тайлант үеийг дахин нээх үү? Нээсний дараа энэ үеийн бичилтүүдэд өөрчлөлт орж болзошгүй.'}
           </p>
         )}
+        {action?.kind === 'close' && <CloseChecklist periodId={action.period.id} />}
       </ConfirmDialog>
     </div>
   );

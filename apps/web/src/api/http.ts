@@ -167,6 +167,12 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
     getFxRevaluation: (periodId) => request('GET', '/ledger/fx-revaluation', { ...tenant, query: { periodId } }),
     postFxRevaluation: (input) => request('POST', '/ledger/fx-revaluation', { ...tenant, body: input }),
     cancelFxRevaluation: (entryId) => request('POST', `/ledger/fx-revaluation/${enc(entryId)}/cancel`, tenant),
+
+    // Iteration 11b: хаалт
+    getPeriodCloseChecklist: (periodId) => request('GET', `/ledger/periods/${enc(periodId)}/close-checklist`, tenant),
+    getYearEndClose: (fiscalYear) => request('GET', '/ledger/year-end-close', { ...tenant, query: { fiscalYear } }),
+    yearEndClose: (input) => request('POST', '/ledger/year-end-close', { ...tenant, body: input }),
+    cancelYearEndClose: (fiscalYear) => request('POST', '/ledger/year-end-close/cancel', { ...tenant, body: { fiscalYear } }),
     createFiscalYear: (input) => request('POST', '/ledger/periods/years', { ...tenant, body: input }),
 
     // Journal entries

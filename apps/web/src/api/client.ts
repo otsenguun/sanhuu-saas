@@ -1,5 +1,8 @@
 import type {
   ArapSummary,
+  PeriodCloseChecklist,
+  YearEndCloseInput,
+  YearEndClosePreview,
   CurrencyCode,
   EffectiveRate,
   ExchangeRate,
@@ -269,6 +272,12 @@ export interface ApiClient {
   getFxRevaluation(periodId: string): Promise<FxRevaluationPreview>;
   postFxRevaluation(input: PostFxRevaluationInput): Promise<JournalEntry>;
   cancelFxRevaluation(entryId: string): Promise<JournalEntry>;
+
+  // Iteration 11b: хаалт
+  getPeriodCloseChecklist(periodId: string): Promise<PeriodCloseChecklist>;
+  getYearEndClose(fiscalYear: number): Promise<YearEndClosePreview>;
+  yearEndClose(input: YearEndCloseInput): Promise<YearEndClosePreview>;
+  cancelYearEndClose(fiscalYear: number): Promise<YearEndClosePreview>;
   /** POST /ledger/periods/years — 12 үе үүсгэнэ, аль нэг нь байвал 409 */
   createFiscalYear(input: CreateFiscalYearInput): Promise<FiscalPeriod[]>;
 

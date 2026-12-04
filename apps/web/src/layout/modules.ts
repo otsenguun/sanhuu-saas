@@ -111,6 +111,11 @@ export const MODULE_GROUPS: ModuleGroup[] = [
             to: '/fx-revaluation',
             keywords: ['fx revaluation', 'ханшийн зөрүү', 'валют', 'олз', 'гарз', 'сарын хаалт'],
           },
+          {
+            label: 'Жилийн хаалт',
+            to: '/year-end-close',
+            keywords: ['year end close', 'closing', 'хаалт', 'хуримтлагдсан ашиг', 'орлого зардлын хаалт'],
+          },
         ],
       },
     ],

@@ -27,6 +27,9 @@ const asOfEnd = (x: string): SQL =>
 /** [from, to] хугацааны гүйлгээ = to-гийн эцсийн үлдэгдэл − (from−1)-ийн эцсийн үлдэгдэл */
 const within = (from: string, to: string): SQL => sql`(${asOfEnd(to)} and not ${asOfEnd(addDays(from, -1))})`;
 
+/** ОДТ-ийн гүйлгээ: жилийн хаалтын бичилтгүй */
+const withinNoClosing = (from: string, to: string): SQL => sql`(${within(from, to)} and ${journalEntries.source} <> 'closing')`;
+
 type AccountRow = MappingAccount & { name: string; type: (typeof accounts.$inferSelect)['type']; isGroup: boolean };
 
 /**
@@ -53,7 +56,8 @@ export class StatementsService {
     const prev = previousPeriod(from, to);
     return this.dbs.withTenant(companyId, async (tx) => {
       const { rows, mapping } = await this.loadAccounts(tx, companyId);
-      const sums = await this.columnSums(tx, companyId, within(from, to), within(prev.from, prev.to));
+      // Жилийн хаалтын бичилт (source='closing') ОДТ-д орохгүй — хаасан жилийн орлого/зардал хэвээр харагдана
+      const sums = await this.columnSums(tx, companyId, withinNoClosing(from, to), withinNoClosing(prev.from, prev.to));
       const r = buildIncomeStatement(getStatementDefinition(), rows, mapping, sums);
       return { from, to, comparativeFrom: prev.from, comparativeTo: prev.to, ...r };
     });

@@ -98,6 +98,7 @@ import {
   type TransactionTemplate,
   type UserDto,
   UpsertExchangeRatesInput,
+  type CloseCheckItem,
   type ExchangeRate,
 } from '@sanhuu/shared';
 import type { z } from 'zod';
@@ -4258,6 +4259,25 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         writer(WRITERS);
         return fail(404, 'Ханшийн тэгшитгэлийн бичилт олдсонгүй');
       }),
+
+    /* Iteration 11b: хаалт (mock: шалгах жагсаалт нь зөвхөн журналын ноорог; жилийн хаалт дэмжигдээгүй) */
+    getPeriodCloseChecklist: (periodId) =>
+      run(() => {
+        const { company } = tenant();
+        const p = company.periods.find((x) => x.id === periodId);
+        if (!p) fail(404, 'Тайлант үе олдсонгүй');
+        const drafts = company.entries.filter((e) => e.status === 'draft' && e.date >= p.startDate && e.date <= p.endDate).length;
+        const ok = (key: CloseCheckItem['key'], label: string, link: string): CloseCheckItem => ({ key, label, status: 'ok', count: 0, detail: 'Шалгах зүйл алга', link });
+        const items: CloseCheckItem[] = [
+          { key: 'draft_journal', label: 'Журналын ноорог бичилт', status: drafts ? 'warning' : 'ok', count: drafts, detail: drafts ? `${drafts} ноорог батлагдаагүй` : 'Ноорог алга', link: '/journal' },
+          ok('draft_cash', 'Мөнгөн баримтын ноорог', '/treasury/documents'),
+          ok('fx_revaluation', 'Ханшийн тэгшитгэл', '/fx-revaluation'),
+        ];
+        return { periodId, year: p.year, month: p.month, startDate: p.startDate, endDate: p.endDate, status: p.status, items, warnings: drafts ? 1 : 0 };
+      }),
+    getYearEndClose: () => run(() => fail(400, 'Жилийн хаалт туршилтын горимд дэмжигдээгүй')),
+    yearEndClose: () => run(() => fail(400, 'Жилийн хаалт туршилтын горимд дэмжигдээгүй')),
+    cancelYearEndClose: () => run(() => fail(400, 'Жилийн хаалт туршилтын горимд дэмжигдээгүй')),
 
     /* Periods */
     listPeriods: (year) =>
