@@ -30,7 +30,7 @@ export class CashBankAccountsService {
   list(companyId: string): Promise<CashBankAccount[]> {
     return this.dbs.withTenant(companyId, async (tx) => {
       const rows = await tx
-        .select({ cba: cashBankAccounts, code: accounts.code, name: accounts.name })
+        .select({ cba: cashBankAccounts, code: accounts.code, name: accounts.name, currency: accounts.currency })
         .from(cashBankAccounts)
         .innerJoin(accounts, and(eq(accounts.id, cashBankAccounts.accountId), eq(accounts.companyId, companyId)))
         .where(eq(cashBankAccounts.companyId, companyId))

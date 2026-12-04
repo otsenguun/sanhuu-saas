@@ -113,6 +113,13 @@
       "when": 1796315441609,
       "tag": "0015_drop_payment_allocations",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796370501200,
+      "tag": "0016_fx_currency",
+      "breakpoints": true
     }
   ]
 }

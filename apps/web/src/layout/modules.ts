@@ -105,6 +105,12 @@ export const MODULE_GROUPS: ModuleGroup[] = [
           { label: 'Журналын бичилт', to: '/journal', keywords: ['journal entry', 'гүйлгээ', 'бичилт'] },
           { label: 'Дансны төлөвлөгөө', to: '/accounts', keywords: ['chart of accounts', 'данс'] },
           { label: 'Тайлант үе', to: '/periods', keywords: ['period', 'хаалт', 'тайлант жил'] },
+          { label: 'Ханш', to: '/exchange-rates', keywords: ['exchange rate', 'currency', 'валют', 'монголбанк', 'доллар', 'usd'] },
+          {
+            label: 'Ханшийн тэгшитгэл',
+            to: '/fx-revaluation',
+            keywords: ['fx revaluation', 'ханшийн зөрүү', 'валют', 'олз', 'гарз', 'сарын хаалт'],
+          },
         ],
       },
     ],

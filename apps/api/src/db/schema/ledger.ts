@@ -38,7 +38,18 @@ export const entryStatus = ledger.enum('entry_status', ['draft', 'posted', 'reve
  * opening — эхний үлдэгдэл (statements модуль; компанид идэвхтэй нь нэг л ширхэг);
  * invoicing — борлуулалт/худалдан авалтын нэхэмжлэхээс (invoicing модуль)
  */
-export const entrySource = ledger.enum('entry_source', ['manual', 'treasury', 'opening', 'invoicing', 'inventory', 'fixed_assets', 'payroll']);
+export const entrySource = ledger.enum('entry_source', [
+  'manual',
+  'treasury',
+  'opening',
+  'invoicing',
+  'inventory',
+  'fixed_assets',
+  'payroll',
+  /** Iteration 11: ханшийн тэгшитгэл, жилийн хаалт */
+  'fx_revaluation',
+  'closing',
+]);
 
 const money = (name: string) => numeric(name, { precision: 19, scale: 2 });
 const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
@@ -66,6 +77,8 @@ export const accounts = ledger.table(
      */
     statementLine: text('statement_line'),
     partnerLedger: partnerLedger('partner_ledger'),
+    /** Iteration 11: валютын данс (ISO код, null = төгрөг). Гүйлгээтэй бол өөрчлөхгүй */
+    currency: text('currency'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -79,6 +92,7 @@ export const accounts = ledger.table(
     }),
     index('accounts_company_parent_idx').on(t.companyId, t.parentId),
     check('accounts_parent_not_self_chk', sql`parent_id is null or parent_id <> id`),
+    check('accounts_currency_chk', sql`currency is null or (currency ~ '^[A-Z]{3}$' and currency <> 'MNT')`),
   ],
 );
 
@@ -181,6 +195,12 @@ export const journalLines = ledger.table(
     description: text('description'),
     /** Авлага/өглөгийн мөрөнд харилцагч (Iteration 2) */
     partnerId: uuid('partner_id'),
+    /**
+     * Iteration 11: валютын дансны мөр — валютын код ба дүн (debit/credit-тэй ижил талд, сөрөг биш).
+     * Ханшийн тэгшитгэлийн мөрөнд amount_currency = 0 (зөвхөн төгрөгийн зөрүү).
+     */
+    currency: text('currency'),
+    amountCurrency: money('amount_currency'),
   },
   (t) => [
     unique('journal_lines_entry_line_uq').on(t.entryId, t.lineNo),
@@ -205,6 +225,29 @@ export const journalLines = ledger.table(
     check('journal_lines_debit_nonneg_chk', sql`debit >= 0`),
     check('journal_lines_credit_nonneg_chk', sql`credit >= 0`),
     check('journal_lines_one_side_chk', sql`(debit = 0) <> (credit = 0)`),
+    check('journal_lines_currency_chk', sql`(currency is null) = (amount_currency is null) and (amount_currency is null or amount_currency >= 0)`),
+  ],
+);
+
+/** Iteration 11: Ханш (1 валют = rate ₮), компани × валют × өдөр нэг утга */
+export const exchangeRates = ledger.table(
+  'exchange_rates',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    currency: text('currency').notNull(),
+    date: date('date').notNull(),
+    rate: numeric('rate', { precision: 19, scale: 6 }).notNull(),
+    createdBy: uuid('created_by').references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('exchange_rates_company_currency_date_uq').on(t.companyId, t.currency, t.date),
+    check('exchange_rates_rate_chk', sql`rate > 0`),
+    check('exchange_rates_currency_chk', sql`currency ~ '^[A-Z]{3}$' and currency <> 'MNT'`),
   ],
 );
 

@@ -31,6 +31,9 @@ export interface LedgerLineInput {
   credit: string;
   description?: string | null;
   partnerId?: string | null;
+  /** Iteration 11: валютын дансны мөрөнд заавал (дансны валюттай ижил) */
+  currency?: string | null;
+  amountCurrency?: string | null;
 }
 
 /** Бусад модуль (treasury г.м.) өөрийн transaction дотроос батлагдсан бичилт үүсгэх оролт */
@@ -64,7 +67,14 @@ const SOURCE_GUARD_MESSAGE: Record<Exclude<EntrySource, 'manual'>, string> = {
   inventory: 'Энэ бичилт бараа материалын баримтаас үүссэн тул журналаас өөрчлөх боломжгүй — баримтаар цуцална',
   fixed_assets: 'Энэ бичилт үндсэн хөрөнгийн хэсгээс үүссэн тул журналаас өөрчлөх боломжгүй — үндсэн хөрөнгийн хэсгээс цуцална',
   payroll: 'Энэ бичилт цалингийн тооцооноос үүссэн тул журналаас өөрчлөх боломжгүй — цалингийн хэсгээс цуцална',
+  fx_revaluation: 'Энэ бичилт ханшийн тэгшитгэлээс үүссэн тул журналаас өөрчлөх боломжгүй — «Ханшийн тэгшитгэл» хэсгээс цуцална',
+  closing: 'Энэ бичилт жилийн хаалтаас үүссэн тул журналаас өөрчлөх боломжгүй — «Хаалт» хэсгээс цуцална',
 };
+
+/** Валютын дансны мөрөнд валютын дүн 0 байж болох эх үүсвэр (зөвхөн төгрөгийн зөрүү бичдэг) */
+const ZERO_CURRENCY_SOURCES: ReadonlySet<EntrySource> = new Set(['fx_revaluation']);
+
+type LineForCheck = { accountId: string; partnerId?: string | null; currency?: string | null; amountCurrency?: string | null };
 
 @Injectable()
 export class JournalService {
@@ -192,6 +202,8 @@ export class JournalService {
           debit: journalLines.debit,
           credit: journalLines.credit,
           partnerId: journalLines.partnerId,
+          currency: journalLines.currency,
+          amountCurrency: journalLines.amountCurrency,
         })
         .from(journalLines)
         .where(and(eq(journalLines.companyId, companyId), eq(journalLines.entryId, id)))
@@ -236,7 +248,7 @@ export class JournalService {
       throw new BadRequestException(`Бичилтийн тайлбар ${DESCRIPTION_MAX} тэмдэгтээс хэтэрсэн байна`);
     }
 
-    const period = await this.validateForPosting(tx, companyId, input.date, input.lines);
+    const period = await this.validateForPosting(tx, companyId, input.date, input.lines, input.source);
     const number = await this.nextNumber(tx, companyId, yearOfDate(input.date));
     const now = new Date();
     const [entry] = await tx
@@ -305,6 +317,8 @@ export class JournalService {
         credit: journalLines.credit,
         description: journalLines.description,
         partnerId: journalLines.partnerId,
+        currency: journalLines.currency,
+        amountCurrency: journalLines.amountCurrency,
       })
       .from(journalLines)
       .where(and(eq(journalLines.companyId, companyId), eq(journalLines.entryId, original.id)))
@@ -377,10 +391,11 @@ export class JournalService {
     tx: Tx,
     companyId: string,
     date: string,
-    lines: { accountId: string; debit: string; credit: string; partnerId?: string | null }[],
+    lines: (LineForCheck & { debit: string; credit: string })[],
+    source: EntrySource = 'manual',
   ): Promise<PeriodRow> {
     this.assertBalanced(lines);
-    await this.assertPostableAccounts(tx, companyId, lines);
+    await this.assertPostableAccounts(tx, companyId, lines, source);
     await this.assertActivePartners(tx, companyId, lines);
     return this.lockOpenPeriod(tx, companyId, date);
   }
@@ -401,12 +416,22 @@ export class JournalService {
     return entry;
   }
 
-  /** Бүх данс энэ компанийнх, бүлэг биш, идэвхтэй эсэх */
-  private async assertPostableAccounts(tx: Tx, companyId: string, lines: { accountId: string }[]): Promise<void> {
+  /**
+   * Бүх данс энэ компанийнх, бүлэг биш, идэвхтэй эсэх. Iteration 11: валютын дансны мөр дансны валюттай ижил
+   * валют, эерэг валютын дүнтэй (ханшийн тэгшитгэлд 0 байж болно); төгрөгийн дансны мөрөнд валют байхгүй.
+   */
+  private async assertPostableAccounts(tx: Tx, companyId: string, lines: LineForCheck[], source: EntrySource = 'manual'): Promise<void> {
     const ids = [...new Set(lines.map((l) => l.accountId))];
     if (!ids.length) return;
     const rows = await tx
-      .select({ id: accounts.id, code: accounts.code, name: accounts.name, isGroup: accounts.isGroup, isActive: accounts.isActive })
+      .select({
+        id: accounts.id,
+        code: accounts.code,
+        name: accounts.name,
+        isGroup: accounts.isGroup,
+        isActive: accounts.isActive,
+        currency: accounts.currency,
+      })
       .from(accounts)
       .where(and(eq(accounts.companyId, companyId), inArray(accounts.id, ids)));
     const byId = new Map(rows.map((r) => [r.id, r]));
@@ -417,6 +442,22 @@ export class JournalService {
       else if (a.isGroup) errors.push(`${a.code} ${a.name} нь бүлэг данс тул гүйлгээ бичих боломжгүй`);
       else if (!a.isActive) errors.push(`${a.code} ${a.name} данс идэвхгүй байна`);
     }
+    lines.forEach((l, i) => {
+      const a = byId.get(l.accountId);
+      if (!a) return;
+      const n = i + 1;
+      if (!a.currency) {
+        if (l.currency) errors.push(`${n}-р мөр: ${a.code} нь төгрөгийн данс тул валют заахгүй`);
+        return;
+      }
+      if (!l.currency || l.amountCurrency == null) {
+        errors.push(`${n}-р мөр: ${a.code} нь ${a.currency} валютын данс — валютын дүнг оруулна уу`);
+      } else if (l.currency !== a.currency) {
+        errors.push(`${n}-р мөр: ${a.code} дансны валют ${a.currency}, мөрөнд ${l.currency} байна`);
+      } else if (dec(l.amountCurrency).lte(0) && !ZERO_CURRENCY_SOURCES.has(source)) {
+        errors.push(`${n}-р мөр: валютын дүн 0-ээс их байна`);
+      }
+    });
     if (errors.length) throw new BadRequestException(errors);
   }
 
@@ -481,6 +522,8 @@ export class JournalService {
         credit: fmt(dec(l.credit)),
         description: l.description?.trim() || null,
         partnerId: l.partnerId ?? null,
+        currency: l.currency ?? null,
+        amountCurrency: l.currency && l.amountCurrency != null ? fmt(dec(l.amountCurrency)) : null,
       })),
     );
   }
@@ -504,6 +547,8 @@ export class JournalService {
         description: journalLines.description,
         partnerId: journalLines.partnerId,
         partnerName: partners.name,
+        currency: journalLines.currency,
+        amountCurrency: journalLines.amountCurrency,
       })
       .from(journalLines)
       .innerJoin(accounts, and(eq(accounts.id, journalLines.accountId), eq(accounts.companyId, companyId)))
@@ -516,6 +561,8 @@ export class JournalService {
       debit: fmt(dec(r.debit)),
       credit: fmt(dec(r.credit)),
       partnerName: r.partnerName ?? null,
+      currency: (r.currency as JournalLine['currency']) ?? null,
+      amountCurrency: r.amountCurrency != null ? fmt(dec(r.amountCurrency)) : null,
     }));
     const totalDebit = lines.reduce((a, l) => a.plus(l.debit), ZERO);
     const totalCredit = lines.reduce((a, l) => a.plus(l.credit), ZERO);

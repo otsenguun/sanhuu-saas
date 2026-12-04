@@ -6,6 +6,8 @@ import {
   AccountType,
   AccountTypeLabel,
   CreateAccountInput,
+  CurrencyCode,
+  CurrencyLabel,
   NormalBalance,
   PartnerLedgerLabel,
   type Account,
@@ -23,6 +25,7 @@ const AccountForm = z.object({
   isGroup: z.boolean(),
   normalBalance: z.union([NormalBalance, z.literal('')]),
   partnerLedger: z.enum(['', 'receivable', 'payable']),
+  currency: z.union([CurrencyCode, z.literal('')]),
 });
 type AccountForm = z.infer<typeof AccountForm>;
 
@@ -86,6 +89,7 @@ function AccountFormBody({
           isGroup: editing.isGroup,
           normalBalance: editing.normalBalance,
           partnerLedger: editing.partnerLedger ?? '',
+          currency: editing.currency ?? '',
         }
       : {
           code: presetParent ? presetParent.code : '',
@@ -95,6 +99,7 @@ function AccountFormBody({
           isGroup: false,
           normalBalance: '',
           partnerLedger: '',
+          currency: '',
         },
   });
 
@@ -127,7 +132,7 @@ function AccountFormBody({
           input: {
             name: v.name.trim(),
             parentId: v.parentId || null,
-            ...(canLedger ? { partnerLedger: v.partnerLedger || null } : {}),
+            ...(canLedger ? { partnerLedger: v.partnerLedger || null, currency: v.currency || null } : {}),
           },
         });
         toast.success('Данс шинэчлэгдлээ');
@@ -139,6 +144,7 @@ function AccountFormBody({
           parentId: v.parentId || null,
           isGroup: v.isGroup,
           partnerLedger: canLedger && v.partnerLedger ? v.partnerLedger : null,
+          currency: canLedger && v.currency ? v.currency : null,
           ...(v.normalBalance ? { normalBalance: v.normalBalance } : {}),
         });
         toast.success(`${v.code} данс нэмэгдлээ`);
@@ -226,6 +232,23 @@ function AccountFormBody({
               <option value="">Үгүй</option>
               <option value="receivable">{PartnerLedgerLabel.receivable}</option>
               <option value="payable">{PartnerLedgerLabel.payable}</option>
+            </Select>
+          </Field>
+        )}
+        {canLedger && (
+          <Field
+            label="Валют"
+            htmlFor="currency"
+            hint="Валютын касс, харилцах, авлага, өглөг: гүйлгээ бүр валютын дүнтэй, үеийн эцэст ханшийн тэгшитгэл хийнэ. Гүйлгээтэй бол өөрчлөхгүй."
+            className="sm:col-span-2"
+          >
+            <Select id="currency" {...register('currency')}>
+              <option value="">Төгрөг (MNT)</option>
+              {CurrencyCode.options.map((c) => (
+                <option key={c} value={c}>
+                  {c} — {CurrencyLabel[c]}
+                </option>
+              ))}
             </Select>
           </Field>
         )}

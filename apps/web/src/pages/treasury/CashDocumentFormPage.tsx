@@ -20,6 +20,7 @@ import {
   usePostCashDocument,
   useSaveCashDocument,
   useTransactionTemplates,
+  useEffectiveRate,
 } from '@/api/hooks';
 import { errorMessage } from '@/api/errors';
 import { AccountPicker } from '@/components/AccountPicker';
@@ -34,6 +35,7 @@ import {
   changeDocType,
   draftFromDocument,
   isPartnerRequired,
+  mntFromCurrency,
   templatesForType,
   toCashDocumentInput,
   validateCashDocDraft,
@@ -136,10 +138,14 @@ function CashDocumentForm({
     [accounts, cashAcc?.accountId],
   );
   const counter = accounts.find((a) => a.id === draft.counterAccountId);
-  const errors = validateCashDocDraft(draft, { templates, accounts, cashAccounts });
+  // Iteration 11: валютын касс/харилцах — төгрөгийн дүн = валютын дүн × ханш; ханш оруулаагүй бол бүртгэлийн ханш
+  const currency = cashAcc?.currency ?? null;
+  const effRate = useEffectiveRate(currency, draft.date);
+  const fxDraft = currency && !draft.rate && effRate.data ? { ...draft, rate: effRate.data.rate } : draft;
+  const errors = validateCashDocDraft(fxDraft, { templates, accounts, cashAccounts });
   const valid = Object.keys(errors).length === 0;
   const err = (k: keyof CashDocDraft) => (showErrors ? errors[k] : undefined);
-  const amount = parseMoneyInput(draft.amount);
+  const amount = currency ? mntFromCurrency(fxDraft.amountCurrency, fxDraft.rate) : parseMoneyInput(draft.amount);
   const pending = saveMutation.isPending || postMutation.isPending;
 
   // Хаагдсан / үүсээгүй тайлант үе
@@ -167,7 +173,7 @@ function CashDocumentForm({
       setConfirmPost(false);
       return;
     }
-    const parsed = CashDocumentInput.safeParse(toCashDocumentInput(draft));
+    const parsed = CashDocumentInput.safeParse(toCashDocumentInput(fxDraft, currency));
     if (!parsed.success) {
       setSubmitError([...new Set(parsed.error.issues.map((i) => i.message))].join('\n'));
       setConfirmPost(false);
@@ -318,6 +324,47 @@ function CashDocumentForm({
               placeholder={partnerRequired ? 'Харилцагч сонгоно уу…' : 'Сонголттой — нэр, регистрээр хайх…'}
             />
           </Field>
+          {currency ? (
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Field label={`Дүн (${currency})`} htmlFor="doc-amount-cur" required error={err('amountCurrency')}>
+                <MoneyInput
+                  id="doc-amount-cur"
+                  value={draft.amountCurrency}
+                  onValueChange={(amountCurrency) => set({ amountCurrency })}
+                  placeholder="0.00"
+                  invalid={!!err('amountCurrency')}
+                  className={moneyFieldClass(!!err('amountCurrency'), 'text-base font-semibold')}
+                />
+              </Field>
+              <Field
+                label="Ханш (₮)"
+                htmlFor="doc-rate"
+                required
+                error={err('rate')}
+                hint={
+                  effRate.data
+                    ? `Бүртгэлийн ханш: ${Number(effRate.data.rate).toLocaleString('mn-MN')} (${effRate.data.rateDate})`
+                    : effRate.isError
+                      ? 'Энэ өдрийн ханш бүртгэгдээгүй — гараар оруулна уу'
+                      : undefined
+                }
+              >
+                <Input
+                  id="doc-rate"
+                  inputMode="decimal"
+                  value={fxDraft.rate}
+                  onChange={(e) => set({ rate: e.target.value.trim() })}
+                  invalid={!!err('rate')}
+                  className="text-right tabular-nums"
+                />
+              </Field>
+              <Field label="Дүн (₮)" htmlFor="doc-amount-mnt">
+                <div id="doc-amount-mnt" className="flex h-9 items-center justify-end rounded-md bg-slate-50 px-3 text-base font-semibold tabular-nums">
+                  {formatMoney(amount)}
+                </div>
+              </Field>
+            </div>
+          ) : (
           <Field
             label="Дүн"
             htmlFor="doc-amount"
@@ -338,6 +385,7 @@ function CashDocumentForm({
               className={moneyFieldClass(!!err('amount'), 'text-base font-semibold')}
             />
           </Field>
+          )}
           <Field label="Гүйлгээний утга" htmlFor="doc-description" required error={err('description')}>
             <Input
               id="doc-description"

@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import type { Account, CreateAccountInput, UpdateAccountInput } from '@sanhuu/shared';
 import { and, asc, eq } from 'drizzle-orm';
 import { DbService, type Tx } from '../../../db/db.service';
-import { accounts, settlements } from '../../../db/schema';
+import { accounts, journalLines, settlements } from '../../../db/schema';
 import { defaultNormalBalance } from '../domain/chart';
 import { type AccountRow, PG_UNIQUE_VIOLATION, pgErrorCode, toAccountDto } from '../ledger.common';
 
@@ -32,6 +32,7 @@ export class AccountsService {
         }
 
         this.assertPartnerLedgerAllowed(input.partnerLedger, input.type, input.isGroup ?? false);
+        this.assertCurrencyAllowed(input.currency, input.type, input.isGroup ?? false);
         const [row] = await tx
           .insert(accounts)
           .values({
@@ -43,6 +44,7 @@ export class AccountsService {
             parentId: input.parentId ?? null,
             isGroup: input.isGroup ?? false,
             partnerLedger: input.partnerLedger ?? null,
+            currency: input.currency ?? null,
           })
           .returning();
         return toAccountDto(row);
@@ -80,6 +82,18 @@ export class AccountsService {
         }
         patch.partnerLedger = input.partnerLedger;
       }
+      if (input.currency !== undefined && input.currency !== current.currency) {
+        this.assertCurrencyAllowed(input.currency, current.type, current.isGroup);
+        const [used] = await tx
+          .select({ id: journalLines.id })
+          .from(journalLines)
+          .where(and(eq(journalLines.companyId, companyId), eq(journalLines.accountId, id)))
+          .limit(1);
+        if (used) {
+          throw new ConflictException('Энэ дансанд гүйлгээ бичигдсэн тул валютыг өөрчлөх боломжгүй — шинэ данс нээнэ үү');
+        }
+        patch.currency = input.currency;
+      }
       if (input.parentId !== undefined && input.parentId !== current.parentId) {
         if (input.parentId !== null) {
           if (input.parentId === id) throw new BadRequestException('Данс өөрийгөө эцэг данс болгох боломжгүй');
@@ -106,6 +120,15 @@ export class AccountsService {
     if (isGroup) throw new BadRequestException('Бүлэг дансанд тооцооны тэмдэг тавих боломжгүй');
     if (type !== 'asset' && type !== 'liability') {
       throw new BadRequestException('Тооцооны тэмдэг зөвхөн хөрөнгө эсвэл өр төлбөрийн дансанд тавигдана');
+    }
+  }
+
+  /** Валют зөвхөн бүлэг биш хөрөнгө/өр төлбөрийн (мөнгөн, тооцооны) дансанд */
+  private assertCurrencyAllowed(value: string | null | undefined, type: AccountRow['type'], isGroup: boolean): void {
+    if (!value) return;
+    if (isGroup) throw new BadRequestException('Бүлэг дансанд валют тохируулах боломжгүй');
+    if (type !== 'asset' && type !== 'liability') {
+      throw new BadRequestException('Валют зөвхөн хөрөнгө эсвэл өр төлбөрийн дансанд тохируулагдана');
     }
   }
 

@@ -35,6 +35,7 @@ export const toAccountDto = (r: AccountRow): Account => ({
   isGroup: r.isGroup,
   isActive: r.isActive,
   partnerLedger: r.partnerLedger,
+  currency: (r.currency as Account['currency']) ?? null,
 });
 
 export const toPeriodDto = (r: PeriodRow): FiscalPeriod => ({

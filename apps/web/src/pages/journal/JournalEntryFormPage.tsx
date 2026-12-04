@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Link, useBlocker, useNavigate, useParams } from 'react-router';
 import { ArrowLeft, CircleCheck, CircleExclamationPoint, Plus, Save, Send, Trash } from 'lucide-react';
 import Decimal from 'decimal.js';
-import { JournalEntryInput, formatMoney, type Account, type JournalEntry } from '@sanhuu/shared';
+import { JournalEntryInput, formatMoney, type Account, type CurrencyCode, type JournalEntry } from '@sanhuu/shared';
 import { useAccounts, useJournalEntry, usePeriods, usePostJournalEntry, useSaveJournalEntry } from '@/api/hooks';
 import { errorMessage } from '@/api/errors';
 import { AccountPicker } from '@/components/AccountPicker';
@@ -25,6 +25,36 @@ import {
 import { parseMoneyInput } from '@/lib/money-input';
 
 /** Хуудас: /journal/new эсвэл /journal/:id/edit */
+/** Iteration 11: валютын дансны мөрийн валютын дүн + төгрөгийн дүнгээс гарах ханш */
+function CurrencyAmountCell({
+  line,
+  currency,
+  row,
+  onChange,
+}: {
+  line: DraftLine;
+  currency: CurrencyCode;
+  row: number;
+  onChange: (v: string) => void;
+}) {
+  const cur = parseMoneyInput(line.amountCurrency);
+  const mnt = parseMoneyInput(line.debit).plus(parseMoneyInput(line.credit));
+  const rate = cur.gt(0) && mnt.gt(0) ? mnt.div(cur).toDecimalPlaces(4).toNumber().toLocaleString('mn-MN', { maximumFractionDigits: 4 }) : null;
+  return (
+    <div className="mt-1 flex items-center gap-1.5">
+      <span className="rounded bg-amber-50 px-1.5 text-[11px] font-medium text-amber-800">{currency}</span>
+      <MoneyInput
+        aria-label={`${row + 1}-р мөрийн ${currency} дүн`}
+        value={line.amountCurrency}
+        onValueChange={onChange}
+        className="h-7 w-28 rounded border border-slate-300 px-2 text-right text-xs tabular-nums"
+        placeholder="0.00"
+      />
+      {rate && <span className="text-[11px] text-slate-500">ханш {rate}</span>}
+    </div>
+  );
+}
+
 export function JournalEntryFormPage() {
   const { id } = useParams();
   const entryQ = useJournalEntry(id);
@@ -63,6 +93,7 @@ function linesFromEntry(entry: JournalEntry | null): DraftLine[] {
         description: l.description ?? '',
         partnerId: l.partnerId ?? '',
         partnerName: l.partnerName ?? '',
+        amountCurrency: l.amountCurrency && !new Decimal(l.amountCurrency).isZero() ? new Decimal(l.amountCurrency).toFixed(2) : '',
       }),
     );
   return lines.length >= 2 ? lines : [...lines, emptyLine()];
@@ -98,7 +129,11 @@ function JournalEntryForm({ entry, accounts }: { entry: JournalEntry | null; acc
 
   const byId = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
   const options = useMemo(() => accounts.filter(isPostableAccount), [accounts]);
-  const validation = useMemo(() => validateLines(lines, (id) => isPostableAccount(byId.get(id))), [lines, byId]);
+  const currencyOf = useCallback((id: string) => byId.get(id)?.currency ?? null, [byId]);
+  const validation = useMemo(
+    () => validateLines(lines, (id) => isPostableAccount(byId.get(id)), currencyOf),
+    [lines, byId, currencyOf],
+  );
   const { totals } = validation;
   const diff = new Decimal(totals.difference);
 
@@ -189,7 +224,7 @@ function JournalEntryForm({ entry, accounts }: { entry: JournalEntry | null; acc
     date,
     description: description.trim(),
     ...(reference.trim() ? { reference: reference.trim() } : {}),
-    lines: toJournalLineInputs(lines),
+    lines: toJournalLineInputs(lines, currencyOf),
   });
 
   const submit = async (andPost: boolean) => {
@@ -347,6 +382,9 @@ function JournalEntryForm({ entry, accounts }: { entry: JournalEntry | null; acc
                       invalid={!!err && (!line.accountId || !isPostableAccount(byId.get(line.accountId)))}
                       className="h-8"
                     />
+                    {currencyOf(line.accountId) && (
+                      <CurrencyAmountCell line={line} currency={currencyOf(line.accountId)!} row={row} onChange={(v) => updateLine(line.key, { amountCurrency: v })} />
+                    )}
                     {err && <div className="mt-0.5 text-xs text-red-600">{err}</div>}
                   </td>
                   <td className="px-2 py-1.5">

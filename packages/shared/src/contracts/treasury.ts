@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import Decimal from 'decimal.js';
 import { isoDate, moneyString, uuid } from './common';
+import { CurrencyCode, currencyAmountString, rateString } from './currency';
 
 /**
  * Мөнгөн хөрөнгө: касс, харилцах (банк) — Iteration 2. Бүх endpoint: Bearer + X-Company-Id. Зөвхөн MNT.
@@ -51,6 +52,9 @@ export const CashBankAccount = z.object({
   bankAccountNumber: z.string().nullable(),
   isActive: z.boolean(),
   balance: moneyString,
+  /** Iteration 11: ЕД-ийн дансны валют (null = төгрөг) ба валютын үлдэгдэл */
+  currency: CurrencyCode.nullable().optional(),
+  balanceCurrency: z.string().nullable().optional(),
 });
 export type CashBankAccount = z.infer<typeof CashBankAccount>;
 
@@ -122,6 +126,12 @@ export const CashDocumentInput = z.object({
   description: z.string().trim().min(1).max(500),
   /** Хүлээн авсан / олгосон хүний нэр (кассын ордерт хэвлэгдэнэ) */
   personName: z.string().max(200).nullable().optional(),
+  /**
+   * Iteration 11: валютын касс/харилцахад заавал — валютын дүн ба ханш. Сервер `amount`-ийг
+   * round(amountCurrency × rate, 2)-оор дахин тооцно. Төгрөгийн дансанд хоосон.
+   */
+  amountCurrency: currencyAmountString.nullable().optional(),
+  rate: rateString.nullable().optional(),
 });
 export type CashDocumentInput = z.infer<typeof CashDocumentInput>;
 
@@ -151,6 +161,10 @@ export const CashDocument = z.object({
   amount: moneyString,
   description: z.string(),
   personName: z.string().nullable(),
+  /** Iteration 11: валютын баримт */
+  currency: CurrencyCode.nullable().optional(),
+  amountCurrency: z.string().nullable().optional(),
+  rate: z.string().nullable().optional(),
   status: CashDocStatus,
   journalEntryId: uuid.nullable(),
   journalEntryNumber: z.string().nullable(),

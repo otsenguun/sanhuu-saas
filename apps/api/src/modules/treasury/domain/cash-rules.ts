@@ -6,6 +6,14 @@ export interface PostingLine {
   debit: string;
   credit: string;
   partnerId: string | null;
+  /** Iteration 11: валютын дансны мөр */
+  currency?: string | null;
+  amountCurrency?: string | null;
+}
+
+/** Валютын баримтын төгрөгийн дүн: валютын дүн × ханш, 2 орон (half-up) */
+export function mntFromCurrency(amountCurrency: Decimal.Value, rate: Decimal.Value): string {
+  return new Decimal(amountCurrency).times(rate).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
 }
 
 /**
@@ -20,12 +28,24 @@ export function buildDocumentLines(input: {
   counterAccountId: string;
   amount: Decimal.Value;
   partnerId?: string | null;
+  /** Iteration 11: валютын касс/харилцах — кассын мөрөнд; харьцсан данс ижил валюттай бол түүнд ч бас */
+  currency?: string | null;
+  amountCurrency?: Decimal.Value | null;
+  counterCurrency?: string | null;
 }): PostingLine[] {
   const amount = new Decimal(input.amount);
   if (!amount.gt(0)) throw new Error('Amount must be positive');
   const value = amount.toFixed(2);
-  const cash = { accountId: input.cashAccountId, partnerId: null };
-  const counter = { accountId: input.counterAccountId, partnerId: input.partnerId ?? null };
+  const cur =
+    input.currency && input.amountCurrency != null
+      ? { currency: input.currency, amountCurrency: new Decimal(input.amountCurrency).toFixed(2) }
+      : {};
+  const cash = { accountId: input.cashAccountId, partnerId: null, ...cur };
+  const counter = {
+    accountId: input.counterAccountId,
+    partnerId: input.partnerId ?? null,
+    ...(input.counterCurrency && input.counterCurrency === input.currency ? cur : {}),
+  };
   return input.type === 'receipt'
     ? [
         { ...cash, debit: value, credit: '0.00' },

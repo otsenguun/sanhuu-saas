@@ -8,7 +8,7 @@ import {
   type Paginated,
 } from '@sanhuu/shared';
 import Decimal from 'decimal.js';
-import { and, count, desc, eq, gte, lte, sql } from 'drizzle-orm';
+import { and, count, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { DbService, type Tx } from '../../../db/db.service';
 import {
   accounts,
@@ -21,7 +21,7 @@ import {
 } from '../../../db/schema';
 import { JournalService } from '../../ledger/journal/journal.service';
 import { assertDate } from '../../ledger/ledger.common';
-import { buildDocumentLines } from '../domain/cash-rules';
+import { buildDocumentLines, mntFromCurrency } from '../domain/cash-rules';
 import { formatCashDocNumber, seriesFor } from '../domain/numbering';
 import { assertCashSufficient, assertCounterAccount, type CashBankAccountRow } from '../treasury.common';
 
@@ -74,14 +74,15 @@ export class DocumentsService {
     assertDate(input.date);
     return this.dbs.withTenant(companyId, async (tx) => {
       const fields = this.fieldsOf(input);
-      await this.validate(tx, companyId, fields);
+      const cba = await this.validate(tx, companyId, fields);
+      const money = await this.moneyOf(tx, companyId, cba, input);
       const [row] = await tx
         .insert(cashDocuments)
         .values({
           companyId,
           ...fields,
+          ...money,
           date: input.date,
-          amount: new Decimal(input.amount).toFixed(2),
           description: input.description.trim(),
           personName: input.personName?.trim() || null,
           status: 'draft',
@@ -98,13 +99,14 @@ export class DocumentsService {
       const doc = await this.lock(tx, companyId, id);
       if (doc.status !== 'draft') throw new ConflictException('Зөвхөн ноорог баримтыг засах боломжтой');
       const fields = this.fieldsOf(input);
-      await this.validate(tx, companyId, fields);
+      const cba = await this.validate(tx, companyId, fields);
+      const money = await this.moneyOf(tx, companyId, cba, input);
       await tx
         .update(cashDocuments)
         .set({
           ...fields,
+          ...money,
           date: input.date,
-          amount: new Decimal(input.amount).toFixed(2),
           description: input.description.trim(),
           personName: input.personName?.trim() || null,
           updatedAt: new Date(),
@@ -138,6 +140,15 @@ export class DocumentsService {
       const cba = await this.validate(tx, companyId, doc, { lockAccount: true });
       if (doc.type === 'payment') await assertCashSufficient(tx, companyId, cba, doc.date, doc.amount);
 
+      const currencies = await this.accountCurrencies(tx, companyId, [cba.accountId, doc.counterAccountId]);
+      const cashCurrency = currencies.get(cba.accountId) ?? null;
+      if (cashCurrency !== doc.currency) {
+        throw new BadRequestException(
+          cashCurrency
+            ? `${cba.name} нь ${cashCurrency} валютын данс — баримтад валютын дүн, ханшийг оруулна уу`
+            : `${cba.name} нь төгрөгийн данс — валютын дүнг хасна уу`,
+        );
+      }
       const number = await this.nextNumber(tx, companyId, seriesFor(cba.kind, doc.type), Number(doc.date.slice(0, 4)));
       const entry = await this.journal.createPostedEntry(tx, {
         companyId,
@@ -152,6 +163,9 @@ export class DocumentsService {
           counterAccountId: doc.counterAccountId,
           amount: doc.amount,
           partnerId: doc.partnerId,
+          currency: doc.currency,
+          amountCurrency: doc.amountCurrency,
+          counterCurrency: currencies.get(doc.counterAccountId) ?? null,
         }),
       });
 
@@ -208,6 +222,39 @@ export class DocumentsService {
   }
 
   // ---------------------------------------------------------------- helpers
+
+  /**
+   * Iteration 11: дүн. Валютын касс/харилцахад валютын дүн, ханш заавал — төгрөгийн дүнг серверт дахин тооцно;
+   * төгрөгийн дансанд валютын талбар хориотой.
+   */
+  private async moneyOf(
+    tx: Tx,
+    companyId: string,
+    cba: CashBankAccountRow,
+    input: CashDocumentInput,
+  ): Promise<{ amount: string; currency: string | null; amountCurrency: string | null; rate: string | null }> {
+    const currency = (await this.accountCurrencies(tx, companyId, [cba.accountId])).get(cba.accountId) ?? null;
+    if (!currency) {
+      if (input.amountCurrency || input.rate) {
+        throw new BadRequestException(`${cba.name} нь төгрөгийн данс тул валютын дүн, ханш оруулахгүй`);
+      }
+      return { amount: new Decimal(input.amount).toFixed(2), currency: null, amountCurrency: null, rate: null };
+    }
+    if (!input.amountCurrency || !input.rate || new Decimal(input.amountCurrency).lte(0)) {
+      throw new BadRequestException(`${cba.name} нь ${currency} валютын данс — валютын дүн, ханшийг оруулна уу`);
+    }
+    const amount = mntFromCurrency(input.amountCurrency, input.rate);
+    if (new Decimal(amount).lte(0)) throw new BadRequestException('Төгрөгийн дүн 0 болж байна — ханш, дүнгээ шалгана уу');
+    return { amount, currency, amountCurrency: new Decimal(input.amountCurrency).toFixed(2), rate: input.rate };
+  }
+
+  private async accountCurrencies(tx: Tx, companyId: string, ids: string[]): Promise<Map<string, string | null>> {
+    const rows = await tx
+      .select({ id: accounts.id, currency: accounts.currency })
+      .from(accounts)
+      .where(and(eq(accounts.companyId, companyId), inArray(accounts.id, ids)));
+    return new Map(rows.map((r) => [r.id, r.currency]));
+  }
 
   private fieldsOf(input: CashDocumentInput): DocFields {
     return {
@@ -374,6 +421,9 @@ function toDto(r: {
     amount: new Decimal(d.amount).toFixed(2),
     description: d.description,
     personName: d.personName,
+    currency: (d.currency as CashDocument['currency']) ?? null,
+    amountCurrency: d.amountCurrency != null ? new Decimal(d.amountCurrency).toFixed(2) : null,
+    rate: d.rate != null ? new Decimal(d.rate).toString() : null,
     status: d.status,
     journalEntryId: d.journalEntryId,
     journalEntryNumber: r.journalEntryNumber ?? null,

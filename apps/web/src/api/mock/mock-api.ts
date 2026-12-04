@@ -97,6 +97,8 @@ import {
   type Partner,
   type TransactionTemplate,
   type UserDto,
+  UpsertExchangeRatesInput,
+  type ExchangeRate,
 } from '@sanhuu/shared';
 import type { z } from 'zod';
 import {
@@ -3811,6 +3813,8 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
   const payDelayMs = options.payDelayMs ?? DEFAULT_PAY_DELAY_MS;
   const db: MockDb = options.db ?? (persist ? loadDb() : buildSeedDb(clock()));
   const tokens = new Map<string, string>();
+  /** Iteration 11: ханш (persist хийхгүй) */
+  const fxRates = new Map<string, ExchangeRate[]>();
 
   const save = () => {
     if (persist) safeStorage.set(DB_KEY, JSON.stringify(db));
@@ -4182,6 +4186,78 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         }
         return account;
       }, true),
+
+    /* Iteration 11: ханш (mock: санах ойд, компани тус бүр). Mock журнал валютгүй тул тэгшитгэлийн зөрүү үргэлж алга. */
+    listExchangeRates: (q) =>
+      run(() => {
+        const { company } = tenant();
+        return (fxRates.get(company.id) ?? [])
+          .filter((r) => (!q?.currency || r.currency === q.currency) && (!q?.from || r.date >= q.from) && (!q?.to || r.date <= q.to))
+          .sort((x, y) => (x.date === y.date ? x.currency.localeCompare(y.currency) : x.date < y.date ? 1 : -1));
+      }),
+    upsertExchangeRates: (input) =>
+      run(() => {
+        const company = writer(WRITERS);
+        const data = parse(UpsertExchangeRatesInput, input);
+        const list = fxRates.get(company.id) ?? [];
+        const out: ExchangeRate[] = data.rates.map((r) => {
+          const existing = list.find((x) => x.currency === r.currency && x.date === data.date);
+          if (existing) {
+            existing.rate = r.rate;
+            return existing;
+          }
+          const row: ExchangeRate = { id: uid(), currency: r.currency, date: data.date, rate: r.rate, createdAt: nowIso() };
+          list.push(row);
+          return row;
+        });
+        fxRates.set(company.id, list);
+        return out.sort((x, y) => x.currency.localeCompare(y.currency));
+      }, true),
+    deleteExchangeRate: (id) =>
+      run(() => {
+        const company = writer(WRITERS);
+        const list = fxRates.get(company.id) ?? [];
+        const i = list.findIndex((r) => r.id === id);
+        if (i < 0) fail(404, 'Ханш олдсонгүй');
+        list.splice(i, 1);
+      }, true),
+    getEffectiveRate: (currency, date) =>
+      run(() => {
+        const { company } = tenant();
+        const r = (fxRates.get(company.id) ?? [])
+          .filter((x) => x.currency === currency && x.date <= date)
+          .sort((x, y) => (x.date < y.date ? 1 : -1))[0];
+        if (!r) fail(404, `${date}-ний байдлаар ${currency}-ийн ханш бүртгэгдээгүй байна`);
+        return { currency, date, rate: r.rate, rateDate: r.date };
+      }),
+    getFxRevaluation: (periodId) =>
+      run(() => {
+        const { company } = tenant();
+        const p = company.periods.find((x) => x.id === periodId);
+        if (!p) fail(404, 'Тайлант үе олдсонгүй');
+        return {
+          periodId,
+          date: p.endDate,
+          lines: [],
+          missingRates: [],
+          totalGain: '0.00',
+          totalLoss: '0.00',
+          postedEntryId: null,
+          postedEntryNumber: null,
+          gainAccountId: company.accounts.find((x) => x.code === '6301')?.id ?? null,
+          lossAccountId: company.accounts.find((x) => x.code === '8301')?.id ?? null,
+        };
+      }),
+    postFxRevaluation: () =>
+      run(() => {
+        writer(WRITERS);
+        return fail(400, 'Тэгшитгэх зөрүү алга');
+      }),
+    cancelFxRevaluation: () =>
+      run(() => {
+        writer(WRITERS);
+        return fail(404, 'Ханшийн тэгшитгэлийн бичилт олдсонгүй');
+      }),
 
     /* Periods */
     listPeriods: (year) =>

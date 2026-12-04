@@ -1,5 +1,12 @@
 import type {
   ArapSummary,
+  CurrencyCode,
+  EffectiveRate,
+  ExchangeRate,
+  ExchangeRateQuery,
+  FxRevaluationPreview,
+  PostFxRevaluationInput,
+  UpsertExchangeRatesInput,
   AutoSettleInput,
   AutoSettleResult,
   CreateSettlementInput,
@@ -253,6 +260,15 @@ export interface ApiClient {
   listPeriods(year: number): Promise<FiscalPeriod[]>;
   closePeriod(id: string): Promise<FiscalPeriod>;
   reopenPeriod(id: string): Promise<FiscalPeriod>;
+
+  // Iteration 11: ханш, ханшийн тэгшитгэл
+  listExchangeRates(q?: ExchangeRateQuery): Promise<ExchangeRate[]>;
+  upsertExchangeRates(input: UpsertExchangeRatesInput): Promise<ExchangeRate[]>;
+  deleteExchangeRate(id: string): Promise<void>;
+  getEffectiveRate(currency: CurrencyCode, date: string): Promise<EffectiveRate>;
+  getFxRevaluation(periodId: string): Promise<FxRevaluationPreview>;
+  postFxRevaluation(input: PostFxRevaluationInput): Promise<JournalEntry>;
+  cancelFxRevaluation(entryId: string): Promise<JournalEntry>;
   /** POST /ledger/periods/years — 12 үе үүсгэнэ, аль нэг нь байвал 409 */
   createFiscalYear(input: CreateFiscalYearInput): Promise<FiscalPeriod[]>;
 

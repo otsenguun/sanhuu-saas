@@ -108,6 +108,10 @@ export const cashDocuments = treasury.table(
     amount: money('amount').notNull(),
     description: text('description').notNull(),
     personName: text('person_name'),
+    /** Iteration 11: валютын касс/харилцахын баримт — amount = round(amount_currency × rate, 2) */
+    currency: text('currency'),
+    amountCurrency: money('amount_currency'),
+    rate: numeric('rate', { precision: 19, scale: 6 }),
     status: cashDocStatus('status').notNull().default('draft'),
     /** Батлахад үүссэн журналын бичилт */
     journalEntryId: uuid('journal_entry_id'),
@@ -162,6 +166,10 @@ export const cashDocuments = treasury.table(
     index('cash_documents_company_entry_idx').on(t.companyId, t.journalEntryId),
     index('cash_documents_company_reversal_idx').on(t.companyId, t.reversalEntryId),
     check('cash_documents_amount_pos_chk', sql`amount > 0`),
+    check(
+      'cash_documents_currency_chk',
+      sql`(currency is null) = (amount_currency is null) and (currency is null) = (rate is null) and (rate is null or (rate > 0 and amount_currency > 0))`,
+    ),
     // Ноорог: дугааргүй, бичилтгүй. Батлагдсан/цуцлагдсан: дугаартай, бичилттэй. Цуцлагдсан ⇔ сторно бичилттэй.
     check('cash_documents_number_status_chk', sql`(status = 'draft') = (number is null)`),
     check('cash_documents_entry_status_chk', sql`(status = 'draft') = (journal_entry_id is null)`),

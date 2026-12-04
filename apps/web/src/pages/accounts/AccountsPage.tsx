@@ -176,6 +176,11 @@ export function AccountsPage() {
                             {PartnerLedgerLabel[a.partnerLedger]}
                           </Badge>
                         )}
+                        {a.currency && (
+                          <Badge tone="amber" className="ml-1">
+                            {a.currency}
+                          </Badge>
+                        )}
                       </td>
                       <td className="px-3 py-1.5 text-center">
                         <Switch

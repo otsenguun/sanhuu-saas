@@ -69,6 +69,14 @@ export const router = createBrowserRouter([
                   },
                   { path: '/accounts', lazy: () => import('@/pages/accounts/AccountsPage').then((m) => ({ Component: m.AccountsPage })) },
                   { path: '/periods', lazy: () => import('@/pages/periods/PeriodsPage').then((m) => ({ Component: m.PeriodsPage })) },
+                  {
+                    path: '/exchange-rates',
+                    lazy: () => import('@/pages/fx/ExchangeRatesPage').then((m) => ({ Component: m.ExchangeRatesPage })),
+                  },
+                  {
+                    path: '/fx-revaluation',
+                    lazy: () => import('@/pages/fx/FxRevaluationPage').then((m) => ({ Component: m.FxRevaluationPage })),
+                  },
                   { path: '/partners', lazy: () => import('@/pages/partners/PartnersPage').then((m) => ({ Component: m.PartnersPage })) },
                   {
                     path: '/treasury/accounts',

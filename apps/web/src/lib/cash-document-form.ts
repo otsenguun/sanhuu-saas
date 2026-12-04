@@ -17,7 +17,16 @@ export type CashDocDraft = {
   amount: string;
   description: string;
   personName: string;
+  /** Iteration 11: валютын касс/харилцах — валютын дүн ба ханш (amount = дүн × ханш) */
+  amountCurrency: string;
+  rate: string;
 };
+
+/** Валютын баримтын төгрөгийн дүн: валютын дүн × ханш, 2 орон (half-up). Оруулаагүй бол 0 */
+export function mntFromCurrency(amountCurrency: string, rate: string): Decimal {
+  const r = new Decimal(/^\d+(\.\d+)?$/.test(rate.trim()) ? rate.trim() : 0);
+  return parseMoneyInput(amountCurrency).times(r).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+}
 
 export type CashDocDraftErrors = Partial<Record<keyof CashDocDraft, string>>;
 
@@ -34,6 +43,8 @@ export function draftFromDocument(doc: CashDocument | null, defaults: Partial<Ca
       amount: new Decimal(doc.amount).toFixed(2),
       description: doc.description,
       personName: doc.personName ?? '',
+      amountCurrency: doc.amountCurrency ? new Decimal(doc.amountCurrency).toFixed(2) : '',
+      rate: doc.rate ?? '',
     };
   }
   return {
@@ -47,6 +58,8 @@ export function draftFromDocument(doc: CashDocument | null, defaults: Partial<Ca
     amount: '',
     description: '',
     personName: '',
+    amountCurrency: '',
+    rate: '',
     ...defaults,
   };
 }
@@ -117,7 +130,10 @@ export function validateCashDocDraft(
 
   if (tpl?.requiresPartner && !draft.partnerId) errors.partnerId = 'Энэ загварт харилцагч заавал сонгоно';
 
-  if (!parseMoneyInput(draft.amount).gt(0)) errors.amount = 'Дүн 0-ээс их байна';
+  if (cashAcc?.currency) {
+    if (!parseMoneyInput(draft.amountCurrency).gt(0)) errors.amountCurrency = `${cashAcc.currency} дүн 0-ээс их байна`;
+    if (!/^\d{1,12}(\.\d{1,6})?$/.test(draft.rate.trim()) || new Decimal(draft.rate.trim()).lte(0)) errors.rate = 'Ханш оруулна уу (жишээ нь 3450.25)';
+  } else if (!parseMoneyInput(draft.amount).gt(0)) errors.amount = 'Дүн 0-ээс их байна';
 
   if (!draft.description.trim()) errors.description = 'Гүйлгээний утга оруулна уу';
   else if (draft.description.length > 500) errors.description = 'Хамгийн ихдээ 500 тэмдэгт';
@@ -125,8 +141,16 @@ export function validateCashDocDraft(
   return errors;
 }
 
-export function toCashDocumentInput(draft: CashDocDraft): CashDocumentInput {
+/** `currency` — сонгосон касс/харилцахын валют (null = төгрөг): валютын бол төгрөгийн дүнг дүн × ханшаар тооцно */
+export function toCashDocumentInput(draft: CashDocDraft, currency?: string | null): CashDocumentInput {
   const personName = draft.personName.trim();
+  const fx = currency
+    ? {
+        amount: mntFromCurrency(draft.amountCurrency, draft.rate).toFixed(2),
+        amountCurrency: parseMoneyInput(draft.amountCurrency).toFixed(2),
+        rate: draft.rate.trim(),
+      }
+    : {};
   return {
     type: draft.type,
     cashBankAccountId: draft.cashBankAccountId,
@@ -137,6 +161,7 @@ export function toCashDocumentInput(draft: CashDocDraft): CashDocumentInput {
     amount: parseMoneyInput(draft.amount).toFixed(2),
     description: draft.description.trim(),
     personName: personName || null,
+    ...fx,
   };
 }
 

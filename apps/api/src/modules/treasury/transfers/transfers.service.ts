@@ -1,9 +1,9 @@
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import type { JournalEntry, ReverseTransferInput, TransferInput } from '@sanhuu/shared';
 import Decimal from 'decimal.js';
-import { and, asc, eq, inArray, or } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, or } from 'drizzle-orm';
 import { DbService } from '../../../db/db.service';
-import { cashBankAccounts, cashDocuments } from '../../../db/schema';
+import { accounts, cashBankAccounts, cashDocuments } from '../../../db/schema';
 import { JournalService } from '../../ledger/journal/journal.service';
 import { assertDate } from '../../ledger/ledger.common';
 import { buildTransferLines } from '../domain/cash-rules';
@@ -39,6 +39,15 @@ export class TransfersService {
       if (!from) throw new BadRequestException('Илгээх касс/харилцах данс олдсонгүй');
       if (!to) throw new BadRequestException('Хүлээн авах касс/харилцах данс олдсонгүй');
       for (const a of [from, to]) if (!a.isActive) throw new BadRequestException(`${a.name} идэвхгүй байна`);
+      // Iteration 11: валют солих (USD ↔ MNT г.м.) шилжүүлэг хоёр өөр дүнтэй тул одоогоор мөнгөн баримтаар хийнэ
+      const fx = await tx
+        .select({ id: accounts.id })
+        .from(accounts)
+        .where(and(eq(accounts.companyId, companyId), inArray(accounts.id, [from.accountId, to.accountId]), isNotNull(accounts.currency)))
+        .limit(1);
+      if (fx.length) {
+        throw new BadRequestException('Валютын касс/харилцахтай шилжүүлэг одоогоор дэмжигдээгүй — орлого, зарлагын мөнгөн баримтаар хийнэ үү');
+      }
 
       await assertCashSufficient(tx, companyId, from, input.date, input.amount);
       return this.journal.createPostedEntry(tx, {

@@ -1,5 +1,5 @@
 import Decimal from 'decimal.js';
-import type { JournalLineInput } from '@sanhuu/shared';
+import type { CurrencyCode, JournalLineInput } from '@sanhuu/shared';
 import { parseMoneyInput } from './money-input';
 
 /** Бичилтийн формын засварлаж буй мөр (дүн нь хэрэглэгчийн оруулсан string) */
@@ -13,7 +13,12 @@ export type DraftLine = {
   partnerId: string;
   /** Сонгогчид харуулах нэр */
   partnerName: string;
+  /** Iteration 11: валютын дансны мөрийн валютын дүн */
+  amountCurrency: string;
 };
+
+/** Дансны валют (null = төгрөг) */
+export type CurrencyOf = (accountId: string) => CurrencyCode | null | undefined;
 
 let keySeq = 0;
 export const newLineKey = (): string => `l${Date.now().toString(36)}${(keySeq++).toString(36)}`;
@@ -26,6 +31,7 @@ export const emptyLine = (patch: Partial<DraftLine> = {}): DraftLine => ({
   description: '',
   partnerId: '',
   partnerName: '',
+  amountCurrency: '',
   ...patch,
 });
 
@@ -80,6 +86,7 @@ export type LinesValidation = {
 export function validateLines(
   lines: DraftLine[],
   isPostable: (accountId: string) => boolean = () => true,
+  currencyOf: CurrencyOf = () => null,
 ): LinesValidation {
   const lineErrors: Record<string, string> = {};
   const used = lines.filter((l) => !isBlankLine(l));
@@ -89,6 +96,9 @@ export function validateLines(
     if (!l.accountId) lineErrors[l.key] = 'Данс сонгоно уу';
     else if (!isPostable(l.accountId)) lineErrors[l.key] = 'Энэ данс руу гүйлгээ бичих боломжгүй (бүлэг эсвэл идэвхгүй)';
     else if (d.isZero() === c.isZero()) lineErrors[l.key] = 'Дебит эсвэл кредитийн аль нэгэнд л дүн оруулна';
+    else if (currencyOf(l.accountId) && !parseMoneyInput(l.amountCurrency).gt(0)) {
+      lineErrors[l.key] = `${currencyOf(l.accountId)} валютын дүнг оруулна уу`;
+    }
   }
   const totals = computeLineTotals(used);
   let formError: string | null = null;
@@ -99,17 +109,19 @@ export function validateLines(
 }
 
 /** API руу илгээх мөрүүд (хоосон мөрийг хасна, дүнг "0.00" хэлбэрт оруулна) */
-export function toJournalLineInputs(lines: DraftLine[]): JournalLineInput[] {
+export function toJournalLineInputs(lines: DraftLine[], currencyOf: CurrencyOf = () => null): JournalLineInput[] {
   return lines
     .filter((l) => !isBlankLine(l))
     .map((l) => {
       const description = l.description.trim();
+      const currency = currencyOf(l.accountId);
       return {
         accountId: l.accountId,
         debit: parseMoneyInput(l.debit).toFixed(2),
         credit: parseMoneyInput(l.credit).toFixed(2),
         ...(description ? { description } : {}),
         ...(l.partnerId ? { partnerId: l.partnerId } : {}),
+        ...(currency ? { currency, amountCurrency: parseMoneyInput(l.amountCurrency).toFixed(2) } : {}),
       };
     });
 }

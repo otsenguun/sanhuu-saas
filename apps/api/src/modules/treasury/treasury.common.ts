@@ -18,7 +18,7 @@ export const TODAY_UB = sql`(now() at time zone 'Asia/Ulaanbaatar')::date`;
 
 export const toCashBankAccountDto = (
   r: CashBankAccountRow,
-  account: { code: string; name: string },
+  account: { code: string; name: string; currency?: string | null },
   balance: Decimal,
 ): CashBankAccount => ({
   id: r.id,
@@ -31,6 +31,7 @@ export const toCashBankAccountDto = (
   bankAccountNumber: r.bankAccountNumber,
   isActive: r.isActive,
   balance: balance.toFixed(2),
+  currency: (account.currency as CashBankAccount['currency']) ?? null,
 });
 
 export const toTemplateDto = (r: TemplateRow, account: { code: string; name: string }): TransactionTemplate => ({

@@ -158,6 +158,15 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
     listPeriods: (year) => request('GET', '/ledger/periods', { ...tenant, query: { year } }),
     closePeriod: (id) => request('POST', `/ledger/periods/${enc(id)}/close`, tenant),
     reopenPeriod: (id) => request('POST', `/ledger/periods/${enc(id)}/reopen`, tenant),
+
+    // Iteration 11: ханш, ханшийн тэгшитгэл
+    listExchangeRates: (q) => request('GET', '/ledger/exchange-rates', { ...tenant, query: { ...q } }),
+    upsertExchangeRates: (input) => request('PUT', '/ledger/exchange-rates', { ...tenant, body: input }),
+    deleteExchangeRate: (id) => request('DELETE', `/ledger/exchange-rates/${enc(id)}`, tenant),
+    getEffectiveRate: (currency, date) => request('GET', '/ledger/exchange-rates/effective', { ...tenant, query: { currency, date } }),
+    getFxRevaluation: (periodId) => request('GET', '/ledger/fx-revaluation', { ...tenant, query: { periodId } }),
+    postFxRevaluation: (input) => request('POST', '/ledger/fx-revaluation', { ...tenant, body: input }),
+    cancelFxRevaluation: (entryId) => request('POST', `/ledger/fx-revaluation/${enc(entryId)}/cancel`, tenant),
     createFiscalYear: (input) => request('POST', '/ledger/periods/years', { ...tenant, body: input }),
 
     // Journal entries

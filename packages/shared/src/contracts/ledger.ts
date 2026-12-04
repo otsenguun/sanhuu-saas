@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import Decimal from 'decimal.js';
 import { isoDate, moneyString, uuid } from './common';
+import { CurrencyCode, currencyAmountString } from './currency';
 
 /**
  * Бүх endpoint: Authorization: Bearer + X-Company-Id header шаардлагатай.
@@ -57,6 +58,8 @@ export const Account = z.object({
   isActive: z.boolean(),
   /** Тооцооны данс (зөвхөн бүлэг биш хөрөнгө/өр төлбөрийн дансанд) */
   partnerLedger: PartnerLedger.nullable(),
+  /** Iteration 11: валютын данс (null = төгрөг). Мөр бүр валютын дүнтэй, үеийн эцэст ханшийн тэгшитгэл хийгдэнэ */
+  currency: CurrencyCode.nullable().optional(),
 });
 export type Account = z.infer<typeof Account>;
 
@@ -68,6 +71,8 @@ export const CreateAccountInput = z.object({
   parentId: uuid.nullable().optional(),
   isGroup: z.boolean().default(false),
   partnerLedger: PartnerLedger.nullable().default(null),
+  /** Зөвхөн бүлэг биш хөрөнгө/өр төлбөрийн дансанд (заагаагүй = төгрөг) */
+  currency: CurrencyCode.nullable().optional(),
 });
 export type CreateAccountInput = z.infer<typeof CreateAccountInput>;
 
@@ -77,6 +82,8 @@ export const UpdateAccountInput = z.object({
   parentId: uuid.nullable().optional(),
   /** Өөрчлөхөд: тулгалттай (arap.settlements) мөртэй данснаас тэмдгийг авах → 409 */
   partnerLedger: PartnerLedger.nullable().optional(),
+  /** Гүйлгээтэй дансны валютыг өөрчлөх → 409 */
+  currency: CurrencyCode.nullable().optional(),
 });
 export type UpdateAccountInput = z.infer<typeof UpdateAccountInput>;
 
@@ -99,12 +106,16 @@ export const JournalLineInput = z
     description: z.string().max(500).optional(),
     /** Iteration 2: авлага/өглөгийн мөрөнд харилцагч */
     partnerId: uuid.nullable().optional(),
+    /** Iteration 11: валютын дансны мөрөнд заавал (дансны валюттай ижил), бусад мөрөнд хоосон */
+    currency: CurrencyCode.nullable().optional(),
+    amountCurrency: currencyAmountString.nullable().optional(),
   })
   .refine((l) => {
     const d = new Decimal(l.debit);
     const c = new Decimal(l.credit);
     return d.gte(0) && c.gte(0) && d.isZero() !== c.isZero();
-  }, 'Мөр бүр зөвхөн дебит эсвэл кредит дүнтэй байна');
+  }, 'Мөр бүр зөвхөн дебит эсвэл кредит дүнтэй байна')
+  .refine((l) => !l.currency === !l.amountCurrency, 'Валют ба валютын дүнг хамт бөглөнө');
 export type JournalLineInput = z.infer<typeof JournalLineInput>;
 
 export const JournalEntryInput = z
@@ -144,11 +155,24 @@ export const JournalLine = z.object({
   /** Iteration 2 (сервер үргэлж илгээнэ; optional нь хуучин mock-ийг эвдэхгүйн тулд) */
   partnerId: uuid.nullable().optional(),
   partnerName: z.string().nullable().optional(),
+  /** Iteration 11: валютын мөр */
+  currency: CurrencyCode.nullable().optional(),
+  amountCurrency: z.string().nullable().optional(),
 });
 export type JournalLine = z.infer<typeof JournalLine>;
 
 /** Бичилтийн эх үүсвэр: manual = журналаас гараар; treasury = мөнгөн баримт/шилжүүлгээс (журналаас засахгүй) */
-export const EntrySource = z.enum(['manual', 'treasury', 'opening', 'invoicing', 'inventory', 'fixed_assets', 'payroll']);
+export const EntrySource = z.enum([
+  'manual',
+  'treasury',
+  'opening',
+  'invoicing',
+  'inventory',
+  'fixed_assets',
+  'payroll',
+  'fx_revaluation',
+  'closing',
+]);
 export type EntrySource = z.infer<typeof EntrySource>;
 export const EntrySourceLabel: Record<EntrySource, string> = {
   manual: 'Гар бичилт',
@@ -163,6 +187,10 @@ export const EntrySourceLabel: Record<EntrySource, string> = {
   fixed_assets: 'Үндсэн хөрөнгө',
   /** Цалингийн тооцоо: журналаас засахгүй — цалингийн хэсгээс цуцална */
   payroll: 'Цалин',
+  /** Iteration 11: ханшийн тэгшитгэл — журналаас засахгүй, «Ханшийн тэгшитгэл» хэсгээс цуцална */
+  fx_revaluation: 'Ханшийн тэгшитгэл',
+  /** Iteration 11: жилийн хаалт (орлого/зардлын хаалт) — «Хаалт» хэсгээс */
+  closing: 'Хаалт',
 };
 
 export const JournalEntrySummary = z.object({

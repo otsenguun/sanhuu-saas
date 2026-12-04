@@ -347,7 +347,14 @@ export function JournalEntryDetailPage() {
               <tr key={l.id} className="hover:bg-slate-50">
                 <td className="px-3 py-1.5 text-center text-xs text-slate-400">{i + 1}</td>
                 <td className="px-3 py-1.5 font-mono text-xs">{l.accountCode}</td>
-                <td className="px-3 py-1.5">{l.accountName}</td>
+                <td className="px-3 py-1.5">
+                  {l.accountName}
+                  {l.currency && (
+                    <span className="ml-2 rounded bg-amber-50 px-1.5 text-[11px] font-medium text-amber-800 tabular-nums">
+                      {l.currency} {formatMoney(l.amountCurrency ?? '0')}
+                    </span>
+                  )}
+                </td>
                 {hasPartners && <td className="px-3 py-1.5">{l.partnerName}</td>}
                 <td className="px-3 py-1.5 text-slate-600">{l.description}</td>
                 <td className="px-3 py-1.5 text-right">

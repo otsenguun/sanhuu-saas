@@ -1,5 +1,6 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AutoSettleInput, CreateSettlementInput, OpenItemQuery, PartnerLedger } from '@sanhuu/shared';
+import type { CurrencyCode, ExchangeRateQuery, PostFxRevaluationInput, UpsertExchangeRatesInput } from '@sanhuu/shared';
 import type {
   OrgUnitInput,
   EbarimtSettingsInput,
@@ -223,6 +224,53 @@ export function useClosePeriod() {
 export function useReopenPeriod() {
   const invalidate = useInvalidateTenant();
   return useMutation({ mutationFn: (id: string) => api.reopenPeriod(id), onSuccess: invalidate });
+}
+
+/* ---------------- Iteration 11: ханш, ханшийн тэгшитгэл ---------------- */
+
+export function useExchangeRates(q: ExchangeRateQuery = {}) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: ['tenant', cid, 'fx', 'rates', q] as const, queryFn: () => api.listExchangeRates(q), enabled });
+}
+
+/** Огноонд хамаарах ханш (тухайн өдрийн, эсвэл өмнөх хамгийн сүүлийн). Ханшгүй бол алдаа (404) — retry хийхгүй */
+export function useEffectiveRate(currency: CurrencyCode | null | undefined, date: string | undefined) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: ['tenant', cid, 'fx', 'effective', currency, date] as const,
+    queryFn: () => api.getEffectiveRate(currency!, date!),
+    enabled: enabled && !!currency && !!date && /^\d{4}-\d{2}-\d{2}$/.test(date),
+    retry: false,
+  });
+}
+
+export function useUpsertExchangeRates() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: UpsertExchangeRatesInput) => api.upsertExchangeRates(input), onSuccess: invalidate });
+}
+
+export function useDeleteExchangeRate() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (id: string) => api.deleteExchangeRate(id), onSuccess: invalidate });
+}
+
+export function useFxRevaluation(periodId: string | undefined) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: ['tenant', cid, 'fx', 'revaluation', periodId] as const,
+    queryFn: () => api.getFxRevaluation(periodId!),
+    enabled: enabled && !!periodId,
+  });
+}
+
+export function usePostFxRevaluation() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: PostFxRevaluationInput) => api.postFxRevaluation(input), onSuccess: invalidate });
+}
+
+export function useCancelFxRevaluation() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (entryId: string) => api.cancelFxRevaluation(entryId), onSuccess: invalidate });
 }
 
 /* ---------------- Журналын бичилт ---------------- */

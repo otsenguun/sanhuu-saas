@@ -30,3 +30,7 @@ export const canViewMembers = (role: CompanyRole | undefined): boolean => role =
 export const canViewAuditLog = canViewMembers;
 /** Гишүүн урих, эрх өөрчлөх, хасах */
 export const canManageMembers = (role: CompanyRole | undefined): boolean => role === 'owner';
+
+/** Ledger-д бичих (журнал, ханш, ханшийн тэгшитгэл) — backend LEDGER_WRITE_ROLES */
+export const canWriteLedger = (role: CompanyRole | undefined): boolean =>
+  role === 'owner' || role === 'chief_accountant' || role === 'accountant';
