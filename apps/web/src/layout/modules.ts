@@ -3,22 +3,24 @@ import { Banknote, Boxes, Building, ChartColumn, HandCoins, LayoutDashboard, Fil
 import type { CompanyRole } from '@sanhuu/shared';
 import { canViewAuditLog, canViewMembers } from '@/lib/permissions';
 
-type Visible = (role: CompanyRole | undefined) => boolean;
-export type Leaf = { to: string; label: string; visible?: Visible };
+export type Visible = (role: CompanyRole | undefined) => boolean;
+/** `keywords`: quick search-д олдох нэмэлт нэршил (англи, товчлол, ижил утгатай үг). Галиг автоматаар таарна. */
+export type Leaf = { to: string; label: string; visible?: Visible; keywords?: string[] };
 /** Tab: either a direct link (`to`) or a group of second-level links (`children`). */
-export type Tab = { label: string; to?: string; children?: Leaf[]; visible?: Visible };
+export type Tab = { label: string; to?: string; children?: Leaf[]; visible?: Visible; keywords?: string[] };
 export type AppModule = {
   key: string;
   label: string;
   icon: ComponentType<{ className?: string }>;
   tabs: Tab[];
+  keywords?: string[];
   /** URL for single-page modules without tabs. */
   to?: string;
 };
 export type ModuleGroup = { title?: string; modules: AppModule[] };
 
 export const MODULE_GROUPS: ModuleGroup[] = [
-  { modules: [{ key: 'dashboard', label: 'Хянах самбар', icon: LayoutDashboard, to: '/', tabs: [] }] },
+  { modules: [{ key: 'dashboard', label: 'Хянах самбар', icon: LayoutDashboard, to: '/', tabs: [], keywords: ['dashboard', 'home', 'нүүр'] }] },
   {
     title: 'Бүртгэл',
     modules: [
@@ -27,10 +29,10 @@ export const MODULE_GROUPS: ModuleGroup[] = [
         label: 'Мөнгөн хөрөнгө',
         icon: Wallet,
         tabs: [
-          { label: 'Мөнгөн баримт', to: '/treasury/documents' },
-          { label: 'Касс, харилцах', to: '/treasury/accounts' },
-          { label: 'Кассын дэвтэр', to: '/treasury/cash-book' },
-          { label: 'Гүйлгээний загвар', to: '/treasury/templates' },
+          { label: 'Мөнгөн баримт', to: '/treasury/documents', keywords: ['cash document', 'касс', 'банк', 'орлого', 'зарлага'] },
+          { label: 'Касс, харилцах', to: '/treasury/accounts', keywords: ['cash', 'bank account', 'банк', 'данс'] },
+          { label: 'Кассын дэвтэр', to: '/treasury/cash-book', keywords: ['cash book'] },
+          { label: 'Гүйлгээний загвар', to: '/treasury/templates', keywords: ['template'] },
         ],
       },
       {
@@ -43,8 +45,8 @@ export const MODULE_GROUPS: ModuleGroup[] = [
             label: 'Авлага',
             children: [
               { to: '/arap/receivables', label: 'Жагсаалт' },
-              { to: '/sales/invoices', label: 'Борлуулалтын нэхэмжлэх' },
-              { to: '/ebarimt/receipts', label: 'e-barimt баримт' },
+              { to: '/sales/invoices', label: 'Борлуулалтын нэхэмжлэх', keywords: ['sales invoice', 'нэхэмжлэл'] },
+              { to: '/ebarimt/receipts', label: 'e-barimt баримт', keywords: ['ebarimt', 'и-баримт', 'ибаримт', 'receipt', 'НӨАТ'] },
               { to: '/reports/receivables-aging', label: 'Насжилт' },
             ],
           },
@@ -52,15 +54,15 @@ export const MODULE_GROUPS: ModuleGroup[] = [
             label: 'Өглөг',
             children: [
               { to: '/arap/payables', label: 'Жагсаалт' },
-              { to: '/purchases/invoices', label: 'Худалдан авалтын нэхэмжлэх' },
+              { to: '/purchases/invoices', label: 'Худалдан авалтын нэхэмжлэх', keywords: ['purchase invoice', 'bill', 'нийлүүлэгч'] },
               { to: '/reports/payables-aging', label: 'Насжилт' },
             ],
           },
-          { label: 'Товчоо', to: '/reports/partner-balances' },
-          { label: 'Тооцоо нийлсэн акт', to: '/reports/statement' },
+          { label: 'Товчоо', to: '/reports/partner-balances', keywords: ['харилцагчийн товчоо', 'partner balance'] },
+          { label: 'Тооцоо нийлсэн акт', to: '/reports/statement', keywords: ['statement of account', 'акт'] },
         ],
       },
-      { key: 'partners', label: 'Харилцагч', icon: Users, to: '/partners', tabs: [] },
+      { key: 'partners', label: 'Харилцагч', icon: Users, to: '/partners', tabs: [], keywords: ['partner', 'customer', 'supplier', 'харилцагч', 'нийлүүлэгч', 'худалдан авагч'] },
       {
         key: 'inventory',
         label: 'Бараа материал',
@@ -71,7 +73,7 @@ export const MODULE_GROUPS: ModuleGroup[] = [
           { label: 'Агуулах', to: '/inventory/warehouses' },
           { label: 'Үлдэгдэл', to: '/inventory/reports/balance' },
           { label: 'Товчоо', to: '/inventory/reports/summary' },
-          { label: 'Барааны карт', to: '/inventory/reports/item-card' },
+          { label: 'Барааны карт', to: '/inventory/reports/item-card', keywords: ['item card', 'stock card'] },
         ],
       },
       {
@@ -79,8 +81,8 @@ export const MODULE_GROUPS: ModuleGroup[] = [
         label: 'Үндсэн хөрөнгө',
         icon: Building,
         tabs: [
-          { label: 'Хөрөнгө', to: '/fixed-assets/assets' },
-          { label: 'Элэгдэл', to: '/fixed-assets/depreciation' },
+          { label: 'Хөрөнгө', to: '/fixed-assets/assets', keywords: ['fixed asset', 'үндсэн хөрөнгө'] },
+          { label: 'Элэгдэл', to: '/fixed-assets/depreciation', keywords: ['depreciation'] },
           { label: 'Хөрөнгийн бүртгэл', to: '/fixed-assets/reports/register' },
           { label: 'Элэгдлийн тайлан', to: '/fixed-assets/reports/depreciation' },
         ],
@@ -90,8 +92,8 @@ export const MODULE_GROUPS: ModuleGroup[] = [
         label: 'Цалин',
         icon: Banknote,
         tabs: [
-          { label: 'Цалингийн тооцоо', to: '/payroll/runs' },
-          { label: 'Ажилтан', to: '/payroll/employees' },
+          { label: 'Цалингийн тооцоо', to: '/payroll/runs', keywords: ['payroll', 'salary', 'НДШ', 'ХХОАТ'] },
+          { label: 'Ажилтан', to: '/payroll/employees', keywords: ['employee', 'staff'] },
           { label: 'Жилийн тайлан', to: '/payroll/reports/annual' },
         ],
       },
@@ -100,9 +102,9 @@ export const MODULE_GROUPS: ModuleGroup[] = [
         label: 'Ерөнхий журнал',
         icon: FileText,
         tabs: [
-          { label: 'Журналын бичилт', to: '/journal' },
-          { label: 'Дансны төлөвлөгөө', to: '/accounts' },
-          { label: 'Тайлант үе', to: '/periods' },
+          { label: 'Журналын бичилт', to: '/journal', keywords: ['journal entry', 'гүйлгээ', 'бичилт'] },
+          { label: 'Дансны төлөвлөгөө', to: '/accounts', keywords: ['chart of accounts', 'данс'] },
+          { label: 'Тайлант үе', to: '/periods', keywords: ['period', 'хаалт', 'тайлант жил'] },
         ],
       },
     ],
@@ -115,11 +117,11 @@ export const MODULE_GROUPS: ModuleGroup[] = [
         label: 'Тайлан',
         icon: ChartColumn,
         tabs: [
-          { label: 'Гүйлгээ баланс', to: '/reports/trial-balance' },
-          { label: 'Ерөнхий дэвтэр', to: '/reports/general-ledger' },
-          { label: 'НӨАТ-ын бүртгэл', to: '/reports/vat-register' },
-          { label: 'Санхүүгийн байдал', to: '/reports/financial-position' },
-          { label: 'Орлогын дэлгэрэнгүй', to: '/reports/income-statement' },
+          { label: 'Гүйлгээ баланс', to: '/reports/trial-balance', keywords: ['trial balance'] },
+          { label: 'Ерөнхий дэвтэр', to: '/reports/general-ledger', keywords: ['general ledger', 'дансны дэлгэрэнгүй'] },
+          { label: 'НӨАТ-ын бүртгэл', to: '/reports/vat-register', keywords: ['vat', 'tax'] },
+          { label: 'Санхүүгийн байдал', to: '/reports/financial-position', keywords: ['balance sheet', 'СБТ', 'баланс'] },
+          { label: 'Орлогын дэлгэрэнгүй', to: '/reports/income-statement', keywords: ['income statement', 'profit loss', 'ОДТ', 'ашиг'] },
           { label: 'Тайлангийн мөр', to: '/reports/statement-mapping' },
         ],
       },
@@ -133,15 +135,15 @@ export const MODULE_GROUPS: ModuleGroup[] = [
         label: 'Тохиргоо',
         icon: Settings2,
         tabs: [
-          { label: 'Эхний үлдэгдэл', to: '/settings/opening-balances' },
+          { label: 'Эхний үлдэгдэл', to: '/settings/opening-balances', keywords: ['opening balance'] },
           { label: 'Борлуулалт', to: '/settings/invoicing' },
           { label: 'e-barimt', to: '/settings/ebarimt' },
           { label: 'Бараа материал', to: '/settings/inventory' },
           { label: 'Үндсэн хөрөнгө', to: '/settings/fixed-assets' },
           { label: 'Цалин', to: '/settings/payroll' },
-          { label: 'Захиалга', to: '/settings/billing' },
-          { label: 'Гишүүд', to: '/settings/members', visible: canViewMembers },
-          { label: 'Үйлдлийн түүх', to: '/audit-log', visible: canViewAuditLog },
+          { label: 'Захиалга', to: '/settings/billing', keywords: ['billing', 'subscription', 'төлбөр', 'qpay'] },
+          { label: 'Гишүүд', to: '/settings/members', visible: canViewMembers, keywords: ['members', 'users', 'урих', 'эрх', 'хэрэглэгч'] },
+          { label: 'Үйлдлийн түүх', to: '/audit-log', visible: canViewAuditLog, keywords: ['audit log', 'history', 'лог'] },
         ],
       },
     ],

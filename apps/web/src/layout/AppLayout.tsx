@@ -9,6 +9,7 @@ import { cn } from '@/lib/cn';
 import { Badge } from '@/components/ui';
 import { SubscriptionBadge, SubscriptionNotice } from '@/components/subscription';
 import { Logo } from './Logo';
+import { QuickSearch } from './CommandPalette';
 import { matchNav, moduleHref, visibleGroups, visibleTabs } from './modules';
 
 function Sidebar() {
@@ -235,10 +236,13 @@ export function AppLayout() {
       <div className="relative flex min-w-0 flex-1 flex-col print:block">
         {navigating && <div className="absolute inset-x-0 top-0 z-50 h-0.5 animate-pulse bg-blue-600 print:hidden" aria-hidden />}
         <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-5 print:hidden">
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-3">
             <CompanySwitcher />
             {company?.isVatPayer && <Badge tone="blue">НӨАТ төлөгч</Badge>}
             <SubscriptionBadge />
+          </div>
+          <div className="flex min-w-0 flex-1 justify-center">
+            <QuickSearch />
           </div>
           <UserMenu />
         </header>
