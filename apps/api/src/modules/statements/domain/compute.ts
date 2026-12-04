@@ -27,6 +27,9 @@ export type AccountColumnSums = Map<string, ColumnSums[]>;
 
 type Amounts = Decimal[];
 
+/** Томьёогоор бодох мөрийн хамгийн бага тодорхойлолт (СБТ/ОДТ-ийн LineDef, МГТ-ийн мөр) */
+export type RowDef = Pick<LineDef, 'code' | 'ref' | 'name' | 'kind' | 'level' | 'formula'>;
+
 const zeros = (): Amounts => Array.from({ length: COLUMN_COUNT }, () => ZERO);
 const add = (a: Amounts, b: Amounts): Amounts => a.map((v, i) => v.plus(b[i]));
 const neg = (a: Amounts): Amounts => a.map((v) => v.neg());
@@ -48,7 +51,7 @@ const natureSigned = (line: LineDef, net: Amounts): Amounts => (line.nature === 
  * утгаар), header — дүнгүй.
  */
 export function computeRows(
-  lines: LineDef[],
+  lines: RowDef[],
   detail: ReadonlyMap<string, Amounts>,
 ): { rows: StatementRow[]; values: Map<string, Amounts> } {
   const values = new Map<string, Amounts>();

@@ -616,6 +616,27 @@ export function useIncomeStatement(range: DateRange | null) {
   });
 }
 
+/** Iteration 12: МГТ */
+export function useCashFlow(range: DateRange | null) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: ['tenant', cid, 'statements', 'cash-flow', range] as const,
+    queryFn: () => api.getCashFlow(range!),
+    enabled: enabled && !!range,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useEquityChanges(range: DateRange | null) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: ['tenant', cid, 'statements', 'equity-changes', range] as const,
+    queryFn: () => api.getEquityChanges(range!),
+    enabled: enabled && !!range,
+    placeholderData: keepPreviousData,
+  });
+}
+
 export function useAccountMapping() {
   const { cid, enabled } = useTenant();
   return useQuery({ queryKey: qk.accountMapping(cid), queryFn: () => api.getAccountMapping(), enabled });

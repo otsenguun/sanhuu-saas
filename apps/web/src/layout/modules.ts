@@ -133,6 +133,8 @@ export const MODULE_GROUPS: ModuleGroup[] = [
           { label: 'НӨАТ-ын бүртгэл', to: '/reports/vat-register', keywords: ['vat', 'tax'] },
           { label: 'Санхүүгийн байдал', to: '/reports/financial-position', keywords: ['balance sheet', 'СБТ', 'баланс'] },
           { label: 'Орлогын дэлгэрэнгүй', to: '/reports/income-statement', keywords: ['income statement', 'profit loss', 'ОДТ', 'ашиг'] },
+          { label: 'Мөнгөн гүйлгээ', to: '/reports/cash-flow', keywords: ['cash flow', 'МГТ', 'мөнгөн гүйлгээний тайлан'] },
+          { label: 'Өмчийн өөрчлөлт', to: '/reports/equity-changes', keywords: ['changes in equity', 'ӨӨТ', 'өмч'] },
           { label: 'Тайлангийн мөр', to: '/reports/statement-mapping' },
         ],
       },

@@ -4699,6 +4699,8 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         });
       }),
 
+    getCashFlow: () => run(() => fail(400, 'Мөнгөн гүйлгээний тайлан туршилтын горимд дэмжигдээгүй')),
+    getEquityChanges: () => run(() => fail(400, 'Өмчийн өөрчлөлтийн тайлан туршилтын горимд дэмжигдээгүй')),
     getIncomeStatement: (q) =>
       run(() => {
         const { company } = tenant();

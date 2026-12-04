@@ -139,6 +139,14 @@ export const router = createBrowserRouter([
                     lazy: () => import('@/pages/statements/FinancialPositionPage').then((m) => ({ Component: m.FinancialPositionPage })),
                   },
                   {
+                    path: '/reports/equity-changes',
+                    lazy: () => import('@/pages/statements/EquityChangesPage').then((m) => ({ Component: m.EquityChangesPage })),
+                  },
+                  {
+                    path: '/reports/cash-flow',
+                    lazy: () => import('@/pages/statements/CashFlowPage').then((m) => ({ Component: m.CashFlowPage })),
+                  },
+                  {
                     path: '/reports/income-statement',
                     lazy: () => import('@/pages/statements/IncomeStatementPage').then((m) => ({ Component: m.IncomeStatementPage })),
                   },

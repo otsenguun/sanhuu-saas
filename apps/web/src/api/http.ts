@@ -235,6 +235,8 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
     // Statements
     getFinancialPosition: (q) => request('GET', '/statements/financial-position', { ...tenant, query: q }),
     getIncomeStatement: (q) => request('GET', '/statements/income', { ...tenant, query: q }),
+    getCashFlow: (q) => request('GET', '/statements/cash-flow', { ...tenant, query: q }),
+    getEquityChanges: (q) => request('GET', '/statements/equity-changes', { ...tenant, query: q }),
     getAccountMapping: () => request('GET', '/statements/account-mapping', tenant),
     updateAccountMapping: (accountId, input) =>
       request('PUT', `/statements/account-mapping/${enc(accountId)}`, { ...tenant, body: input }),

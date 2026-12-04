@@ -259,3 +259,45 @@ export function openingBalanceTotals(lines: { debit?: string; credit?: string }[
   }
   return { totalDebit: d.toFixed(2), totalCredit: c.toFixed(2), difference: d.minus(c).toFixed(2) };
 }
+
+/**
+ * Iteration 12: Мөнгөн гүйлгээний тайлан (шууд арга). Мөр нь СБТ/ОДТ-тай ижил StatementRow; зарлагын мөрүүд эерэг.
+ * balanced — эхний үлдэгдэл + цэвэр гүйлгээ = бодит эцсийн үлдэгдэл.
+ */
+export const CASH_FLOW_TITLE = 'Мөнгөн гүйлгээний тайлан';
+export const CashFlowReport = z.object({
+  from: isoDate,
+  to: isoDate,
+  comparativeFrom: isoDate,
+  comparativeTo: isoDate,
+  rows: z.array(StatementRow),
+  netChange: MoneyPair,
+  openingCash: MoneyPair,
+  closingCash: MoneyPair,
+  balanced: z.boolean(),
+  difference: MoneyPair,
+});
+export type CashFlowReport = z.infer<typeof CashFlowReport>;
+
+/**
+ * Iteration 12: Өмчийн өөрчлөлтийн тайлан (ӨӨТ). Багана = СБТ-ийн өмчийн мөрүүд (+ нийт); мөр = эхний үлдэгдэл,
+ * тайлант үеийн цэвэр ашиг, бусад өөрчлөлт, эцсийн үлдэгдэл. Хасах утгатай (халаасны хувьцаа г.м.) баганыг сөрөгөөр.
+ */
+export const EQUITY_CHANGES_TITLE = 'Өмчийн өөрчлөлтийн тайлан';
+export const EquityChangesRowKey = z.enum(['opening', 'profit', 'other', 'closing']);
+export type EquityChangesRowKey = z.infer<typeof EquityChangesRowKey>;
+export const EquityChangesReport = z.object({
+  from: isoDate,
+  to: isoDate,
+  columns: z.array(z.object({ code: z.string(), name: z.string() })),
+  rows: z.array(
+    z.object({
+      key: EquityChangesRowKey,
+      label: z.string(),
+      /** columns-ийн дарааллаар */
+      amounts: z.array(moneyString),
+      total: moneyString,
+    }),
+  ),
+});
+export type EquityChangesReport = z.infer<typeof EquityChangesReport>;

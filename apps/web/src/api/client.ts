@@ -1,5 +1,7 @@
 import type {
   ArapSummary,
+  CashFlowReport,
+  EquityChangesReport,
   PeriodCloseChecklist,
   YearEndCloseInput,
   YearEndClosePreview,
@@ -342,6 +344,9 @@ export interface ApiClient {
   // Statements (СБТ, ОДТ, мөрийн холбоос, эхний үлдэгдэл)
   getFinancialPosition(query: FinancialPositionQuery): Promise<FinancialPositionReport>;
   getIncomeStatement(query: IncomeStatementQuery): Promise<IncomeStatementReport>;
+  /** Iteration 12: МГТ (шууд арга) */
+  getCashFlow(query: IncomeStatementQuery): Promise<CashFlowReport>;
+  getEquityChanges(query: IncomeStatementQuery): Promise<EquityChangesReport>;
   getAccountMapping(): Promise<AccountMappingReport>;
   /** owner, chief_accountant */
   updateAccountMapping(accountId: string, input: UpdateAccountMappingInput): Promise<AccountMappingRow>;

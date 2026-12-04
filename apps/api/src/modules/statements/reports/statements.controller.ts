@@ -2,6 +2,8 @@ import { Body, Controller, Get, Param, ParseUUIDPipe, Put, Query } from '@nestjs
 import {
   type AccountMappingReport,
   type AccountMappingRow,
+  type CashFlowReport,
+  type EquityChangesReport,
   FinancialPositionQuery,
   type FinancialPositionReport,
   IncomeStatementQuery,
@@ -35,6 +37,26 @@ export class StatementsController {
     @Query(new ZodPipe(IncomeStatementQuery)) q: IncomeStatementQuery,
   ): Promise<IncomeStatementReport> {
     return this.statements.income(company.id, q.from, q.to);
+  }
+
+  /** Iteration 12: МГТ (шууд арга): [from, to] + ижил урттай өмнөх хугацаа */
+  @Get('cash-flow')
+  @TenantScoped()
+  cashFlow(
+    @CurrentCompany() company: CompanyContext,
+    @Query(new ZodPipe(IncomeStatementQuery)) q: IncomeStatementQuery,
+  ): Promise<CashFlowReport> {
+    return this.statements.cashFlow(company.id, q.from, q.to);
+  }
+
+  /** Iteration 12: ӨӨТ: [from, to] */
+  @Get('equity-changes')
+  @TenantScoped()
+  equityChanges(
+    @CurrentCompany() company: CompanyContext,
+    @Query(new ZodPipe(IncomeStatementQuery)) q: IncomeStatementQuery,
+  ): Promise<EquityChangesReport> {
+    return this.statements.equityChanges(company.id, q.from, q.to);
   }
 
   @Get('account-mapping')

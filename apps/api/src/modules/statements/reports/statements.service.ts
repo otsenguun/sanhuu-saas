@@ -3,14 +3,18 @@ import {
   type AccountMappingReport,
   type AccountMappingRow,
   AccountTypeLabel,
+  type CashFlowReport,
+  type EquityChangesReport,
   type FinancialPositionReport,
   type IncomeStatementReport,
   StatementSectionLabel,
 } from '@sanhuu/shared';
+import Decimal from 'decimal.js';
 import { and, asc, eq, inArray, or, type SQL, sql } from 'drizzle-orm';
 import { DbService, type Tx } from '../../../db/db.service';
 import { accounts, companies, journalEntries, journalLines } from '../../../db/schema';
 import { assertDate, assertDateRange, BOOKED_STATUSES, OPENING_SOURCE } from '../../ledger/ledger.common';
+import { buildCashFlow, CASH_STATEMENT_LINE, type CounterFlow } from '../domain/cash-flow';
 import { type AccountColumnSums, buildFinancialPosition, buildIncomeStatement } from '../domain/compute';
 import { addDays, previousFiscalYearEnd, previousPeriod } from '../domain/dates';
 import { getStatementDefinition, sectionAccepts } from '../domain/definition';
@@ -60,6 +64,114 @@ export class StatementsService {
       const sums = await this.columnSums(tx, companyId, withinNoClosing(from, to), withinNoClosing(prev.from, prev.to));
       const r = buildIncomeStatement(getStatementDefinition(), rows, mapping, sums);
       return { from, to, comparativeFrom: prev.from, comparativeTo: prev.to, ...r };
+    });
+  }
+
+  /**
+   * Iteration 12: МГТ (шууд арга). Мөнгөн (BS_CASH) дансанд хүрсэн бичилтийн мөнгөн бус мөрүүдийг харьцсан дансны
+   * мөрөөр ангилна; эхний үлдэгдлийн бичилт → эхний үлдэгдэл, жилийн хаалт мөнгөнд хүрэхгүй.
+   */
+  cashFlow(companyId: string, from: string, to: string): Promise<CashFlowReport> {
+    assertDateRange(from, to);
+    const prev = previousPeriod(from, to);
+    const cols = [
+      { from, to },
+      { from: prev.from, to: prev.to },
+    ];
+    return this.dbs.withTenant(companyId, async (tx) => {
+      const { rows, mapping } = await this.loadAccounts(tx, companyId);
+      const cashIds = rows.filter((a) => mapping.get(a.id)?.lineCode === CASH_STATEMENT_LINE).map((a) => a.id);
+      const lineOf = (id: string) => mapping.get(id)?.lineCode;
+      const meta = { from, to, comparativeFrom: prev.from, comparativeTo: prev.to };
+      if (!cashIds.length) return { ...meta, ...buildCashFlow([], lineOf, [0, 0], [0, 0]) };
+
+      const cashIn = sql.join(
+        cashIds.map((id) => sql`${id}::uuid`),
+        sql`, `,
+      );
+      const booked = inArray(journalEntries.status, [...BOOKED_STATUSES]);
+      const flowRows = await tx
+        .select({
+          source: journalEntries.source,
+          accountId: journalLines.accountId,
+          c0: sql<string>`coalesce(sum(${journalLines.debit} - ${journalLines.credit}) filter (where ${within(cols[0].from, cols[0].to)}), 0)`,
+          c1: sql<string>`coalesce(sum(${journalLines.debit} - ${journalLines.credit}) filter (where ${within(cols[1].from, cols[1].to)}), 0)`,
+        })
+        .from(journalLines)
+        .innerJoin(journalEntries, and(eq(journalEntries.id, journalLines.entryId), eq(journalEntries.companyId, companyId)))
+        .where(
+          and(
+            eq(journalLines.companyId, companyId),
+            booked,
+            sql`${journalLines.accountId} not in (${cashIn})`,
+            sql`${journalEntries.source} not in ('opening', 'closing')`,
+            sql`exists (select 1 from ledger.journal_lines x where x.company_id = ${journalLines.companyId} and x.entry_id = ${journalLines.entryId} and x.account_id in (${cashIn}))`,
+          ),
+        )
+        .groupBy(journalEntries.source, journalLines.accountId);
+      const flows: CounterFlow[] = flowRows.flatMap((r) => [
+        { column: 0, source: r.source, accountId: r.accountId, net: r.c0 },
+        { column: 1, source: r.source, accountId: r.accountId, net: r.c1 },
+      ]);
+
+      const net = sql`${journalLines.debit} - ${journalLines.credit}`;
+      const [b] = await tx
+        .select({
+          open0: sql<string>`coalesce(sum(${net}) filter (where ${asOfEnd(addDays(cols[0].from, -1))}), 0)`,
+          adj0: sql<string>`coalesce(sum(${net}) filter (where ${journalEntries.source} = ${OPENING_SOURCE} and ${within(cols[0].from, cols[0].to)}), 0)`,
+          close0: sql<string>`coalesce(sum(${net}) filter (where ${asOfEnd(cols[0].to)}), 0)`,
+          open1: sql<string>`coalesce(sum(${net}) filter (where ${asOfEnd(addDays(cols[1].from, -1))}), 0)`,
+          adj1: sql<string>`coalesce(sum(${net}) filter (where ${journalEntries.source} = ${OPENING_SOURCE} and ${within(cols[1].from, cols[1].to)}), 0)`,
+          close1: sql<string>`coalesce(sum(${net}) filter (where ${asOfEnd(cols[1].to)}), 0)`,
+        })
+        .from(journalLines)
+        .innerJoin(journalEntries, and(eq(journalEntries.id, journalLines.entryId), eq(journalEntries.companyId, companyId)))
+        .where(and(eq(journalLines.companyId, companyId), booked, sql`${journalLines.accountId} in (${cashIn})`));
+      const opening = [new Decimal(b.open0).plus(b.adj0), new Decimal(b.open1).plus(b.adj1)];
+      return { ...meta, ...buildCashFlow(flows, lineOf, opening, [b.close0, b.close1]) };
+    });
+  }
+
+  /**
+   * Iteration 12: ӨӨТ. СБТ-ийн өмчийн мөрүүдийг (хуримтлагдсан ашигт хаагдаагүй ашгийг оруулан) from−1 ба to-гийн
+   * эцэст бодож, цэвэр ашгийг ОДТ-оор (хаалтгүй) тусад нь, үлдсэнийг «бусад өөрчлөлт»-өөр харуулна.
+   */
+  equityChanges(companyId: string, from: string, to: string): Promise<EquityChangesReport> {
+    assertDateRange(from, to);
+    return this.dbs.withTenant(companyId, async (tx) => {
+      const def = getStatementDefinition();
+      const { rows, mapping } = await this.loadAccounts(tx, companyId);
+      // багана 0 = эцсийн (to), 1 = эхний (from−1)
+      const bs = buildFinancialPosition(def, rows, mapping, await this.columnSums(tx, companyId, asOfEnd(to), asOfEnd(addDays(from, -1))));
+      const is = buildIncomeStatement(def, rows, mapping, await this.columnSums(tx, companyId, withinNoClosing(from, to), sql`false`));
+      const lines = def.financialPosition.lines.filter((l) => l.kind === 'line' && l.section === 'equity');
+      const byCode = new Map(bs.rows.map((r) => [r.code, r]));
+      // хасагдах (Дт шинжтэй) өмчийн мөрийг сөрөг болгож нийлбэрт шууд нэмэгдэхүйц болгоно
+      const signed = (code: string, v: string | null) => {
+        const d = new Decimal(v ?? 0);
+        return lines.find((l) => l.code === code)?.nature === 'debit' ? d.neg() : d;
+      };
+      const closing = lines.map((l) => signed(l.code, byCode.get(l.code)?.current ?? null));
+      const opening = lines.map((l) => signed(l.code, byCode.get(l.code)?.comparative ?? null));
+      const profit = lines.map((l) => (l.code === def.financialPosition.retainedEarningsLine ? new Decimal(is.netProfit.current) : new Decimal(0)));
+      const other = closing.map((c, i) => c.minus(opening[i]).minus(profit[i]));
+      const row = (key: EquityChangesReport['rows'][number]['key'], label: string, v: Decimal[]) => ({
+        key,
+        label,
+        amounts: v.map((x) => x.toFixed(2)),
+        total: v.reduce((a, x) => a.plus(x), new Decimal(0)).toFixed(2),
+      });
+      return {
+        from,
+        to,
+        columns: lines.map((l) => ({ code: l.code, name: l.name })),
+        rows: [
+          row('opening', 'Эхний үлдэгдэл', opening),
+          row('profit', 'Тайлант үеийн цэвэр ашиг (алдагдал)', profit),
+          row('other', 'Өмчид гарсан бусад өөрчлөлт (оруулсан капитал, ногдол ашиг г.м.)', other),
+          row('closing', 'Эцсийн үлдэгдэл', closing),
+        ],
+      };
     });
   }
 
