@@ -65,16 +65,22 @@ export class AssetsService {
   async create(companyId: string, userId: string, input: AssetInput): Promise<Asset> {
     try {
       return await this.dbs.withTenant(companyId, async (tx) => {
-        await this.assertCategory(tx, companyId, input.categoryId);
-        const [row] = await tx
-          .insert(assets)
-          .values({ companyId, createdBy: userId, ...input })
-          .returning();
+        const row = await this.insertInTx(tx, companyId, userId, input);
         return (await this.toDtos(tx, companyId, [row]))[0];
       });
     } catch (e) {
       this.rethrow(e);
     }
+  }
+
+  /** `create`-ийн логик (ангилал шалгах + draft оруулах) — дуудагчийн transaction дотор (data-import). */
+  async insertInTx(tx: Tx, companyId: string, userId: string, input: AssetInput): Promise<AssetRow> {
+    await this.assertCategory(tx, companyId, input.categoryId);
+    const [row] = await tx
+      .insert(assets)
+      .values({ companyId, createdBy: userId, ...input })
+      .returning();
+    return row;
   }
 
   async update(companyId: string, id: string, input: AssetInput): Promise<Asset> {

@@ -28,8 +28,10 @@ function buildUrl(base: string, path: string, query?: Query): string {
 async function toApiError(res: Response): Promise<ApiRequestError> {
   let message: string | string[] = defaultMessageForStatus(res.status);
   let code: string | undefined;
+  let body: unknown;
   try {
     const data: unknown = await res.json();
+    body = data;
     if (data && typeof data === 'object' && 'error' in data && typeof (data as { error: unknown }).error === 'string') {
       code = (data as { error: string }).error;
     }
@@ -44,7 +46,9 @@ async function toApiError(res: Response): Promise<ApiRequestError> {
   } catch {
     /* JSON биш хариу */
   }
-  return createApiError(res.status, message, code);
+  const err = createApiError(res.status, message, code);
+  err.body = body;
+  return err;
 }
 
 export function createHttpApi(baseUrl = '/api'): ApiClient {
@@ -218,6 +222,7 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
     // Treasury: bank statements
     getImportProfile: (id) => request('GET', `/treasury/accounts/${enc(id)}/import-profile`, tenant),
     saveImportProfile: (id, p) => request('PUT', `/treasury/accounts/${enc(id)}/import-profile`, { ...tenant, body: p }),
+    importData: (kind, body, dryRun) => request('POST', `/import/${enc(kind)}`, { ...tenant, body, query: { dryRun: String(dryRun) } }),
     importBankStatement: (input) => request('POST', '/treasury/bank-statements/import', { ...tenant, body: input }),
     listBankStatementImports: (id) => request('GET', '/treasury/bank-statements/imports', { ...tenant, query: { cashBankAccountId: id } }),
     listBankStatementLines: (q) => request('GET', '/treasury/bank-statements/lines', { ...tenant, query: q }),

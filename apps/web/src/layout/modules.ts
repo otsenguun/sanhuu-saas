@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
 import { Banknote, Boxes, Building, ChartColumn, HandCoins, LayoutDashboard, FileText, Settings2, Users, Wallet } from 'lucide-react';
 import type { CompanyRole } from '@sanhuu/shared';
-import { canViewAuditLog, canViewMembers } from '@/lib/permissions';
+import { canViewAuditLog, canViewImport, canViewMembers } from '@/lib/permissions';
 
 export type Visible = (role: CompanyRole | undefined) => boolean;
 /** `keywords`: quick search-д олдох нэмэлт нэршил (англи, товчлол, ижил утгатай үг). Галиг автоматаар таарна. */
@@ -152,6 +152,7 @@ export const MODULE_GROUPS: ModuleGroup[] = [
         icon: Settings2,
         tabs: [
           { label: 'Эхний үлдэгдэл', to: '/settings/opening-balances', keywords: ['opening balance'] },
+          { label: 'Өгөгдөл импорт', to: '/settings/import', visible: canViewImport, keywords: ['import', 'excel', 'импорт', 'эксель', 'оруулах', 'загвар'] },
           { label: 'Борлуулалт', to: '/settings/invoicing' },
           { label: 'e-barimt', to: '/settings/ebarimt' },
           { label: 'Бараа материал', to: '/settings/inventory' },

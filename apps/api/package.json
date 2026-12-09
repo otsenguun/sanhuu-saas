@@ -17,7 +17,7 @@
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "test:e2e": "npm run test:e2e:platform && npm run test:e2e:ledger && npm run test:e2e:partners && npm run test:e2e:treasury && npm run test:e2e:billing && npm run test:e2e:statements && npm run test:e2e:invoicing && npm run test:e2e:ebarimt && npm run test:e2e:members && npm run test:e2e:inventory && npm run test:e2e:fixed-assets && npm run test:e2e:payroll && npm run test:e2e:arap && npm run test:e2e:dashboard && npm run test:e2e:admin",
+    "test:e2e": "npm run test:e2e:platform && npm run test:e2e:ledger && npm run test:e2e:partners && npm run test:e2e:treasury && npm run test:e2e:billing && npm run test:e2e:statements && npm run test:e2e:invoicing && npm run test:e2e:ebarimt && npm run test:e2e:members && npm run test:e2e:inventory && npm run test:e2e:fixed-assets && npm run test:e2e:payroll && npm run test:e2e:arap && npm run test:e2e:dashboard && npm run test:e2e:admin && npm run test:e2e:data-import",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "db:push": "drizzle-kit push",
     "db:generate": "drizzle-kit generate",
@@ -41,7 +41,8 @@
     "test:e2e:fixed-assets": "jest --config ./test/fixed-assets/jest-e2e.json --runInBand",
     "test:e2e:payroll": "jest --config ./test/payroll/jest-e2e.json --runInBand",
     "test:e2e:arap": "jest --config ./test/arap/jest-e2e.json --runInBand",
-    "test:e2e:dashboard": "jest --config ./test/dashboard/jest-e2e.json --runInBand"
+    "test:e2e:dashboard": "jest --config ./test/dashboard/jest-e2e.json --runInBand",
+    "test:e2e:data-import": "jest --config ./test/data-import/jest-e2e.json --runInBand"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",

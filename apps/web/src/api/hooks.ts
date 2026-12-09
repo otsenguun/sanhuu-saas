@@ -1,6 +1,8 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AdminChangePlanInput, AdminCompanyDetail, AdminCompanyQuery, AdminExtendInput, AdminManualPaymentInput, AdminUserQuery } from '@sanhuu/shared';
 import type { BankRuleInput, BankStatementImportInput, BankStatementImportProfile, PostBankStatementLineInput } from '@sanhuu/shared';
+import type { DataImportKind } from '@sanhuu/shared';
+import { importResultFromError } from '@/lib/data-import';
 import type { AutoSettleInput, Item, CreateSettlementInput, OpenItemQuery, PartnerLedger } from '@sanhuu/shared';
 import type { CurrencyCode, ExchangeRateQuery, PostFxRevaluationInput, UpsertExchangeRatesInput, YearEndCloseInput } from '@sanhuu/shared';
 import type {
@@ -493,6 +495,25 @@ export function useImportBankStatement() {
       return api.importBankStatement(input);
     },
     onSuccess: invalidate,
+  });
+}
+
+/** Excel импорт. 400 + DataImportResult body-г алдаа биш, үр дүн (errors-той) болгон буцаана */
+export function useImportData() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: async ({ kind, rows, date, dryRun }: { kind: DataImportKind; rows: unknown[]; date?: string; dryRun: boolean }) => {
+      try {
+        return await api.importData(kind, date ? { date, rows } : { rows }, dryRun);
+      } catch (e) {
+        const r = importResultFromError(e);
+        if (r) return r;
+        throw e;
+      }
+    },
+    onSuccess: (r) => {
+      if (!r.dryRun && r.created > 0) invalidate();
+    },
   });
 }
 

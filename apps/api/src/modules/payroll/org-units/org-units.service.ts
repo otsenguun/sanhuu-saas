@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { OrgUnit, OrgUnitInput, OrgUnitKind } from '@sanhuu/shared';
 import { and, asc, eq } from 'drizzle-orm';
-import { DbService } from '../../../db/db.service';
+import { DbService, type Tx } from '../../../db/db.service';
 import { orgUnits } from '../../../db/schema';
 import { PG_UNIQUE_VIOLATION, pgErrorCode } from '../../ledger/ledger.common';
 
@@ -34,6 +34,22 @@ export class OrgUnitsService {
       if (pgErrorCode(e) === PG_UNIQUE_VIOLATION) throw new ConflictException(DUP);
       throw e;
     }
+  }
+
+  /**
+   * Нэрээр (том/жижиг үсэг ялгахгүй) хайж, байхгүй бол үүсгэнэ — дуудагчийн transaction дотор (data-import).
+   * Идэвхгүй нэгж олдвол null буцаана (дуудагч алдаа гаргана).
+   */
+  async findOrCreateInTx(tx: Tx, companyId: string, kind: OrgUnitKind, name: string): Promise<string | null> {
+    const wanted = name.trim().toLowerCase();
+    const rows = await tx
+      .select()
+      .from(orgUnits)
+      .where(and(eq(orgUnits.companyId, companyId), eq(orgUnits.kind, kind)));
+    const hit = rows.find((r) => r.name.trim().toLowerCase() === wanted);
+    if (hit) return hit.isActive ? hit.id : null;
+    const [row] = await tx.insert(orgUnits).values({ companyId, kind, name: name.trim() }).returning();
+    return row.id;
   }
 
   async update(companyId: string, id: string, input: OrgUnitInput): Promise<OrgUnit> {

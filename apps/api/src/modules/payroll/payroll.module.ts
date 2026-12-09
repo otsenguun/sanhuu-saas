@@ -35,5 +35,6 @@ import { PayrollSettingsService } from './settings/payroll-settings.service';
     // --- агент B ---
     PayrollRunsService,
   ],
+  exports: [EmployeesService, OrgUnitsService, InsuredTypesService],
 })
 export class PayrollModule {}

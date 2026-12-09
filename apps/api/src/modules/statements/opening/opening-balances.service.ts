@@ -34,76 +34,79 @@ export class OpeningBalancesService {
   }
 
   replace(companyId: string, userId: string, input: OpeningBalancesInput): Promise<OpeningBalances> {
+    return this.dbs.withTenant(companyId, (tx) => this.replaceInTx(tx, companyId, userId, input));
+  }
+
+  /** `replace`-ийн логик — дуудагчийн transaction дотор (data-import). `tx` нь `withTenant(companyId, ...)`-аас. */
+  async replaceInTx(tx: Tx, companyId: string, userId: string, input: OpeningBalancesInput): Promise<OpeningBalances> {
     if (input.date) assertDate(input.date, 'Эхний үлдэгдлийн огноо');
     const opening = normalizeOpeningLines(input.lines);
     if (!opening.difference.isZero()) throw new BadRequestException(openingImbalanceMessage(opening));
 
-    return this.dbs.withTenant(companyId, async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`statements.opening:${companyId}`}))`);
-      const current = await this.findActive(tx, companyId, true);
-      const date = input.date ?? current?.date ?? (await this.firstOpenPeriod(tx, companyId))?.startDate;
-      if (!date) {
-        throw new BadRequestException('Нээлттэй тайлант үе байхгүй тул эхний үлдэгдлийн огноог тодорхойлох боломжгүй');
-      }
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`statements.opening:${companyId}`}))`);
+    const current = await this.findActive(tx, companyId, true);
+    const date = input.date ?? current?.date ?? (await this.firstOpenPeriod(tx, companyId))?.startDate;
+    if (!date) {
+      throw new BadRequestException('Нээлттэй тайлант үе байхгүй тул эхний үлдэгдлийн огноог тодорхойлох боломжгүй');
+    }
 
-      if (current) {
-        const p = await this.periodOf(tx, companyId, current.date);
-        if (!p || p.status !== 'open') {
-          throw new ConflictException(
-            `Эхний үлдэгдлийн бичилтийн (${current.number}, ${current.date}) ` +
-              `${p ? periodLabel(p) : 'тайлант үе'} хаагдсан тул эхний үлдэгдлийг солих боломжгүй`,
-          );
-        }
+    if (current) {
+      const p = await this.periodOf(tx, companyId, current.date);
+      if (!p || p.status !== 'open') {
+        throw new ConflictException(
+          `Эхний үлдэгдлийн бичилтийн (${current.number}, ${current.date}) ` +
+            `${p ? periodLabel(p) : 'тайлант үе'} хаагдсан тул эхний үлдэгдлийг солих боломжгүй`,
+        );
       }
+    }
 
-      if (opening.lines.length) {
-        const p = await this.periodOf(tx, companyId, date);
-        if (!p) throw new BadRequestException(`${date} огноонд тохирох тайлант үе бүртгэгдээгүй байна`);
-        if (p.status !== 'open') {
-          throw new ConflictException(`${periodLabel(p)} хаагдсан тул ${date} огноогоор эхний үлдэгдэл оруулах боломжгүй`);
-        }
-        // Эхний үлдэгдэл = тухайн огнооны өмнөх бүх түүх. Өмнө нь бичилт байвал давхар тооцогдоно.
-        const [{ n: earlier }] = await tx
-          .select({ n: count() })
-          .from(journalEntries)
-          .where(
-            and(
-              eq(journalEntries.companyId, companyId),
-              ne(journalEntries.source, OPENING_SOURCE),
-              inArray(journalEntries.status, [...BOOKED_STATUSES]),
-              lt(journalEntries.date, date),
-            ),
-          );
-        if (earlier > 0) {
-          throw new ConflictException(
-            `Эхний үлдэгдлийн огнооноос (${date}) өмнө ${earlier} батлагдсан бичилт байна — ` +
-              'эхний үлдэгдлийн огноо хамгийн эхний бичилтээс өмнө байх ёстой',
-          );
-        }
+    if (opening.lines.length) {
+      const p = await this.periodOf(tx, companyId, date);
+      if (!p) throw new BadRequestException(`${date} огноонд тохирох тайлант үе бүртгэгдээгүй байна`);
+      if (p.status !== 'open') {
+        throw new ConflictException(`${periodLabel(p)} хаагдсан тул ${date} огноогоор эхний үлдэгдэл оруулах боломжгүй`);
       }
+      // Эхний үлдэгдэл = тухайн огнооны өмнөх бүх түүх. Өмнө нь бичилт байвал давхар тооцогдоно.
+      const [{ n: earlier }] = await tx
+        .select({ n: count() })
+        .from(journalEntries)
+        .where(
+          and(
+            eq(journalEntries.companyId, companyId),
+            ne(journalEntries.source, OPENING_SOURCE),
+            inArray(journalEntries.status, [...BOOKED_STATUSES]),
+            lt(journalEntries.date, date),
+          ),
+        );
+      if (earlier > 0) {
+        throw new ConflictException(
+          `Эхний үлдэгдлийн огнооноос (${date}) өмнө ${earlier} батлагдсан бичилт байна — ` +
+            'эхний үлдэгдлийн огноо хамгийн эхний бичилтээс өмнө байх ёстой',
+        );
+      }
+    }
 
-      if (current) {
-        await this.journal.reverseEntry(tx, {
-          companyId,
-          userId,
-          entryId: current.id,
-          date: current.date,
-          source: OPENING_SOURCE,
-          description: `Эхний үлдэгдэл солигдсон: ${current.number} бичилтийн сторно`,
-        });
-      }
-      if (opening.lines.length) {
-        await this.journal.createPostedEntry(tx, {
-          companyId,
-          userId,
-          date,
-          description: OPENING_ENTRY_DESCRIPTION,
-          source: OPENING_SOURCE,
-          lines: opening.lines,
-        });
-      }
-      return this.load(tx, companyId);
-    });
+    if (current) {
+      await this.journal.reverseEntry(tx, {
+        companyId,
+        userId,
+        entryId: current.id,
+        date: current.date,
+        source: OPENING_SOURCE,
+        description: `Эхний үлдэгдэл солигдсон: ${current.number} бичилтийн сторно`,
+      });
+    }
+    if (opening.lines.length) {
+      await this.journal.createPostedEntry(tx, {
+        companyId,
+        userId,
+        date,
+        description: OPENING_ENTRY_DESCRIPTION,
+        source: OPENING_SOURCE,
+        lines: opening.lines,
+      });
+    }
+    return this.load(tx, companyId);
   }
 
   // ---------------------------------------------------------------- helpers

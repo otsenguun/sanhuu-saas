@@ -62,32 +62,37 @@ export class PartnersService {
     const regNo = normalizeRegNo(input.registrationNumber);
     assertRegNo(input.type, regNo);
     try {
-      return await this.dbs.withTenant(companyId, async (tx) => {
-        await this.assertRegNoFree(tx, companyId, regNo);
-        const code = await this.nextCode(tx, companyId);
-        const [row] = await tx
-          .insert(partners)
-          .values({
-            companyId,
-            code,
-            type: input.type,
-            name: input.name.trim(),
-            registrationNumber: regNo,
-            isVatPayer: input.isVatPayer ?? false,
-            isCustomer: input.isCustomer ?? true,
-            isSupplier: input.isSupplier ?? false,
-            bankAccounts: normalizeBankAccounts(input.bankAccounts ?? []),
-            phone: optionalText(input.phone) ?? null,
-            email: optionalText(input.email) ?? null,
-            address: optionalText(input.address) ?? null,
-            note: optionalText(input.note) ?? null,
-          })
-          .returning();
-        return toPartnerDto(row);
-      });
+      return await this.dbs.withTenant(companyId, (tx) => this.createInTx(tx, companyId, input));
     } catch (err) {
       throw mapUniqueViolation(err, regNo);
     }
+  }
+
+  /** `create`-ийн логик — дуудагчийн transaction дотор (data-import). `tx` нь `withTenant(companyId, ...)`-аас. */
+  async createInTx(tx: Tx, companyId: string, input: CreatePartnerInput): Promise<Partner> {
+    const regNo = normalizeRegNo(input.registrationNumber);
+    assertRegNo(input.type, regNo);
+    await this.assertRegNoFree(tx, companyId, regNo);
+    const code = await this.nextCode(tx, companyId);
+    const [row] = await tx
+      .insert(partners)
+      .values({
+        companyId,
+        code,
+        type: input.type,
+        name: input.name.trim(),
+        registrationNumber: regNo,
+        isVatPayer: input.isVatPayer ?? false,
+        isCustomer: input.isCustomer ?? true,
+        isSupplier: input.isSupplier ?? false,
+        bankAccounts: normalizeBankAccounts(input.bankAccounts ?? []),
+        phone: optionalText(input.phone) ?? null,
+        email: optionalText(input.email) ?? null,
+        address: optionalText(input.address) ?? null,
+        note: optionalText(input.note) ?? null,
+      })
+      .returning();
+    return toPartnerDto(row);
   }
 
   /**

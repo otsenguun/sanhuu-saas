@@ -12,6 +12,8 @@ export class ApiRequestError extends Error {
   readonly messages: string[];
   /** Серверийн `error` талбар (жишээ нь MODULE_NOT_IN_PLAN) */
   readonly code?: string;
+  /** Серверийн хариуны JSON body (жишээ нь 400-ийн DataImportResult) */
+  body?: unknown;
 
   constructor(status: number, message: string | string[], code?: string) {
     const messages = (Array.isArray(message) ? message : [message]).filter(Boolean);

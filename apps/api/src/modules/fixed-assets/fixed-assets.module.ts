@@ -32,5 +32,6 @@ import { DepreciationService } from './depreciation/depreciation.service';
     // --- агент B ---
     DepreciationService,
   ],
+  exports: [AssetsService, FaSettingsService],
 })
 export class FixedAssetsModule {}

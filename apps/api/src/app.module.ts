@@ -16,6 +16,7 @@ import { PayrollModule } from './modules/payroll/payroll.module';
 import { ArapModule } from './modules/arap/arap.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { AdminModule } from './modules/admin/admin.module';
+import { DataImportModule } from './modules/data-import/data-import.module';
 
 @Controller('health')
 class HealthController {
@@ -43,6 +44,7 @@ class HealthController {
     PayrollModule,
     ArapModule,
     DashboardModule,
+    DataImportModule,
     AdminModule,
   ],
   controllers: [HealthController],

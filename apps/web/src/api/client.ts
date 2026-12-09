@@ -1,4 +1,6 @@
 import type {
+  DataImportKind,
+  DataImportResult,
   AdminChangePlanInput,
   AdminCompanyDetail,
   AdminCompanyQuery,
@@ -414,6 +416,9 @@ export interface ApiClient {
   createAllocation(input: AllocationInput): Promise<PaymentAllocation>;
   deleteAllocation(id: string): Promise<void>;
   listUnallocatedPayments(query: UnallocatedPaymentsQuery): Promise<UnallocatedPayment[]>;
+
+  // Excel-ээс өгөгдөл импорт. dryRun=false үед алдаатай бол 400 (ApiRequestError.body = DataImportResult)
+  importData(kind: DataImportKind, body: { rows: unknown[]; date?: string }, dryRun: boolean): Promise<DataImportResult>;
 
   // Банкны хуулга (Iteration 14)
   getImportProfile(cashBankAccountId: string): Promise<BankStatementImportProfile | null>;

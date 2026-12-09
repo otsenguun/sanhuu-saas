@@ -98,13 +98,19 @@ export class EmployeesService {
   async create(companyId: string, input: EmployeeInput): Promise<Employee> {
     try {
       return await this.dbs.withTenant(companyId, async (tx) => {
-        await this.validate(tx, companyId, input);
-        const [row] = await tx.insert(employees).values({ companyId, ...input }).returning();
+        const row = await this.insertInTx(tx, companyId, input);
         return toDto(row, await this.refs(tx, companyId));
       });
     } catch (e) {
       this.rethrow(e);
     }
+  }
+
+  /** `create`-ийн логик (шалгах + оруулах) — дуудагчийн transaction дотор (data-import). */
+  async insertInTx(tx: Tx, companyId: string, input: EmployeeInput): Promise<Row> {
+    await this.validate(tx, companyId, input);
+    const [row] = await tx.insert(employees).values({ companyId, ...input }).returning();
+    return row;
   }
 
   async update(companyId: string, id: string, input: EmployeeInput): Promise<Employee> {

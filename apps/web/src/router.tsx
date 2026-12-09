@@ -178,6 +178,10 @@ export const router = createBrowserRouter([
                     lazy: () => import('@/pages/statements/OpeningBalancesPage').then((m) => ({ Component: m.OpeningBalancesPage })),
                   },
                   {
+                    path: '/settings/import',
+                    lazy: () => import('@/pages/settings/DataImportPage').then((m) => ({ Component: m.DataImportPage })),
+                  },
+                  {
                     path: '/settings/billing',
                     lazy: () => import('@/pages/billing/BillingPage').then((m) => ({ Component: m.BillingPage })),
                   },

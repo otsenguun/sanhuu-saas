@@ -13,5 +13,6 @@ import { StatementsService } from './reports/statements.service';
   imports: [LedgerModule],
   controllers: [StatementsController, OpeningBalancesController],
   providers: [StatementsService, OpeningBalancesService],
+  exports: [OpeningBalancesService],
 })
 export class StatementsModule {}

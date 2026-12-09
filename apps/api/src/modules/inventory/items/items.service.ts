@@ -45,13 +45,19 @@ export class ItemsService {
   async create(companyId: string, input: ItemInput): Promise<Item> {
     try {
       return await this.dbs.withTenant(companyId, async (tx) => {
-        await this.assertAccount(tx, companyId, input.inventoryAccountId);
-        const [row] = await tx.insert(items).values({ companyId, ...input }).returning();
+        const row = await this.insertInTx(tx, companyId, input);
         return (await this.toDtos(tx, companyId, [row]))[0];
       });
     } catch (e) {
       this.rethrow(e);
     }
+  }
+
+  /** `create`-ийн логик (данс шалгах + оруулах) — дуудагчийн transaction дотор (data-import). */
+  async insertInTx(tx: Tx, companyId: string, input: ItemInput): Promise<ItemRow> {
+    await this.assertAccount(tx, companyId, input.inventoryAccountId);
+    const [row] = await tx.insert(items).values({ companyId, ...input }).returning();
+    return row;
   }
 
   async update(companyId: string, id: string, input: ItemInput): Promise<Item> {

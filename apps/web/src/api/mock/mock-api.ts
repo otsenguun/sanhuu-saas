@@ -52,6 +52,8 @@ import {
   CreateCompanyInput,
   CreateFiscalYearInput,
   CreatePartnerInput,
+  type DataImportKind,
+  type DataImportResult,
   CreateTransactionTemplateInput,
   JournalEntryInput,
   FinancialPositionQuery,
@@ -214,6 +216,7 @@ import {
 import { calcLine, defaultWorkedDays, insuredTypesFor, parametersFor, weekdaysInMonth } from './payroll-logic';
 import { addMonths, buildSchedule, monthAmounts, periodOf, plannedAccumulated, startPeriodOf, type DepInput } from './fixed-assets-logic';
 import { ApiRequestError, ModuleNotInPlanError, PaymentRequiredError } from '../errors';
+import { validateImportRows } from './data-import-logic';
 import { companyStore, subscriptionEvents, tokenStore } from '../session';
 import { safeStorage } from '@/lib/storage';
 import { endOfMonth, today, toIsoDate as toIso } from '@/lib/dates';
@@ -4143,6 +4146,51 @@ const pendingInvitations = (c: MockCompany, now: Date): MockInvitation[] =>
 
 const publicInvitation = ({ token: _t, status: _s, ...rest }: MockInvitation): InvitationDto => rest;
 
+/**
+ * Excel импорт (mock). Харилцагч, бараа, эхний үлдэгдлийг жинхэнээр үүсгэнэ; ажилтан, үндсэн хөрөнгийг зөвхөн
+ * шалгаж тоолно (mock-ийн нарийн бүтцэд хөндлөнгөөс орохгүйн тулд). Алдаатай бол dryRun=false үед 400 + body.
+ */
+function importDataIn(c: MockCompany, kind: DataImportKind, body: { rows: unknown[]; date?: string }, dryRun: boolean): DataImportResult {
+  const rows = Array.isArray(body?.rows) ? body.rows : fail(400, 'rows массив байх ёстой');
+  if (rows.length < 1 || rows.length > 5000) fail(400, 'Мөрийн тоо 1–5000 байна');
+  const accounts = new Map(c.accounts.map((a) => [a.code, { id: a.id, isGroup: a.isGroup, isActive: a.isActive }]));
+  const partners = new Map<string, { id: string; isActive: boolean }>();
+  for (const p of c.partners) {
+    partners.set(p.code.toUpperCase(), { id: p.id, isActive: p.isActive });
+    if (p.registrationNumber) partners.set(p.registrationNumber.toUpperCase(), { id: p.id, isActive: p.isActive });
+  }
+  const v = validateImportRows(kind, rows, {
+    partnerRegnos: new Set(c.partners.map((p) => p.registrationNumber?.toUpperCase()).filter((x): x is string => !!x)),
+    itemCodes: new Set((c.inventory?.items ?? []).map((i) => i.code.toLowerCase())),
+    employeeCodes: new Set((c.payroll?.employees ?? []).map((e) => String(e.code).toLowerCase())),
+    assetCodes: new Set((c.fixedAssets?.assets ?? []).map((a) => String(a.code).toLowerCase())),
+    accounts,
+    partners,
+  });
+  const result: DataImportResult = { kind, dryRun, total: rows.length, created: 0, errors: v.errors, totals: v.totals };
+  if (dryRun) return result;
+  if (v.errors.length) throw Object.assign(new ApiRequestError(400, 'Импортын файлд алдаа байна'), { body: result });
+  const d = v.parsed as Record<string, any>[];
+  if (kind === 'partners') {
+    for (const r of d) createPartnerIn(c, CreatePartnerInput.parse({ ...r, bankAccounts: r.bankAccount ? [r.bankAccount] : [] }));
+  } else if (kind === 'items') {
+    for (const r of d) {
+      saveItemIn(c, null, ItemInput.parse({ ...r, inventoryAccountId: r.inventoryAccountCode ? accounts.get(r.inventoryAccountCode)?.id : null }));
+    }
+  } else if (kind === 'opening_balances') {
+    saveOpeningBalancesIn(c, {
+      date: body.date,
+      lines: d.map((r) => ({
+        accountId: accounts.get(r.accountCode)!.id,
+        partnerId: r.partner ? (partners.get(String(r.partner).toUpperCase())?.id ?? null) : null,
+        debit: r.debit,
+        credit: r.credit,
+      })),
+    });
+  }
+  return { ...result, created: d.length };
+}
+
 export function createMockApi(options: MockApiOptions = {}): ApiClient {
   const [minMs, maxMs] = options.latency ?? [120, 380];
   const persist = options.persist ?? true;
@@ -4776,6 +4824,8 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         bankStateOf(c).profiles[id] = p;
         return p;
       }, true),
+    importData: (kind, body, dryRun) =>
+      run(() => importDataIn(writer(kind === 'opening_balances' ? ['owner', 'chief_accountant'] : WRITERS), kind, body, dryRun), true),
     importBankStatement: (input) => run(() => importBankStatementIn(writer(TREASURY_WRITERS), input), true),
     listBankStatementImports: (id) => run(() => bankStateOf(tenant().company).imports.filter((i) => i.cashBankAccountId === id)),
     listBankStatementLines: (q) =>
@@ -5777,7 +5827,13 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     const mod = writeModuleOf(name);
     const fn = guarded[name]!;
     if (mod) guarded[name] = (...a) => guard(mod) ?? fn(...a);
-    else if (name === 'createInvoice' || name === 'updateInvoice') {
+    else if (name === 'importData') {
+      const modOf: Partial<Record<DataImportKind, BillingModuleCode>> = { items: 'inventory', employees: 'payroll', fixed_assets: 'fixed_assets' };
+      guarded[name] = (...a) => {
+        const m = modOf[a[0] as DataImportKind];
+        return (m ? guard(m) : null) ?? fn(...a);
+      };
+    } else if (name === 'createInvoice' || name === 'updateInvoice') {
       guarded[name] = (...a) => {
         const input = a[a.length - 1] as { lines?: { itemId?: string | null }[] } | undefined;
         return (input?.lines?.some((l) => l.itemId) ? guard('inventory') : null) ?? fn(...a);
