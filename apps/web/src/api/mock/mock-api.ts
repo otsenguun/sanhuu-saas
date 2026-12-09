@@ -1,5 +1,20 @@
 import Decimal from 'decimal.js';
 import {
+  BankRuleInput,
+  BankStatementImportInput,
+  BankStatementImportProfile,
+  BankStatementLineQuery,
+  PostBankStatementLineInput,
+  type BankRule,
+  type BankStatementImport,
+  type BankStatementImportResult,
+  type BankStatementLine,
+  type BankStatementLineInput,
+  type BankStatementLineStatus,
+  type BulkPostResult,
+} from '@sanhuu/shared';
+import { lineHash, suggestForLine, type SugContext } from './bank-statements-logic';
+import {
   AuditAction,
   CreateInvitationInput,
   MfaCodeInput,
@@ -509,6 +524,8 @@ type MockCompany = {
   payroll?: PayrollState;
   /** Авлага/өглөгийн тулгалтууд (хуучин өгөгдөлд байхгүй) */
   arap?: { settlements: ArapSettlement[] };
+  /** Банкны хуулга (хуучин өгөгдөлд байхгүй) */
+  bank?: BankState;
 };
 
 /* Үндсэн хөрөнгийн хадгалалтын хэлбэр */
@@ -1002,6 +1019,189 @@ function validatePartnerLedger(type: Account['type'], isGroup: boolean, pl: Part
   if (type !== 'asset' && type !== 'liability') fail(400, 'Зөвхөн хөрөнгө, өр төлбөрийн данс тооцооны данс байж болно');
 }
 
+/* ---------------- Банкны хуулга (Iteration 14) ---------------- */
+
+type StoredBankLine = BankStatementLineInput & {
+  id: string;
+  importId: string;
+  cashBankAccountId: string;
+  status: BankStatementLineStatus;
+  cashDocumentId: string | null;
+  hash: string;
+};
+type StoredBankRule = Omit<BankRule, 'counterAccount' | 'partner'> & { counterAccountId: string | null; partnerId: string | null };
+type BankState = {
+  profiles: Record<string, BankStatementImportProfile>;
+  imports: BankStatementImport[];
+  lines: StoredBankLine[];
+  rules: StoredBankRule[];
+};
+
+const bankStateOf = (c: MockCompany): BankState => (c.bank ??= { profiles: {}, imports: [], lines: [], rules: [] });
+
+function bankSuggestionCtx(c: MockCompany, asOf: string): SugContext {
+  const st = bankStateOf(c);
+  return {
+    partners: c.partners.map((p) => ({ id: p.id, name: p.name, registrationNumber: p.registrationNumber, bankAccounts: p.bankAccounts ?? [] })),
+    accounts: c.accounts.map((a) => ({ id: a.id, code: a.code, name: a.name, partnerLedger: a.partnerLedger ?? null })),
+    templates: c.templates.map((t) => ({ id: t.id, counterAccountId: t.counterAccountId })),
+    rules: st.rules,
+    openItems: arapItemsIn(c, asOf).filter((i) => i.status === 'open'),
+  };
+}
+
+function hydrateBankLine(c: MockCompany, l: StoredBankLine, ctx: SugContext | null): BankStatementLine {
+  const doc = l.cashDocumentId ? c.cashDocs.find((d) => d.id === l.cashDocumentId) : undefined;
+  return {
+    id: l.id,
+    importId: l.importId,
+    cashBankAccountId: l.cashBankAccountId,
+    date: l.date,
+    amount: l.amount,
+    description: l.description,
+    reference: l.reference,
+    counterpartyName: l.counterpartyName,
+    counterpartyAccount: l.counterpartyAccount,
+    status: l.status,
+    cashDocument: doc ? { id: doc.id, number: doc.number, status: doc.status } : null,
+    suggestion: l.status === 'new' && ctx ? suggestForLine(l, ctx) : null,
+  };
+}
+
+function findBankLine(c: MockCompany, id: string): StoredBankLine {
+  const l = bankStateOf(c).lines.find((x) => x.id === id);
+  if (!l) fail(404, 'Банкны хуулгын мөр олдсонгүй');
+  return l;
+}
+
+function importBankStatementIn(c: MockCompany, input: BankStatementImportInput, createdAt = nowIso()): BankStatementImportResult {
+  const data = parse(BankStatementImportInput, input);
+  const acc = findCashAccount(c, data.cashBankAccountId);
+  if (acc.kind !== 'bank') fail(400, 'Зөвхөн харилцах дансанд хуулга оруулна');
+  if (hydrateCashAccount(c, acc).currency) fail(400, 'Одоогоор зөвхөн төгрөгийн харилцах данс дэмжигдэнэ');
+  const st = bankStateOf(c);
+  const seen = new Set(st.lines.filter((l) => l.cashBankAccountId === acc.id).map((l) => l.hash));
+  const importId = uid();
+  let created = 0;
+  let duplicates = 0;
+  for (const l of data.lines) {
+    const hash = lineHash(acc.id, l);
+    if (seen.has(hash)) {
+      duplicates++;
+      continue;
+    }
+    seen.add(hash);
+    st.lines.push({ ...l, amount: new Decimal(l.amount).toFixed(2), id: uid(), importId, cashBankAccountId: acc.id, status: 'new', cashDocumentId: null, hash });
+    created++;
+  }
+  st.imports.unshift({ id: importId, cashBankAccountId: acc.id, fileName: data.fileName, lineCount: created, duplicateCount: duplicates, createdAt, createdByName: null });
+  return { importId, created, duplicates };
+}
+
+/** Мөнгөн баримт үүсгэж батлаад, шаардлагатай бол нээлттэй мөртэй тулгана */
+function postBankLineIn(c: MockCompany, id: string, input: PostBankStatementLineInput, today: string): StoredBankLine {
+  const data = parse(PostBankStatementLineInput, input);
+  const l = findBankLine(c, id);
+  if (l.status === 'posted') fail(409, 'Энэ мөр аль хэдийн бүртгэгдсэн байна');
+  const amount = new Decimal(l.amount);
+  const doc = createCashDocIn(c, {
+    type: amount.gt(0) ? 'receipt' : 'payment',
+    cashBankAccountId: l.cashBankAccountId,
+    date: l.date,
+    templateId: data.templateId,
+    counterAccountId: data.counterAccountId,
+    partnerId: data.partnerId,
+    amount: amount.abs().toFixed(2),
+    description: data.description,
+    personName: null,
+  });
+  try {
+    postCashDocIn(c, doc.id);
+  } catch (e) {
+    c.cashDocs = c.cashDocs.filter((d) => d.id !== doc.id);
+    throw e;
+  }
+  l.status = 'posted';
+  l.cashDocumentId = doc.id;
+  if (data.settleLineId) {
+    const entry = c.entries.find((e) => e.id === doc.journalEntryId);
+    const items = arapItemsIn(c, today);
+    const target = items.find((i) => i.lineId === data.settleLineId);
+    const own = items.find((i) => entry?.lines.some((el) => el.id === i.lineId) && i.partnerId === data.partnerId && i.accountId === target?.accountId);
+    if (!target || target.status !== 'open') fail(404, 'Тулгах нээлттэй мөр олдсонгүй');
+    if (own && own.status === 'open' && own.direction !== target.direction) {
+      const amt = Decimal.min(own.remaining, target.remaining).toFixed(2);
+      const [d, cr] = own.direction === 'debit' ? [own, target] : [target, own];
+      createSettlementIn(c, { debitLineId: d.lineId, creditLineId: cr.lineId, amount: amt }, 'manual', today, nowIso(), items);
+    }
+  }
+  const p = data.partnerId ? c.partners.find((x) => x.id === data.partnerId) : undefined;
+  const cpAcc = l.counterpartyAccount?.trim();
+  if (p && cpAcc && !p.bankAccounts.includes(cpAcc) && p.bankAccounts.length < 20) p.bankAccounts.push(cpAcc);
+  return l;
+}
+
+function postSuggestedBankLinesIn(c: MockCompany, ids: string[], today: string): BulkPostResult {
+  const ctx = bankSuggestionCtx(c, today);
+  const skipped: BulkPostResult['skipped'] = [];
+  let posted = 0;
+  for (const id of ids) {
+    const l = bankStateOf(c).lines.find((x) => x.id === id);
+    if (!l) {
+      skipped.push({ id, reason: 'Мөр олдсонгүй' });
+      continue;
+    }
+    if (l.status !== 'new') {
+      skipped.push({ id, reason: 'Төлөв «Шинэ» биш байна' });
+      continue;
+    }
+    const s = suggestForLine(l, ctx);
+    if (s.confidence !== 'high' || !s.counterAccount) {
+      skipped.push({ id, reason: 'Санал найдвартай (өндөр) биш байна' });
+      continue;
+    }
+    try {
+      postBankLineIn(c, id, { templateId: s.templateId, counterAccountId: s.counterAccount.id, partnerId: s.partner?.id ?? null, description: l.description || 'Банкны хуулга', settleLineId: s.openItem?.lineId ?? null }, today);
+      posted++;
+    } catch (e) {
+      skipped.push({ id, reason: e instanceof ApiRequestError ? String(e.message) : 'Алдаа гарлаа' });
+    }
+  }
+  return { posted, skipped };
+}
+
+function hydrateBankRule(c: MockCompany, r: StoredBankRule): BankRule {
+  const a = r.counterAccountId ? c.accounts.find((x) => x.id === r.counterAccountId) : undefined;
+  const p = r.partnerId ? c.partners.find((x) => x.id === r.partnerId) : undefined;
+  return {
+    id: r.id,
+    keyword: r.keyword,
+    direction: r.direction,
+    templateId: r.templateId,
+    counterAccount: a ? { id: a.id, code: a.code, name: a.name } : null,
+    partner: p ? { id: p.id, name: p.name } : null,
+    priority: r.priority,
+    isActive: r.isActive,
+  };
+}
+
+function saveBankRuleIn(c: MockCompany, id: string | null, input: BankRuleInput): StoredBankRule {
+  const d = parse(BankRuleInput, input);
+  if (d.templateId && !c.templates.some((t) => t.id === d.templateId)) fail(404, 'Загвар олдсонгүй');
+  if (d.counterAccountId && !c.accounts.some((a) => a.id === d.counterAccountId)) fail(404, 'Данс олдсонгүй');
+  if (d.partnerId) findPartner(c, d.partnerId);
+  const rules = bankStateOf(c).rules;
+  if (!id) {
+    const r: StoredBankRule = { id: uid(), keyword: d.keyword, direction: d.direction, templateId: d.templateId, counterAccountId: d.counterAccountId, partnerId: d.partnerId, priority: d.priority, isActive: d.isActive };
+    rules.push(r);
+    return r;
+  }
+  const r = rules.find((x) => x.id === id);
+  if (!r) fail(404, 'Дүрэм олдсонгүй');
+  Object.assign(r, { keyword: d.keyword, direction: d.direction, templateId: d.templateId, counterAccountId: d.counterAccountId, partnerId: d.partnerId, priority: d.priority, isActive: d.isActive });
+  return r;
+}
+
 /* ---------------- Харилцагч ---------------- */
 
 const REGNO_MESSAGE = 'Регистрийн дугаар буруу (байгууллага: 7 оронтой, хувь хүн: УБ12345678)';
@@ -1023,6 +1223,7 @@ function createPartnerIn(c: MockCompany, input: CreatePartnerInput, createdAt = 
     type: data.type,
     name: data.name,
     registrationNumber: regNo,
+    bankAccounts: [...new Set(data.bankAccounts)],
     isVatPayer: data.isVatPayer,
     isCustomer: data.isCustomer,
     isSupplier: data.isSupplier,
@@ -3752,6 +3953,7 @@ export function buildSeedDb(now = new Date()): MockDb {
         type: p.type,
         name: p.name,
         registrationNumber: p.registrationNumber,
+        bankAccounts: p.registrationNumber === '2765432' ? ['5012345678'] : [],
         isVatPayer: p.isVatPayer,
         isCustomer: p.isCustomer,
         isSupplier: p.isSupplier,
@@ -4511,6 +4713,96 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         });
       }),
 
+    /* Банкны хуулга */
+    getImportProfile: (id) =>
+      run(() => {
+        const c = tenant().company;
+        findCashAccount(c, id);
+        return bankStateOf(c).profiles[id] ?? null;
+      }),
+    saveImportProfile: (id, profile) =>
+      run(() => {
+        const c = writer(TREASURY_WRITERS);
+        findCashAccount(c, id);
+        const p = parse(BankStatementImportProfile, profile);
+        bankStateOf(c).profiles[id] = p;
+        return p;
+      }, true),
+    importBankStatement: (input) => run(() => importBankStatementIn(writer(TREASURY_WRITERS), input), true),
+    listBankStatementImports: (id) => run(() => bankStateOf(tenant().company).imports.filter((i) => i.cashBankAccountId === id)),
+    listBankStatementLines: (q) =>
+      run(() => {
+        const { company } = tenant();
+        const data = parse(BankStatementLineQuery, q);
+        const s = data.search?.toLowerCase();
+        const filtered = bankStateOf(company)
+          .lines.filter(
+            (l) =>
+              l.cashBankAccountId === data.cashBankAccountId &&
+              (!data.status || l.status === data.status) &&
+              (!data.from || l.date >= data.from) &&
+              (!data.to || l.date <= data.to) &&
+              (!s || `${l.description} ${l.counterpartyName ?? ''} ${l.reference ?? ''} ${l.counterpartyAccount ?? ''}`.toLowerCase().includes(s)),
+          )
+          .sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : 0));
+        const page = paginate(filtered, data.page, data.pageSize);
+        const ctx = bankSuggestionCtx(company, toIso(clock()));
+        return { ...page, items: page.items.map((l) => hydrateBankLine(company, l, ctx)) };
+      }),
+    postBankStatementLine: (id, input) =>
+      run(() => {
+        const c = writer(TREASURY_WRITERS);
+        return hydrateBankLine(c, postBankLineIn(c, id, input, toIso(clock())), null);
+      }, true),
+    ignoreBankStatementLine: (id) =>
+      run(() => {
+        const c = writer(TREASURY_WRITERS);
+        const l = findBankLine(c, id);
+        if (l.status !== 'new') fail(409, 'Зөвхөн «Шинэ» мөрийг алгасна');
+        l.status = 'ignored';
+        return hydrateBankLine(c, l, null);
+      }, true),
+    restoreBankStatementLine: (id) =>
+      run(() => {
+        const c = writer(TREASURY_WRITERS);
+        const l = findBankLine(c, id);
+        if (l.status === 'new') fail(409, 'Мөр аль хэдийн «Шинэ» төлөвтэй');
+        if (l.status === 'posted') {
+          const doc = c.cashDocs.find((d) => d.id === l.cashDocumentId);
+          if (doc && doc.status !== 'cancelled') fail(409, 'Мөнгөн баримтыг эхлээд цуцлах шаардлагатай');
+          l.cashDocumentId = null;
+        }
+        l.status = 'new';
+        return hydrateBankLine(c, l, bankSuggestionCtx(c, toIso(clock())));
+      }, true),
+    postSuggestedBankLines: (ids) => run(() => postSuggestedBankLinesIn(writer(TREASURY_WRITERS), ids, toIso(clock())), true),
+    listBankRules: () => {
+      return run(() => {
+        const c = tenant().company;
+        return bankStateOf(c)
+          .rules.slice()
+          .sort((a, b) => a.priority - b.priority)
+          .map((r) => hydrateBankRule(c, r));
+      });
+    },
+    createBankRule: (input) =>
+      run(() => {
+        const c = writer(TREASURY_WRITERS);
+        return hydrateBankRule(c, saveBankRuleIn(c, null, input));
+      }, true),
+    updateBankRule: (id, input) =>
+      run(() => {
+        const c = writer(TREASURY_WRITERS);
+        return hydrateBankRule(c, saveBankRuleIn(c, id, input));
+      }, true),
+    deleteBankRule: (id) =>
+      run(() => {
+        const c = writer(TREASURY_WRITERS);
+        const st = bankStateOf(c);
+        if (!st.rules.some((r) => r.id === id)) fail(404, 'Дүрэм олдсонгүй');
+        st.rules = st.rules.filter((r) => r.id !== id);
+      }, true),
+
     /* Partners */
     listPartners: (q) =>
       run(() => {
@@ -4547,6 +4839,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         p.type = type;
         p.registrationNumber = regNo;
         if (data.name !== undefined) p.name = data.name;
+        if (data.bankAccounts !== undefined) p.bankAccounts = [...new Set(data.bankAccounts)];
         if (data.isVatPayer !== undefined) p.isVatPayer = data.isVatPayer;
         if (data.isCustomer !== undefined) p.isCustomer = data.isCustomer;
         if (data.isSupplier !== undefined) p.isSupplier = data.isSupplier;

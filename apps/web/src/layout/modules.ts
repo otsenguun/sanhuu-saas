@@ -33,6 +33,8 @@ export const MODULE_GROUPS: ModuleGroup[] = [
           { label: 'Касс, харилцах', to: '/treasury/accounts', keywords: ['cash', 'bank account', 'банк', 'данс'] },
           { label: 'Кассын дэвтэр', to: '/treasury/cash-book', keywords: ['cash book'] },
           { label: 'Гүйлгээний загвар', to: '/treasury/templates', keywords: ['template'] },
+          { label: 'Банкны хуулга', to: '/treasury/bank-statements', keywords: ['bank statement', 'хуулга', 'тулгалт', 'импорт', 'reconciliation'] },
+          { label: 'Банкны дүрэм', to: '/treasury/bank-rules', keywords: ['bank rule', 'дүрэм'] },
         ],
       },
       {

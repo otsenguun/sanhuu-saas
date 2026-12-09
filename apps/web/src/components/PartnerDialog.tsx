@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Search } from 'lucide-react';
+import { Plus, Search, X } from 'lucide-react';
 import {
   ORG_REGNO_REGEX,
   PERSON_REGNO_REGEX,
@@ -77,6 +77,13 @@ function PartnerFormBody({
   const lookup = useRegistryLookup();
   const [lookupResult, setLookupResult] = useState<RegistryLookupResult | null>(null);
   const editing = state.mode === 'edit' ? state.partner : null;
+  const [bankAccounts, setBankAccounts] = useState<string[]>(editing?.bankAccounts ?? []);
+  const [bankDraft, setBankDraft] = useState('');
+  const addBank = () => {
+    const v = bankDraft.trim();
+    if (v.length >= 3 && v.length <= 64 && !bankAccounts.includes(v) && bankAccounts.length < 20) setBankAccounts([...bankAccounts, v]);
+    setBankDraft('');
+  };
   const initial = state.mode === 'create' ? (state.initial ?? {}) : {};
 
   const {
@@ -148,6 +155,7 @@ function PartnerFormBody({
       email: v.email.trim() || null,
       address: v.address.trim() || null,
       note: v.note.trim() || null,
+      bankAccounts: (bankDraft.trim().length >= 3 && !bankAccounts.includes(bankDraft.trim()) ? [...bankAccounts, bankDraft.trim()] : bankAccounts).slice(0, 20),
     };
     try {
       const saved = editing
@@ -258,6 +266,41 @@ function PartnerFormBody({
         </Field>
         <Field label="Хаяг" htmlFor="partner-address" error={errors.address?.message} className="sm:col-span-2">
           <Input id="partner-address" maxLength={500} {...register('address')} />
+        </Field>
+        <Field label="Банкны дансны дугаарууд" htmlFor="partner-bank" className="sm:col-span-2" hint="Банкны хуулга тулгахад харилцагчийг дансаар таниулна">
+          <div className="space-y-2">
+            {bankAccounts.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {bankAccounts.map((b) => (
+                  <span key={b} className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-1 font-mono text-xs text-slate-700">
+                    {b}
+                    <button type="button" aria-label={`${b} устгах`} className="text-slate-400 hover:text-red-600" onClick={() => setBankAccounts(bankAccounts.filter((x) => x !== b))}>
+                      <X className="size-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="flex gap-2">
+              <Input
+                id="partner-bank"
+                value={bankDraft}
+                maxLength={64}
+                placeholder="Дансны дугаар"
+                onChange={(e) => setBankDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    addBank();
+                  }
+                }}
+              />
+              <Button onClick={addBank} icon={<Plus className="size-4" />} disabled={bankDraft.trim().length < 3}>
+                Нэмэх
+              </Button>
+            </div>
+          </div>
         </Field>
         <Field label="Тэмдэглэл" htmlFor="partner-note" error={errors.note?.message} className="sm:col-span-2">
           <Textarea id="partner-note" rows={2} maxLength={1000} {...register('note')} />

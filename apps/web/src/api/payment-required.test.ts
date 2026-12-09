@@ -30,7 +30,7 @@ describe('402 Payment Required mapping', () => {
     );
     const api = createHttpApi('/api');
     const err = await api
-      .createPartner({ type: 'organization', name: 'Тест', isVatPayer: false, isCustomer: true, isSupplier: false })
+      .createPartner({ type: 'organization', name: 'Тест', isVatPayer: false, isCustomer: true, isSupplier: false, bankAccounts: [] })
       .then(
         () => null,
         (e: unknown) => e,

@@ -103,6 +103,14 @@ export const router = createBrowserRouter([
                     lazy: () => import('@/pages/treasury/CashDocumentFormPage').then((m) => ({ Component: m.CashDocumentFormPage })),
                   },
                   {
+                    path: '/treasury/bank-statements',
+                    lazy: () => import('@/pages/treasury/BankStatementsPage').then((m) => ({ Component: m.BankStatementsPage })),
+                  },
+                  {
+                    path: '/treasury/bank-rules',
+                    lazy: () => import('@/pages/treasury/BankRulesPage').then((m) => ({ Component: m.BankRulesPage })),
+                  },
+                  {
                     path: '/treasury/templates',
                     lazy: () => import('@/pages/treasury/TemplatesPage').then((m) => ({ Component: m.TemplatesPage })),
                   },

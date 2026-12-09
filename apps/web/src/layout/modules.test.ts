@@ -29,6 +29,8 @@ describe('matchNav', () => {
     expect(m('/arap/receivables?partnerId=1')).toEqual(['settlements', 'Авлага', 'Жагсаалт']);
     expect(m('/arap/payables')).toEqual(['settlements', 'Өглөг', 'Жагсаалт']);
     expect(moduleHref(MODULE_GROUPS.flatMap((g) => g.modules).find((x) => x.key === 'settlements')!, undefined)).toBe('/arap');
+    expect(m('/treasury/bank-statements')).toEqual(['treasury', 'Банкны хуулга', undefined]);
+    expect(m('/treasury/bank-rules?x=1')).toEqual(['treasury', 'Банкны дүрэм', undefined]);
     expect(m('/settings/fixed-assets')?.[0]).toBe('settings');
     expect(m('/fixed-assets/assets/1')?.[0]).toBe('fixed-assets');
   });

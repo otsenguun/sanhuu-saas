@@ -374,4 +374,15 @@ describe('Partners: CRUD, numbering, validation, filters, isolation (e2e)', () =
       await expect400('not-a-uuid', 'Харилцагч олдсонгүй');
     });
   });
+
+  describe('bank accounts', () => {
+    it('persists bankAccounts (trim, de-duplicate, keep order)', async () => {
+      const p = await create(B, org('Банк тест ХХК', '7654321', { bankAccounts: [' 5000111 ', '5000222', '5000111'] }));
+      expect(p.bankAccounts).toEqual(['5000111', '5000222']);
+      const res = await B.patch(`/partners/${p.id}`, { bankAccounts: ['9000333', '9000333'] });
+      expect(res.status).toBe(200);
+      expect(res.body.bankAccounts).toEqual(['9000333']);
+    });
+
+  });
 });

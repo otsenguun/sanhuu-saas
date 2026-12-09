@@ -29,7 +29,10 @@ type DocRow = typeof cashDocuments.$inferSelect;
 type DocFields = Pick<DocRow, 'type' | 'cashBankAccountId' | 'templateId' | 'counterAccountId' | 'partnerId'>;
 
 const DESCRIPTION_MAX = 500;
-const TYPE_GENITIVE: Record<CashDocType, string> = { receipt: 'орлогын', payment: 'зарлагын' };
+const TYPE_GENITIVE: Record<CashDocType, string> = {
+  receipt: 'орлогын',
+  payment: 'зарлагын',
+};
 
 @Injectable()
 export class DocumentsService {
@@ -71,8 +74,13 @@ export class DocumentsService {
   // ---------------------------------------------------------------- drafts
 
   create(companyId: string, userId: string, input: CashDocumentInput): Promise<CashDocument> {
+    return this.dbs.withTenant(companyId, (tx) => this.createIn(tx, companyId, userId, input));
+  }
+
+  /** Гаднаас (банкны хуулга) өөрийн transaction дотроос дуудна */
+  async createIn(tx: Tx, companyId: string, userId: string, input: CashDocumentInput): Promise<CashDocument> {
     assertDate(input.date);
-    return this.dbs.withTenant(companyId, async (tx) => {
+    {
       const fields = this.fieldsOf(input);
       const cba = await this.validate(tx, companyId, fields);
       const money = await this.moneyOf(tx, companyId, cba, input);
@@ -90,7 +98,7 @@ export class DocumentsService {
         })
         .returning({ id: cashDocuments.id });
       return this.load(tx, companyId, row.id);
-    });
+    }
   }
 
   update(companyId: string, id: string, input: CashDocumentInput): Promise<CashDocument> {
@@ -134,10 +142,17 @@ export class DocumentsService {
    * Аль нэг алхам (жишээ нь хаалттай үе) алдаа гарвал дугаар, бичилт бүгд буцна.
    */
   post(companyId: string, id: string, userId: string): Promise<CashDocument> {
-    return this.dbs.withTenant(companyId, async (tx) => {
+    return this.dbs.withTenant(companyId, (tx) => this.postIn(tx, companyId, id, userId));
+  }
+
+  /** Гаднаас (банкны хуулга) өөрийн transaction дотроос дуудна */
+  async postIn(tx: Tx, companyId: string, id: string, userId: string): Promise<CashDocument> {
+    {
       const doc = await this.lock(tx, companyId, id);
       if (doc.status !== 'draft') throw new ConflictException('Зөвхөн ноорог баримтыг батлах боломжтой');
-      const cba = await this.validate(tx, companyId, doc, { lockAccount: true });
+      const cba = await this.validate(tx, companyId, doc, {
+        lockAccount: true,
+      });
       if (doc.type === 'payment') await assertCashSufficient(tx, companyId, cba, doc.date, doc.amount);
 
       const currencies = await this.accountCurrencies(tx, companyId, [cba.accountId, doc.counterAccountId]);
@@ -172,10 +187,17 @@ export class DocumentsService {
       const now = new Date();
       await tx
         .update(cashDocuments)
-        .set({ status: 'posted', number, journalEntryId: entry.id, postedBy: userId, postedAt: now, updatedAt: now })
+        .set({
+          status: 'posted',
+          number,
+          journalEntryId: entry.id,
+          postedBy: userId,
+          postedAt: now,
+          updatedAt: now,
+        })
         .where(and(eq(cashDocuments.companyId, companyId), eq(cashDocuments.id, id)));
       return this.load(tx, companyId, id);
-    });
+    }
   }
 
   /**
@@ -195,7 +217,10 @@ export class DocumentsService {
       if (doc.type === 'receipt') await assertCashSufficient(tx, companyId, cba, input.date, doc.amount);
 
       const reason = input.reason?.trim();
-      const description = `Цуцлав: ${doc.number} ${doc.description}${reason ? ` (${reason})` : ''}`.slice(0, DESCRIPTION_MAX);
+      const description = `Цуцлав: ${doc.number} ${doc.description}${reason ? ` (${reason})` : ''}`.slice(
+        0,
+        DESCRIPTION_MAX,
+      );
       const reversal = await this.journal.reverseEntry(tx, {
         companyId,
         userId,
@@ -232,20 +257,36 @@ export class DocumentsService {
     companyId: string,
     cba: CashBankAccountRow,
     input: CashDocumentInput,
-  ): Promise<{ amount: string; currency: string | null; amountCurrency: string | null; rate: string | null }> {
+  ): Promise<{
+    amount: string;
+    currency: string | null;
+    amountCurrency: string | null;
+    rate: string | null;
+  }> {
     const currency = (await this.accountCurrencies(tx, companyId, [cba.accountId])).get(cba.accountId) ?? null;
     if (!currency) {
       if (input.amountCurrency || input.rate) {
         throw new BadRequestException(`${cba.name} нь төгрөгийн данс тул валютын дүн, ханш оруулахгүй`);
       }
-      return { amount: new Decimal(input.amount).toFixed(2), currency: null, amountCurrency: null, rate: null };
+      return {
+        amount: new Decimal(input.amount).toFixed(2),
+        currency: null,
+        amountCurrency: null,
+        rate: null,
+      };
     }
     if (!input.amountCurrency || !input.rate || new Decimal(input.amountCurrency).lte(0)) {
       throw new BadRequestException(`${cba.name} нь ${currency} валютын данс — валютын дүн, ханшийг оруулна уу`);
     }
     const amount = mntFromCurrency(input.amountCurrency, input.rate);
-    if (new Decimal(amount).lte(0)) throw new BadRequestException('Төгрөгийн дүн 0 болж байна — ханш, дүнгээ шалгана уу');
-    return { amount, currency, amountCurrency: new Decimal(input.amountCurrency).toFixed(2), rate: input.rate };
+    if (new Decimal(amount).lte(0))
+      throw new BadRequestException('Төгрөгийн дүн 0 болж байна — ханш, дүнгээ шалгана уу');
+    return {
+      amount,
+      currency,
+      amountCurrency: new Decimal(input.amountCurrency).toFixed(2),
+      rate: input.rate,
+    };
   }
 
   private async accountCurrencies(tx: Tx, companyId: string, ids: string[]): Promise<Map<string, string | null>> {

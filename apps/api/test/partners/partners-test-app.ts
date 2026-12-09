@@ -144,6 +144,7 @@ export function client(ctx: PartnersTestContext, companyId: string, role = 'owne
 export type Client = ReturnType<typeof client>;
 
 export interface PartnerDto {
+  bankAccounts?: string[];
   id: string;
   code: string;
   type: 'organization' | 'individual';

@@ -1,7 +1,10 @@
 import { Module } from '@nestjs/common';
+import { ArapModule } from '../arap/arap.module';
 import { LedgerModule } from '../ledger/ledger.module';
 import { CashBankAccountsController } from './accounts/cash-bank-accounts.controller';
 import { CashBankAccountsService } from './accounts/cash-bank-accounts.service';
+import { BankStatementsController } from './bank-statements/bank-statements.controller';
+import { BankStatementsService } from './bank-statements/bank-statements.service';
 import { DocumentsController } from './documents/documents.controller';
 import { DocumentsService } from './documents/documents.service';
 import { TreasurySetupService } from './setup/treasury-setup.service';
@@ -16,9 +19,9 @@ import { TransfersService } from './transfers/transfers.service';
  * (өөрийн transaction дотор, source=treasury) үүсгэнэ.
  */
 @Module({
-  imports: [LedgerModule],
-  controllers: [CashBankAccountsController, TemplatesController, DocumentsController, TransfersController],
-  providers: [CashBankAccountsService, TemplatesService, DocumentsService, TransfersService, TreasurySetupService],
+  imports: [LedgerModule, ArapModule],
+  controllers: [CashBankAccountsController, TemplatesController, DocumentsController, TransfersController, BankStatementsController],
+  providers: [CashBankAccountsService, TemplatesService, DocumentsService, TransfersService, TreasurySetupService, BankStatementsService],
   exports: [TreasurySetupService],
 })
 export class TreasuryModule {}

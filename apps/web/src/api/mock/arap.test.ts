@@ -48,8 +48,8 @@ describe('arap mock API', () => {
     id = (code) => accounts.find((x) => x.code === code)!.id;
     expect(accounts.find((x) => x.code === '1201')!.partnerLedger).toBe('receivable');
     expect(accounts.find((x) => x.code === '3101')!.partnerLedger).toBe('payable');
-    a = await api.createPartner({ type: 'organization', name: 'Анар ХХК', registrationNumber: '7300002', isVatPayer: false, isCustomer: true, isSupplier: false });
-    b = await api.createPartner({ type: 'organization', name: 'Бат ХХК', registrationNumber: '7300003', isVatPayer: false, isCustomer: true, isSupplier: false });
+    a = await api.createPartner({ type: 'organization', name: 'Анар ХХК', registrationNumber: '7300002', isVatPayer: false, isCustomer: true, isSupplier: false, bankAccounts: [] });
+    b = await api.createPartner({ type: 'organization', name: 'Бат ХХК', registrationNumber: '7300003', isVatPayer: false, isCustomer: true, isSupplier: false, bankAccounts: [] });
     const r1 = await post('2026-01-10', [{ code: '1201', debit: '1000.00', partnerId: a.id }, { code: '6101', credit: '1000.00' }]);
     const r2 = await post('2026-02-10', [{ code: '1201', debit: '500.00', partnerId: a.id }, { code: '6101', credit: '500.00' }]);
     const r3 = await post('2026-03-01', [{ code: '1101', debit: '700.00' }, { code: '1201', credit: '700.00', partnerId: a.id }]);

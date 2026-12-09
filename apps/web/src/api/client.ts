@@ -1,4 +1,17 @@
 import type {
+  BankRule,
+  BankRuleInput,
+  BankStatementImport,
+  BankStatementImportInput,
+  BankStatementImportProfile,
+  BankStatementImportResult,
+  BankStatementLine,
+  BankStatementLineQuery,
+  BulkPostResult,
+  PostBankStatementLineInput,
+} from '@sanhuu/shared';
+export type BankLineListQuery = Omit<BankStatementLineQuery, 'page' | 'pageSize'> & { page?: number; pageSize?: number };
+import type {
   ArapSummary,
   CashFlowReport,
   EquityChangesReport,
@@ -379,6 +392,21 @@ export interface ApiClient {
   createAllocation(input: AllocationInput): Promise<PaymentAllocation>;
   deleteAllocation(id: string): Promise<void>;
   listUnallocatedPayments(query: UnallocatedPaymentsQuery): Promise<UnallocatedPayment[]>;
+
+  // Банкны хуулга (Iteration 14)
+  getImportProfile(cashBankAccountId: string): Promise<BankStatementImportProfile | null>;
+  saveImportProfile(cashBankAccountId: string, profile: BankStatementImportProfile): Promise<BankStatementImportProfile>;
+  importBankStatement(input: BankStatementImportInput): Promise<BankStatementImportResult>;
+  listBankStatementImports(cashBankAccountId: string): Promise<BankStatementImport[]>;
+  listBankStatementLines(query: BankLineListQuery): Promise<Paginated<BankStatementLine>>;
+  postBankStatementLine(id: string, input: PostBankStatementLineInput): Promise<BankStatementLine>;
+  ignoreBankStatementLine(id: string): Promise<BankStatementLine>;
+  restoreBankStatementLine(id: string): Promise<BankStatementLine>;
+  postSuggestedBankLines(ids: string[]): Promise<BulkPostResult>;
+  listBankRules(): Promise<BankRule[]>;
+  createBankRule(input: BankRuleInput): Promise<BankRule>;
+  updateBankRule(id: string, input: BankRuleInput): Promise<BankRule>;
+  deleteBankRule(id: string): Promise<void>;
 
   // Авлага / өглөг (arap)
   getArapSummary(date?: string): Promise<ArapSummary>;

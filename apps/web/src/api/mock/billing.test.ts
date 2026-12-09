@@ -89,7 +89,7 @@ describe('mock billing', () => {
     expect(info.subscription!.status).toBe('read_only');
     expect(info).toMatchObject({ canWrite: false, daysLeft: 0 });
 
-    const err = await errorOf(api.createPartner({ type: 'organization', name: 'Шинэ', isVatPayer: false, isCustomer: true, isSupplier: false }));
+    const err = await errorOf(api.createPartner({ type: 'organization', name: 'Шинэ', isVatPayer: false, isCustomer: true, isSupplier: false, bankAccounts: [] }));
     expect(err).toBeInstanceOf(PaymentRequiredError);
     expect((err as ApiRequestError).status).toBe(402);
     expect(events).toBe(1);

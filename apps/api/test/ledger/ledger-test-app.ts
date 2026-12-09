@@ -101,6 +101,9 @@ export async function destroyLedgerTestApp(ctx: LedgerTestContext | undefined): 
     await db.withTenant(id, async (tx) => {
       // arap → treasury → ledger → partners (FK дарааллаар)
       await tx.execute(sql`delete from arap.settlements where company_id = ${id}`);
+      await tx.execute(sql`delete from treasury.bank_statement_lines where company_id = ${id}`);
+      await tx.execute(sql`delete from treasury.bank_statement_imports where company_id = ${id}`);
+      await tx.execute(sql`delete from treasury.bank_rules where company_id = ${id}`);
       await tx.execute(sql`delete from treasury.cash_documents where company_id = ${id}`);
       await tx.execute(sql`delete from treasury.cash_document_sequences where company_id = ${id}`);
       await tx.execute(sql`delete from treasury.transaction_templates where company_id = ${id}`);

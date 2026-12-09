@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { BankRuleInput, BankStatementImportInput, BankStatementImportProfile, PostBankStatementLineInput } from '@sanhuu/shared';
 import type { AutoSettleInput, Item, CreateSettlementInput, OpenItemQuery, PartnerLedger } from '@sanhuu/shared';
 import type { CurrencyCode, ExchangeRateQuery, PostFxRevaluationInput, UpsertExchangeRatesInput, YearEndCloseInput } from '@sanhuu/shared';
 import type {
@@ -74,6 +75,7 @@ import type {
   AllocationListQuery,
   InvoiceInput,
   InvoiceListQuery,
+  BankLineListQuery,
   CashDocumentListQuery,
   FixedAssetListQuery,
   PayrollEmployeeListQuery,
@@ -460,6 +462,78 @@ export function useSaveTransactionTemplate() {
 }
 
 /* ---------------- Мөнгөн баримт ---------------- */
+
+/* ---------------- Банкны хуулга ---------------- */
+
+export function useImportProfile(accountId: string | null) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: ['tenant', cid, 'treasury', 'bank', 'profile', accountId],
+    queryFn: () => api.getImportProfile(accountId!),
+    enabled: enabled && !!accountId,
+  });
+}
+
+export function useBankStatementLines(query: BankLineListQuery | null) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: ['tenant', cid, 'treasury', 'bank', 'lines', query],
+    queryFn: () => api.listBankStatementLines(query!),
+    enabled: enabled && !!query,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useImportBankStatement() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: async ({ input, profile }: { input: BankStatementImportInput; profile: BankStatementImportProfile }) => {
+      await api.saveImportProfile(input.cashBankAccountId, profile);
+      return api.importBankStatement(input);
+    },
+    onSuccess: invalidate,
+  });
+}
+
+export function usePostBankLine() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: PostBankStatementLineInput }) => api.postBankStatementLine(id, input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useBankLineAction() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: ({ id, action }: { id: string; action: 'ignore' | 'restore' }) =>
+      action === 'ignore' ? api.ignoreBankStatementLine(id) : api.restoreBankStatementLine(id),
+    onSuccess: invalidate,
+  });
+}
+
+export function usePostSuggestedBankLines() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (ids: string[]) => api.postSuggestedBankLines(ids), onSuccess: invalidate });
+}
+
+export function useBankRules() {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: ['tenant', cid, 'treasury', 'bank', 'rules'], queryFn: () => api.listBankRules(), enabled });
+}
+
+export function useSaveBankRule() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: (v: { id?: string; input: BankRuleInput }) => (v.id ? api.updateBankRule(v.id, v.input) : api.createBankRule(v.input)),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteBankRule() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (id: string) => api.deleteBankRule(id), onSuccess: invalidate });
+}
 
 export function useCashDocuments(query: CashDocumentListQuery) {
   const { cid, enabled } = useTenant();

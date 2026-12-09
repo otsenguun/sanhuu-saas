@@ -74,7 +74,7 @@ describe('mock ebarimt API', () => {
     companyStore.set(c.id);
     const accounts = await api.listAccounts();
     revenueId = accounts.find((a: Account) => a.code === '6101')!.id;
-    customer = await api.createPartner({ type: 'individual', name: 'Иргэн', registrationNumber: null, isVatPayer: false, isCustomer: true, isSupplier: false });
+    customer = await api.createPartner({ type: 'individual', name: 'Иргэн', registrationNumber: null, isVatPayer: false, isCustomer: true, isSupplier: false, bankAccounts: [] });
     invoiceId = (await api.postInvoice('sales', (await draftInvoice('1000.00')).id)).id;
   });
 

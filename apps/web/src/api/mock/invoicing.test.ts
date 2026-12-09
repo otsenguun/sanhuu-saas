@@ -36,8 +36,8 @@ describe('mock invoicing API', () => {
     companyStore.set(c.id);
     const accounts = await api.listAccounts();
     byCode = (code) => accounts.find((a: Account) => a.code === code)!.id;
-    customer = await api.createPartner({ type: 'organization', name: 'Худалдан авагч ХХК', registrationNumber: String(regSeq++), isVatPayer: true, isCustomer: true, isSupplier: false });
-    supplier = await api.createPartner({ type: 'organization', name: 'Нийлүүлэгч ХХК', registrationNumber: String(regSeq++), isVatPayer: true, isCustomer: false, isSupplier: true });
+    customer = await api.createPartner({ type: 'organization', name: 'Худалдан авагч ХХК', registrationNumber: String(regSeq++), isVatPayer: true, isCustomer: true, isSupplier: false, bankAccounts: [] });
+    supplier = await api.createPartner({ type: 'organization', name: 'Нийлүүлэгч ХХК', registrationNumber: String(regSeq++), isVatPayer: true, isCustomer: false, isSupplier: true, bankAccounts: [] });
     const bank = await api.createCashBankAccount({ kind: 'bank', name: 'Хаан банк', accountId: byCode('1102'), bankName: 'Хаан банк', bankAccountNumber: '5000111222' });
     bankId = bank.id;
   }
@@ -213,7 +213,7 @@ describe('mock invoicing API', () => {
 
   it('rejects allocations with the wrong partner, direction, account or status', async () => {
     const inv = await api.postInvoice('sales', (await draftSales()).id);
-    const other = await api.createPartner({ type: 'organization', name: 'Бусад ХХК', registrationNumber: String(regSeq++), isVatPayer: false, isCustomer: true, isSupplier: false });
+    const other = await api.createPartner({ type: 'organization', name: 'Бусад ХХК', registrationNumber: String(regSeq++), isVatPayer: false, isCustomer: true, isSupplier: false, bankAccounts: [] });
     const otherPartnerDoc = await postedReceipt('100.00', other.id);
     await errorOf(api.createAllocation({ cashDocumentId: otherPartnerDoc.id, invoiceId: inv.id, amount: '100.00' }), 400);
 

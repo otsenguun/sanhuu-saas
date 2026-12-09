@@ -245,15 +245,15 @@ describe('mock treasury API', () => {
       registrationNumber: '6011223',
       isVatPayer: true,
       isCustomer: true,
-      isSupplier: false,
+      isSupplier: false, bankAccounts: [],
     });
     expect(p.code).toBe('Х-00006');
     await expectApiError(
-      api.createPartner({ type: 'organization', name: 'Давхар', registrationNumber: '6011223', isVatPayer: false, isCustomer: true, isSupplier: false }),
+      api.createPartner({ type: 'organization', name: 'Давхар', registrationNumber: '6011223', isVatPayer: false, isCustomer: true, isSupplier: false, bankAccounts: [] }),
       409,
     );
     await expectApiError(
-      api.createPartner({ type: 'individual', name: 'Буруу регистр', registrationNumber: '1234567', isVatPayer: false, isCustomer: true, isSupplier: false }),
+      api.createPartner({ type: 'individual', name: 'Буруу регистр', registrationNumber: '1234567', isVatPayer: false, isCustomer: true, isSupplier: false, bankAccounts: [] }),
       400,
     );
     expect(await api.lookupRegistry('2765432')).toMatchObject({ found: true, name: 'Говь Тэх ХХК', isVatPayer: true });

@@ -7,6 +7,7 @@ import { isUuid } from '../../platform/uuid';
 import { formatPartnerCode, INVALID_REGNO_MESSAGE, isValidRegNo, normalizeRegNo } from './domain/regno';
 import {
   escapeLike,
+  normalizeBankAccounts,
   optionalText,
   PG_UNIQUE_VIOLATION,
   type PartnerRow,
@@ -75,6 +76,7 @@ export class PartnersService {
             isVatPayer: input.isVatPayer ?? false,
             isCustomer: input.isCustomer ?? true,
             isSupplier: input.isSupplier ?? false,
+            bankAccounts: normalizeBankAccounts(input.bankAccounts ?? []),
             phone: optionalText(input.phone) ?? null,
             email: optionalText(input.email) ?? null,
             address: optionalText(input.address) ?? null,
@@ -117,6 +119,7 @@ export class PartnersService {
         if (input.isCustomer !== undefined) patch.isCustomer = input.isCustomer;
         if (input.isSupplier !== undefined) patch.isSupplier = input.isSupplier;
         if (input.isActive !== undefined) patch.isActive = input.isActive;
+        if (input.bankAccounts !== undefined) patch.bankAccounts = normalizeBankAccounts(input.bankAccounts);
         if (input.phone !== undefined) patch.phone = optionalText(input.phone);
         if (input.email !== undefined) patch.email = optionalText(input.email);
         if (input.address !== undefined) patch.address = optionalText(input.address);

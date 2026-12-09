@@ -210,6 +210,21 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
     updateTransactionTemplate: (id, input) =>
       request('PATCH', `/treasury/templates/${enc(id)}`, { ...tenant, body: input }),
 
+    // Treasury: bank statements
+    getImportProfile: (id) => request('GET', `/treasury/accounts/${enc(id)}/import-profile`, tenant),
+    saveImportProfile: (id, p) => request('PUT', `/treasury/accounts/${enc(id)}/import-profile`, { ...tenant, body: p }),
+    importBankStatement: (input) => request('POST', '/treasury/bank-statements/import', { ...tenant, body: input }),
+    listBankStatementImports: (id) => request('GET', '/treasury/bank-statements/imports', { ...tenant, query: { cashBankAccountId: id } }),
+    listBankStatementLines: (q) => request('GET', '/treasury/bank-statements/lines', { ...tenant, query: q }),
+    postBankStatementLine: (id, input) => request('POST', `/treasury/bank-statements/lines/${enc(id)}/post`, { ...tenant, body: input }),
+    ignoreBankStatementLine: (id) => request('POST', `/treasury/bank-statements/lines/${enc(id)}/ignore`, tenant),
+    restoreBankStatementLine: (id) => request('POST', `/treasury/bank-statements/lines/${enc(id)}/restore`, tenant),
+    postSuggestedBankLines: (ids) => request('POST', '/treasury/bank-statements/lines/post-suggested', { ...tenant, body: { ids } }),
+    listBankRules: () => request('GET', '/treasury/bank-rules', tenant),
+    createBankRule: (input) => request('POST', '/treasury/bank-rules', { ...tenant, body: input }),
+    updateBankRule: (id, input) => request('PUT', `/treasury/bank-rules/${enc(id)}`, { ...tenant, body: input }),
+    deleteBankRule: (id) => request('DELETE', `/treasury/bank-rules/${enc(id)}`, tenant),
+
     // Treasury: documents
     listCashDocuments: (q) => request('GET', '/treasury/documents', { ...tenant, query: q }),
     createCashDocument: (input) => request('POST', '/treasury/documents', { ...tenant, body: input }),
