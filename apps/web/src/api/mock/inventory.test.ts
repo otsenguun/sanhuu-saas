@@ -143,4 +143,23 @@ describe('mock inventory API', () => {
       409,
     );
   });
+
+  it('opening balances: no journal, 409 on prior movements, reconciliation, cancel', async () => {
+    const wh2 = (await api.listWarehouses()).find((w) => w.code === '02')!.id;
+    const it1 = item('БР-001').id;
+    const input = { warehouseId: wh2, date: '2026-01-01', description: 'Эхний үлдэгдэл', lines: [{ itemId: it1, quantity: '10.5', unitCost: '100.333333' }] };
+    const d = await api.createInventoryOpening(input);
+    expect(d).toMatchObject({ isOpening: true, status: 'posted', journalEntryId: null, totalAmount: '1053.50' });
+    expect(d.number).toMatch(/^ОР-2026-[0-9]{5}$/);
+    const ov = await api.getInventoryOpening();
+    expect(ov.documents.map((x) => x.id)).toEqual([d.id]);
+    const total = ov.reconciliation.reduce((a, r) => a + Number(r.stockAmount), 0);
+    expect(total).toBeCloseTo(1053.5);
+    for (const r of ov.reconciliation) expect(r.difference).toBe((Number(r.stockAmount) - Number(r.ledgerAmount)).toFixed(2));
+    await expectApiError(api.createInventoryOpening(input), 409);
+    await expectApiError(api.createInventoryOpening({ ...input, warehouseId: whId }), 409);
+    await expectApiError(api.createInventoryOpening({ ...input, lines: [...input.lines, ...input.lines] }), 400);
+    await api.cancelInventoryDocument(d.id, { date: '2026-12-02', reason: '' });
+    expect((await api.getInventoryOpening()).reconciliation.reduce((a, r) => a + Number(r.stockAmount), 0)).toBe(0);
+  });
 });

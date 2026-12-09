@@ -10,7 +10,7 @@ import {
 import { useCurrentCompany, useInventoryDocuments, useWarehouses } from '@/api/hooks';
 import type { InventoryDocListQuery } from '@/api/client';
 import { Amount, DateRangeFields } from '@/components/ledger';
-import { InvStatusBadge, InvTypeBadge, WarehouseSelect } from '@/components/inventory';
+import { InvStatusBadge, InvTypeBadge, OpeningBadge, WarehouseSelect } from '@/components/inventory';
 import { Pagination } from '@/components/Pagination';
 import { Card, EmptyState, ErrorAlert, Input, LinkButton, PageHeader, PageLoader, Select } from '@/components/ui';
 import { cn } from '@/lib/cn';
@@ -137,6 +137,7 @@ export function InventoryDocumentsPage() {
                     </td>
                     <td className="px-3 py-1.5">
                       <InvTypeBadge type={d.type} />
+                      {d.isOpening && <span className="ml-1"><OpeningBadge /></span>}
                     </td>
                     <td className="px-3 py-1.5 whitespace-nowrap text-slate-600">
                       {d.warehouse.name}

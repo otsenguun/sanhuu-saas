@@ -71,6 +71,7 @@ export const MODULE_GROUPS: ModuleGroup[] = [
           { label: 'Баримт', to: '/inventory/documents' },
           { label: 'Бараа', to: '/inventory/items' },
           { label: 'Агуулах', to: '/inventory/warehouses' },
+          { label: 'Эхний үлдэгдэл', to: '/inventory/opening-balances' },
           { label: 'Үлдэгдэл', to: '/inventory/reports/balance' },
           { label: 'Товчоо', to: '/inventory/reports/summary' },
           { label: 'Барааны карт', to: '/inventory/reports/item-card', keywords: ['item card', 'stock card'] },

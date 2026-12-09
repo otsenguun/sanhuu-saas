@@ -161,3 +161,7 @@ export function ItemPicker({
     </div>
   );
 }
+
+export function OpeningBadge() {
+  return <Badge tone="blue">Эхний үлдэгдэл</Badge>;
+}

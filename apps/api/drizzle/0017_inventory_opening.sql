@@ -1,0 +1,1 @@
+ALTER TABLE "inventory"."documents" ADD COLUMN "is_opening" boolean DEFAULT false NOT NULL;

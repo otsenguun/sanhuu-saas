@@ -23,6 +23,7 @@ import { assertDate } from '../../ledger/ledger.common';
 import { d, fmtMoney, fmtQty, fmtUnitCost, receiptAmount } from '../domain/costing';
 
 type DocRow = typeof inventoryDocuments.$inferSelect;
+export const OPENING_DOC_MSG = 'Эхний үлдэгдлийн баримтыг засах боломжгүй — цуцлаад дахин оруулна уу';
 export const SOURCE_INVOICE_MSG = 'Нэхэмжлэхээс үүссэн баримт — нэхэмжлэхээр цуцална';
 const toWh = alias(warehouses, 'to_wh');
 
@@ -138,6 +139,7 @@ export class InventoryDocumentsService {
     return this.dbs.withTenant(companyId, async (tx) => {
       const doc = await this.lock(tx, companyId, id);
       if (doc.sourceInvoiceId) throw new ConflictException(SOURCE_INVOICE_MSG);
+      if (doc.isOpening) throw new ConflictException(OPENING_DOC_MSG);
       if (doc.status !== 'draft') throw new ConflictException('Зөвхөн ноорог баримтыг засах боломжтой');
       if (doc.type !== input.type) throw new BadRequestException('Баримтын төрлийг өөрчлөх боломжгүй');
       await this.validateInput(tx, companyId, input);
@@ -157,6 +159,7 @@ export class InventoryDocumentsService {
     return this.dbs.withTenant(companyId, async (tx) => {
       const doc = await this.lock(tx, companyId, id);
       if (doc.sourceInvoiceId) throw new ConflictException(SOURCE_INVOICE_MSG);
+      if (doc.isOpening) throw new ConflictException(OPENING_DOC_MSG);
       if (doc.status !== 'draft') {
         throw new ConflictException('Батлагдсан баримтыг устгах боломжгүй — цуцлах үйлдлийг ашиглана уу');
       }
@@ -292,6 +295,13 @@ export class InventoryDocumentsService {
     return this.validate(tx, companyId, { ...h, itemIds: input.lines.map((l) => l.itemId) });
   }
 
+  /** ДОТООД: баримтуудын summary жагсаалт */
+  async summaries(tx: Tx, companyId: string, ids: string[]): Promise<InventoryDocumentSummary[]> {
+    const rows = await this.selectHeaders(tx, companyId, ids);
+    const aggs = await this.lineAggregates(tx, companyId, ids);
+    return rows.map((r) => toSummary(r, aggs.get(r.doc.id)));
+  }
+
   private selectHeaders(tx: Tx, companyId: string, ids: string[]) {
     if (!ids.length) return Promise.resolve([] as HeaderRow[]);
     const counterAcc = alias(accounts, 'counter_acc');
@@ -361,6 +371,7 @@ function toSummary(h: HeaderRow, agg: { count: number; total: string | null } | 
     totalAmount: agg?.total ?? null,
     lineCount: agg?.count ?? 0,
     sourceInvoice: h.srcInvoice,
+    isOpening: h.doc.isOpening,
   };
 }
 

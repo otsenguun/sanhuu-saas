@@ -3,6 +3,8 @@ import { LedgerModule } from '../ledger/ledger.module';
 import { InventoryDocumentsController } from './documents/inventory-documents.controller';
 import { InventoryPostingService } from './posting/inventory-posting.service';
 import { InventoryDocumentsService } from './documents/inventory-documents.service';
+import { InventoryOpeningController } from './opening/inventory-opening.controller';
+import { InventoryOpeningService } from './opening/inventory-opening.service';
 import { ItemsController } from './items/items.controller';
 import { ItemsService } from './items/items.service';
 import { InventoryReportsController } from './reports/inventory-reports.controller';
@@ -32,6 +34,7 @@ import { InventorySettingsService } from './settings/inventory-settings.service'
     InventoryReportsController,
     // --- агент B ---
     InventoryDocumentsController,
+    InventoryOpeningController,
   ],
   providers: [
     InventorySettingsService,
@@ -42,6 +45,7 @@ import { InventorySettingsService } from './settings/inventory-settings.service'
     // --- агент B ---
     InventoryDocumentsService,
     InventoryPostingService,
+    InventoryOpeningService,
   ],
   exports: [InventorySettingsService, InventoryDocumentsService, InventoryPostingService],
 })

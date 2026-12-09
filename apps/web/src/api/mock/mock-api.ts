@@ -105,6 +105,8 @@ import type { z } from 'zod';
 import {
   CancelInventoryDocumentInput,
   InventoryDocumentInput,
+  InventoryOpeningInput,
+  type InventoryOpeningOverview,
   InventoryDocumentPrefix,
   InventoryDocumentTypeLabel,
   InventorySettingsInput,
@@ -145,6 +147,7 @@ import {
   computeItemCard,
   computeSummaryReport,
   lineAmount,
+  unitCostOf,
   planPosting,
   type StockMovement,
 } from './inventory-logic';
@@ -449,6 +452,8 @@ type StoredInvDoc = {
   createdAt: string;
   /** Нэхэмжлэхээс үүссэн бол нэхэмжлэхийн id (inventory-оос засах/цуцлах хориотой) */
   sourceInvoiceId?: string | null;
+  /** Эхний үлдэгдлийн баримт (журналгүй) */
+  isOpening?: boolean;
 };
 
 /** Бараа материал (хуучин өгөгдөлд байхгүй — stockState() үүсгэнэ) */
@@ -2180,6 +2185,7 @@ function hydrateInvDoc(c: MockCompany, d: StoredInvDoc): InventoryDocument {
     postedAt: d.postedAt,
     cancelledAt: d.cancelledAt,
     sourceInvoice: sourceInvoiceOf(c, d),
+    isOpening: d.isOpening === true,
   };
 }
 
@@ -2396,6 +2402,101 @@ function invDocSummary(c: MockCompany, d: StoredInvDoc): InventoryDocumentSummar
   const { counterAccount: _a, lines: _l, journalEntryId: _j, reversalEntryId: _r, postedAt: _p, cancelledAt: _c, ...summary } = hydrateInvDoc(c, d);
   void [_a, _l, _j, _r, _p, _c];
   return summary;
+}
+
+/** Эхний үлдэгдлийн баримт үүсгэнэ: журналгүй, шууд posted, хөдөлгөөн үүсгэнэ */
+export function createOpeningInvDocIn(c: MockCompany, input: InventoryOpeningInput, postedAt = nowIso()): StoredInvDoc {
+  inventorySettingsIn(c);
+  const data = parse(InventoryOpeningInput, input);
+  const st = stockState(c);
+  const wh = st.warehouses.find((w) => w.id === data.warehouseId);
+  if (!wh) fail(400, 'Агуулах олдсонгүй');
+  if (!wh.isActive) fail(400, `«${wh.name}» агуулах идэвхгүй байна`);
+  if (!periodFor(c, data.date)) fail(400, `${data.date} огноонд тохирох тайлант үе бүртгэгдээгүй байна`);
+  const cancelled = new Set(st.docs.filter((d) => d.status === 'cancelled').map((d) => d.id));
+  data.lines.forEach((l, i) => {
+    const it = st.items.find((x) => x.id === l.itemId);
+    if (!it) fail(400, `${i + 1}-р мөр: бараа олдсонгүй`);
+    if (!it.isActive) fail(400, `${i + 1}-р мөр: «${it.name}» бараа идэвхгүй байна`);
+    if (st.movements.some((m) => m.itemId === l.itemId && m.warehouseId === data.warehouseId && !cancelled.has(m.documentId))) {
+      fail(409, `«${it.name}» бараа энэ агуулахад өмнө нь хөдөлгөөнтэй тул эхний үлдэгдэл оруулах боломжгүй`);
+    }
+  });
+  const year = data.date.slice(0, 4);
+  const seqKey = `ОР-${year}`;
+  const number = `ОР-${year}-${String((st.seq[seqKey] ?? 0) + 1).padStart(5, '0')}`;
+  st.seq[seqKey] = (st.seq[seqKey] ?? 0) + 1;
+  const id = uid();
+  const lines = data.lines.map((l) => {
+    const amount = lineAmount(l.quantity, l.unitCost).toFixed(2);
+    return { id: uid(), itemId: l.itemId, quantity: l.quantity, unitCost: l.unitCost, countedQuantity: null, description: null, systemQuantity: '0', resultUnitCost: l.unitCost, amount };
+  });
+  for (const l of lines) {
+    st.movements.push({
+      id: uid(),
+      seq: ++st.mseq,
+      documentId: id,
+      documentNumber: number,
+      documentType: 'receipt',
+      reversal: false,
+      date: data.date,
+      description: data.description || 'Эхний үлдэгдэл',
+      itemId: l.itemId,
+      warehouseId: data.warehouseId,
+      quantity: l.quantity,
+      amount: l.amount,
+      unitCost: unitCostOf(l.amount, l.quantity),
+    });
+  }
+  const doc: StoredInvDoc = {
+    id,
+    type: 'receipt',
+    number,
+    status: 'posted',
+    date: data.date,
+    warehouseId: data.warehouseId,
+    toWarehouseId: null,
+    partnerId: null,
+    counterAccountId: null,
+    description: data.description || 'Эхний үлдэгдэл',
+    lines,
+    journalEntryId: null,
+    reversalEntryId: null,
+    postedAt,
+    cancelledAt: null,
+    createdAt: postedAt,
+    isOpening: true,
+  };
+  st.docs.push(doc);
+  return doc;
+}
+
+export function openingOverviewIn(c: MockCompany): InventoryOpeningOverview {
+  const st = stockState(c);
+  const settings = inventorySettingsIn(c);
+  const opening = st.docs.filter((d) => d.isOpening);
+  const stock = new Map<string, Decimal>();
+  const add = (k: string, v: Decimal.Value) => stock.set(k, (stock.get(k) ?? new Decimal(0)).plus(v));
+  if (settings.inventoryAccountId) add(settings.inventoryAccountId, 0);
+  for (const d of opening.filter((x) => x.status !== 'cancelled')) {
+    for (const l of d.lines) {
+      const acc = st.items.find((x) => x.id === l.itemId)?.inventoryAccountId ?? settings.inventoryAccountId;
+      if (acc) add(acc, l.amount ?? 0);
+    }
+  }
+  const entry = activeOpeningEntry(c);
+  const reconciliation = [...stock]
+    .map(([accountId, amt]) => {
+      const ledger = (entry?.lines ?? []).filter((l) => l.accountId === accountId).reduce((a, l) => a.plus(l.debit).minus(l.credit), new Decimal(0));
+      return { account: settingsAccountOf(c, accountId)!, stockAmount: amt.toFixed(2), ledgerAmount: ledger.toFixed(2), difference: amt.minus(ledger).toFixed(2) };
+    })
+    .filter((r) => r.account)
+    .sort((a, b) => a.account.code.localeCompare(b.account.code));
+  const documents = opening
+    .slice()
+    .sort((a, b) => (a.date === b.date ? b.createdAt.localeCompare(a.createdAt) : a.date < b.date ? 1 : -1))
+    .map((d) => invDocSummary(c, d));
+  return { documents, reconciliation, ledgerOpeningDate: entry?.date ?? null };
 }
 
 function listInvDocsIn(c: MockCompany, q: InventoryDocListQuery): Paginated<InventoryDocumentSummary> {
@@ -5084,6 +5185,12 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         return hydrateItem(c, saveItemIn(c, id, input));
       }, true),
     listInventoryDocuments: (q) => run(() => listInvDocsIn(tenant().company, q), true),
+    getInventoryOpening: () => run(() => openingOverviewIn(tenant().company), true),
+    createInventoryOpening: (input) =>
+      run(() => {
+        const c = writer(WRITERS);
+        return hydrateInvDoc(c, createOpeningInvDocIn(c, input));
+      }, true),
     createInventoryDocument: (input) =>
       run(() => {
         const c = writer(WRITERS);

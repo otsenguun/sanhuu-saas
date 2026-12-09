@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { AutoSettleInput, CreateSettlementInput, OpenItemQuery, PartnerLedger } from '@sanhuu/shared';
+import type { AutoSettleInput, Item, CreateSettlementInput, OpenItemQuery, PartnerLedger } from '@sanhuu/shared';
 import type { CurrencyCode, ExchangeRateQuery, PostFxRevaluationInput, UpsertExchangeRatesInput, YearEndCloseInput } from '@sanhuu/shared';
 import type {
   OrgUnitInput,
@@ -49,6 +49,7 @@ import type {
   ItemCardQuery,
   ItemInput,
   StockBalanceQuery,
+  InventoryOpeningInput,
   StockSummaryQuery,
   WarehouseInput,
 } from '@sanhuu/shared';
@@ -1012,6 +1013,24 @@ export function useItems(query: InventoryItemListQuery, opts: { enabled?: boolea
   });
 }
 
+/** Бүх идэвхтэй бараа (хуудаслалтаар) — Excel-ээс буулгасан кодыг шийдвэрлэхэд */
+export function useAllActiveItems() {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: inv(cid, 'items', 'all-active'),
+    queryFn: async () => {
+      const all: Item[] = [];
+      for (let page = 1; page <= 100; page++) {
+        const r = await api.listItems({ isActive: 'true', page, pageSize: 200 } as InventoryItemListQuery);
+        all.push(...r.items);
+        if (all.length >= r.total || r.items.length === 0) break;
+      }
+      return all;
+    },
+    enabled,
+  });
+}
+
 export function useSaveItem() {
   const invalidate = useInvalidateTenant();
   return useMutation({
@@ -1065,6 +1084,16 @@ export function useCancelInventoryDocument() {
     mutationFn: ({ id, input }: { id: string; input: CancelInventoryDocumentInput }) => api.cancelInventoryDocument(id, input),
     onSuccess: invalidate,
   });
+}
+
+export function useInventoryOpening() {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: inv(cid, 'opening'), queryFn: () => api.getInventoryOpening(), enabled });
+}
+
+export function useCreateInventoryOpening() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: InventoryOpeningInput) => api.createInventoryOpening(input), onSuccess: invalidate });
 }
 
 export function useStockBalance(query: StockBalanceQuery) {

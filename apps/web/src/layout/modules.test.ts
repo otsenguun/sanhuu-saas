@@ -15,6 +15,7 @@ describe('matchNav', () => {
   it('matches detail/edit/new pages and query strings', () => {
     expect(m('/sales/invoices/123/edit')).toEqual(['settlements', 'Авлага', 'Борлуулалтын нэхэмжлэх']);
     expect(m('/inventory/documents/new?type=receipt')).toEqual(['inventory', 'Баримт', undefined]);
+    expect(m('/inventory/opening-balances')).toEqual(['inventory', 'Эхний үлдэгдэл', undefined]);
     expect(m('/payroll/runs/5/payslips/9')?.[1]).toBe('Цалингийн тооцоо');
     expect(m('/partners?q=a#x')?.[0]).toBe('partners');
     expect(m('/journal/')?.[0]).toBe('journal');

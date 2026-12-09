@@ -120,6 +120,13 @@
       "when": 1796370501200,
       "tag": "0016_fx_currency",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796833058316,
+      "tag": "0017_inventory_opening",
+      "breakpoints": true
     }
   ]
 }

@@ -119,7 +119,7 @@ export class InventoryPostingService {
       if (!lines.length) throw new BadRequestException('Баримтад мөр байхгүй байна');
 
       const settings = await this.settingsSvc.ensure(tx, companyId);
-      await this.assertOpenPeriod(tx, companyId, doc.date);
+      await this.assertOpenPeriod(tx, companyId, doc.date, doc.isOpening);
       await this.docs.validate(tx, companyId, { ...doc, itemIds: lines.map((l) => l.itemId) });
 
       const itemMap = await this.loadItems(tx, companyId, lines.map((l) => l.itemId));
@@ -205,7 +205,7 @@ export class InventoryPostingService {
       if (input.date < doc.date) {
         throw new BadRequestException(`Цуцлах огноо баримтын огнооноос (${doc.date}) өмнө байж болохгүй`);
       }
-      await this.assertOpenPeriod(tx, companyId, input.date);
+      await this.assertOpenPeriod(tx, companyId, input.date, doc.isOpening);
 
       const moves = await tx
         .select()
@@ -250,7 +250,31 @@ export class InventoryPostingService {
       const ctx: Ctx = { tx, companyId, doc, method: settings.costingMethod, bal, itemMap };
       for (const m of moves) {
         if (m.reversesMovementId) continue;
-        await this.reverseMovement(ctx, m, input.date);
+        await this.reverseMovement(ctx, m, doc.isOpening ? doc.date : input.date);
+      }
+      if (doc.isOpening) {
+        // Эхний үлдэгдлийг цуцалсны дараа сүүлийн хөдөлгөөний огноо/дарааллыг цуцлагдаагүй баримтуудаас дахин тооцно
+        for (const st of bal.values()) {
+          const [last] = await tx
+            .select({ date: sql<string | null>`max(${stockMovements.date})`, seq: sql<number | null>`max(${stockMovements.seq})` })
+            .from(stockMovements)
+            .innerJoin(
+              inventoryDocuments,
+              and(eq(inventoryDocuments.companyId, companyId), eq(inventoryDocuments.id, stockMovements.documentId)),
+            )
+            .where(
+              and(
+                eq(stockMovements.companyId, companyId),
+                eq(stockMovements.itemId, st.itemId),
+                eq(stockMovements.warehouseId, st.warehouseId),
+                sql`${inventoryDocuments.status} <> 'cancelled'`,
+                sql`${inventoryDocuments.id} <> ${id}`,
+              ),
+            );
+          st.lastDate = last?.date ?? null;
+          st.lastSeq = last?.seq === null || last?.seq === undefined ? null : Number(last.seq);
+          st.dirty = true;
+        }
       }
 
       let reversalId: string | null = null;
@@ -672,14 +696,14 @@ export class InventoryPostingService {
   }
 
   /** Огноо нээлттэй тайлант үед байх ёстой (хаахтай зэрэгцэхээс сэргийлж FOR SHARE) */
-  private async assertOpenPeriod(tx: Tx, companyId: string, date: string): Promise<void> {
+  private async assertOpenPeriod(tx: Tx, companyId: string, date: string, skipStatus = false): Promise<void> {
     const [period] = await tx
       .select()
       .from(fiscalPeriods)
       .where(and(eq(fiscalPeriods.companyId, companyId), lte(fiscalPeriods.startDate, date), gte(fiscalPeriods.endDate, date)))
       .for('share');
     if (!period) throw new BadRequestException(`${date} огноонд тохирох тайлант үе бүртгэгдээгүй байна`);
-    if (period.status !== 'open') {
+    if (!skipStatus && period.status !== 'open') {
       throw new BadRequestException(`${period.year} оны ${period.month}-р сарын тайлант үе хаагдсан байна`);
     }
   }

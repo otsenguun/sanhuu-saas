@@ -219,6 +219,10 @@ export const router = createBrowserRouter([
                     lazy: () => import('@/pages/inventory/DocumentFormPage').then((m) => ({ Component: m.InventoryDocumentFormPage })),
                   },
                   {
+                    path: '/inventory/opening-balances',
+                    lazy: () => import('@/pages/inventory/OpeningBalancesPage').then((m) => ({ Component: m.InventoryOpeningPage })),
+                  },
+                  {
                     path: '/inventory/reports/balance',
                     lazy: () => import('@/pages/inventory/ReportPages').then((m) => ({ Component: m.StockBalancePage })),
                   },

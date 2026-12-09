@@ -161,6 +161,8 @@ export const inventoryDocuments = inventory.table(
      * зайлсхийнэ) — апп удирдана. Ийм баримтыг inventory-оос засах/устгах/цуцлахгүй, нэхэмжлэхээр цуцална.
      */
     sourceInvoiceId: uuid('source_invoice_id'),
+    /** Эхний үлдэгдлийн (журналгүй) орлогын баримт */
+    isOpening: boolean('is_opening').notNull().default(false),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

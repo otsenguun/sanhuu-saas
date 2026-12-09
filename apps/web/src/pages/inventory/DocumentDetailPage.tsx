@@ -10,7 +10,7 @@ import {
   usePostInventoryDocument,
 } from '@/api/hooks';
 import { Amount } from '@/components/ledger';
-import { InvStatusBadge, InvTypeBadge, Qty } from '@/components/inventory';
+import { InvStatusBadge, InvTypeBadge, OpeningBadge, Qty } from '@/components/inventory';
 import { invoicePath } from '@/lib/invoicing';
 import { Button, Card, ConfirmDialog, ErrorAlert, Field, Input, LinkButton, Modal, PageHeader, PageLoader } from '@/components/ui';
 import { useToast } from '@/components/toast-context';
@@ -27,7 +27,7 @@ function InfoItem({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function CancelDialog({ doc, onClose }: { doc: InventoryDocument; onClose: () => void }) {
+export function CancelDialog({ doc, onClose }: { doc: Pick<InventoryDocument, 'id' | 'date' | 'number' | 'isOpening'>; onClose: () => void }) {
   const cancel = useCancelInventoryDocument();
   const toast = useToast();
   const [date, setDate] = useState(today() >= doc.date ? today() : doc.date);
@@ -69,7 +69,7 @@ function CancelDialog({ doc, onClose }: { doc: InventoryDocument; onClose: () =>
         }}
       >
         <p className="text-sm text-slate-600">
-          <b className="font-mono">{doc.number}</b> баримтын нөөцийн хөдөлгөөн урвуугаар хийгдэж, журналын бичилт сторно болно. Зөвхөн сүүлийн
+          <b className="font-mono">{doc.number}</b> баримтын нөөцийн хөдөлгөөн урвуугаар хийгдэж{doc.isOpening ? '' : ', журналын бичилт сторно болно'}. Зөвхөн сүүлийн
           хөдөлгөөнтэй баримтыг цуцлах боломжтой.
         </p>
         <Field label="Цуцлах огноо" htmlFor="inv-cancel-date" required error={dateError ?? undefined}>
@@ -129,6 +129,7 @@ export function InventoryDocumentDetailPage() {
           <span className="flex flex-wrap items-center gap-3">
             {doc.number ? <span className="font-mono">{doc.number}</span> : `Ноорог: ${InventoryDocumentTypeLabel[doc.type].toLowerCase()}`}
             <InvStatusBadge status={doc.status} />
+            {doc.isOpening && <OpeningBadge />}
           </span>
         }
         subtitle={doc.description}
@@ -207,7 +208,7 @@ export function InventoryDocumentDetailPage() {
                 Бичилт харах
               </Link>
             ) : posted ? (
-              <span className="text-slate-500">{doc.type === 'transfer' ? 'Бичилтгүй (шилжүүлэг)' : 'Бичилтгүй (дүн 0)'}</span>
+              <span className="text-slate-500">{doc.isOpening ? 'Бичилтгүй (эхний үлдэгдэл)' : doc.type === 'transfer' ? 'Бичилтгүй (шилжүүлэг)' : 'Бичилтгүй (дүн 0)'}</span>
             ) : null}
           </InfoItem>
           <InfoItem label="Сторно бичилт">

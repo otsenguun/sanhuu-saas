@@ -124,6 +124,8 @@ import type {
 import type {
   CancelInventoryDocumentInput,
   InventoryDocument,
+  InventoryOpeningInput,
+  InventoryOpeningOverview,
   InventoryDocumentInput,
   InventoryDocumentListQuery,
   InventoryDocumentSummary,
@@ -427,6 +429,8 @@ export interface ApiClient {
   deleteInventoryDocument(id: string): Promise<void>;
   postInventoryDocument(id: string): Promise<InventoryDocument>;
   cancelInventoryDocument(id: string, input: CancelInventoryDocumentInput): Promise<InventoryDocument>;
+  getInventoryOpening(): Promise<InventoryOpeningOverview>;
+  createInventoryOpening(input: InventoryOpeningInput): Promise<InventoryDocument>;
   getStockBalance(query: StockBalanceQuery): Promise<StockBalanceReport>;
   getStockSummary(query: StockSummaryQuery): Promise<StockSummaryReport>;
   getItemCard(query: ItemCardQuery): Promise<ItemCardReport>;

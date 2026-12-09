@@ -58,6 +58,17 @@ import { InvoiceKind, SettingsAccount } from './invoicing';
  *   эхэлж цуцална уу"). Үгүй бол урвуу хөдөлгөөн (ижил өртгөөр, FIFO давхаргыг сэргээнэ) + журналын сторно, өгсөн огноонд.
  * Нэхэмжлэхээс үүссэн баримт (sourceInvoice != null): PUT/DELETE/post/cancel → 409 — нэхэмжлэхийг цуцлахад хамт цуцлагдана.
  *
+ * Эхний үлдэгдэл (Iteration 13) — журналгүй орлогын баримт (isOpening=true): мөнгөн дүн нь санхүүгийн эхний үлдэгдлээр
+ *   (statements opening balances, бараа материалын данс 1504 г.м.) аль хэдийн бүртгэгдсэн тул давхар журнал үүсгэхгүй.
+ *   GET  /api/inventory/opening-balances                       -> InventoryOpeningOverview (баримтууд + тулгалт)
+ *   POST /api/inventory/opening-balances  InventoryOpeningInput -> InventoryDocument (201, шууд posted, дугаар ОР-…)
+ *        Огноо: тухайн агуулахад бараа бүрийн хамгийн эхний хөдөлгөөн байх ёстой (өмнө нь хөдөлгөөнтэй бараа × агуулах → 409);
+ *        тайлант үе бүртгэгдсэн байх (хаалттай үе байж болно — эхний үлдэгдэл ихэвчлэн өмнөх оны эцэст). Мөр бүрт тоо > 0,
+ *        нэгж өртөг ≥ 0; дүн = round2(тоо × нэгж өртөг). Нэг бараа нэг баримтад нэг л удаа.
+ *        Цуцлах: энгийн баримтын дүрмээр (POST /documents/:id/cancel) — дараагийн хөдөлгөөнгүй бол; журнал сторно байхгүй.
+ *   Тулгалт: бараа материалын данс тус бүрээр (item.inventoryAccount ?? settings) эхний үлдэгдлийн баримтуудын нийт дүн ↔
+ *        санхүүгийн эхний үлдэгдлийн бичилт (source='opening') дэх тухайн дансны Дт−Кт. Зөрүү ≠ 0 бол анхааруулна.
+ *
  * Тайлан
  *   GET /api/inventory/reports/balance?date&warehouseId&itemId&search  -> StockBalanceReport (огноо хүртэлх үлдэгдэл)
  *   GET /api/inventory/reports/summary?from&to&warehouseId&itemId       -> StockSummaryReport (товчоо: эхний, орлого, зарлага, эцсийн)
@@ -293,6 +304,8 @@ export const InventoryDocumentSummary = z.object({
   lineCount: z.number().int(),
   /** Нэхэмжлэхээс автоматаар үүссэн бол — засах/устгах/батлах/цуцлахыг inventory-оос хориглоно (409), нэхэмжлэхээр удирдана */
   sourceInvoice: z.object({ id: uuid, kind: InvoiceKind, number: z.string().nullable() }).nullable(),
+  /** Эхний үлдэгдлийн баримт (журналгүй орлого) — засах боломжгүй, цуцалж болно */
+  isOpening: z.boolean(),
 });
 export type InventoryDocumentSummary = z.infer<typeof InventoryDocumentSummary>;
 
@@ -419,3 +432,48 @@ export const ItemCardReport = ItemRef.extend({
   closingAmount: moneyString,
 });
 export type ItemCardReport = z.infer<typeof ItemCardReport>;
+
+// ───────────── Эхний үлдэгдэл ─────────────
+
+export const InventoryOpeningLineInput = z.object({
+  itemId: uuid,
+  quantity: signedQuantityString.refine((v) => Number(v) > 0, 'Тоо хэмжээ 0-ээс их байна'),
+  unitCost: unitCostString,
+});
+export type InventoryOpeningLineInput = z.infer<typeof InventoryOpeningLineInput>;
+
+export const InventoryOpeningInput = z
+  .object({
+    warehouseId: uuid,
+    /** Ихэвчлэн өмнөх оны сүүлийн өдөр эсвэл санхүүгийн эхний үлдэгдлийн огноо */
+    date: isoDate,
+    description: z.string().trim().max(500).default('Эхний үлдэгдэл'),
+    lines: z.array(InventoryOpeningLineInput).min(1, 'Хамгийн багадаа нэг мөр').max(2000),
+  })
+  .superRefine((d, ctx) => {
+    const seen = new Set<string>();
+    d.lines.forEach((l, i) => {
+      if (seen.has(l.itemId)) ctx.addIssue({ code: 'custom', path: ['lines', i, 'itemId'], message: 'Бараа давхардсан байна' });
+      seen.add(l.itemId);
+    });
+  });
+export type InventoryOpeningInput = z.infer<typeof InventoryOpeningInput>;
+
+export const InventoryOpeningReconRow = z.object({
+  account: SettingsAccount,
+  /** Эхний үлдэгдлийн баримтуудын (цуцлагдаагүй) нийт дүн */
+  stockAmount: moneyString,
+  /** Санхүүгийн эхний үлдэгдэл дэх тухайн дансны Дт − Кт */
+  ledgerAmount: moneyString,
+  /** stockAmount − ledgerAmount */
+  difference: moneyString,
+});
+export type InventoryOpeningReconRow = z.infer<typeof InventoryOpeningReconRow>;
+
+export const InventoryOpeningOverview = z.object({
+  documents: z.array(InventoryDocumentSummary),
+  reconciliation: z.array(InventoryOpeningReconRow),
+  /** Санхүүгийн эхний үлдэгдлийн огноо (байхгүй бол null) */
+  ledgerOpeningDate: isoDate.nullable(),
+});
+export type InventoryOpeningOverview = z.infer<typeof InventoryOpeningOverview>;
