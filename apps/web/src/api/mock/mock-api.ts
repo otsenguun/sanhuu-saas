@@ -13,6 +13,7 @@ import {
   type BankStatementLineStatus,
   type BulkPostResult,
 } from '@sanhuu/shared';
+import { buildDashboard } from './dashboard-logic';
 import { lineHash, suggestForLine, type SugContext } from './bank-statements-logic';
 import {
   AuditAction,
@@ -5236,6 +5237,31 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       }, true),
 
     listUnallocatedPayments: (q) => run(() => unallocatedPaymentsIn(tenant().company, q.partnerId, q.kind)),
+
+    getDashboard: (date) =>
+      run(() => {
+        const { company: c } = tenant();
+        const d = date ?? toIso(clock());
+        const st = invState(c);
+        const inv = c.inventory;
+        const items = arapItemsIn(c, d);
+        const invValue = inv && inv.items.length > 0 ? inv.movements.filter((m) => m.date <= d).reduce((s, m) => s.plus(m.amount), new Decimal(0)).toFixed(2) : null;
+        return buildDashboard({
+          date: d,
+          fiscalYearStartMonth: c.fiscalYearStartMonth,
+          accounts: c.accounts,
+          cashAccounts: c.cashAccounts,
+          entries: c.entries.map((e) => ({ ...e, date: ledgerDate(e) })),
+          invoices: st.invoices.map((v) => ({ kind: v.kind, status: v.status, date: v.date, partnerId: v.partnerId, net: v.lines.reduce((s, l) => s.plus(l.net), new Decimal(0)).toFixed(2) })),
+          partners: c.partners,
+          draftCashDocs: c.cashDocs.filter((x) => x.status === 'draft').length,
+          newBankLines: bankStateOf(c).lines.filter((l) => l.status === 'new').length,
+          periods: c.periods,
+          openItems: items,
+          arap: buildSummary(items, d, arapUnassigned(c)),
+          inventoryValue: invValue,
+        });
+      }),
 
     /* Авлага / өглөг */
     getArapSummary: (date) =>

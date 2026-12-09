@@ -826,6 +826,11 @@ export function useDeleteAllocation() {
   return useMutation({ mutationFn: (id: string) => api.deleteAllocation(id), onSuccess: invalidate });
 }
 
+export function useDashboard(date: string) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: ['tenant', cid, 'dashboard', date] as const, queryFn: () => api.getDashboard(date), enabled, placeholderData: keepPreviousData });
+}
+
 export function useArapSummary(date: string) {
   const { cid, enabled } = useTenant();
   return useQuery({ queryKey: qk.arap(cid, 'summary', date), queryFn: () => api.getArapSummary(date), enabled, placeholderData: keepPreviousData });

@@ -11,6 +11,6 @@ import { SettlementService } from './settlement.service';
 @Module({
   controllers: [ArapController],
   providers: [ArapService, SettlementService],
-  exports: [SettlementService],
+  exports: [SettlementService, ArapService],
 })
 export class ArapModule {}

@@ -1,44 +1,60 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { CalendarDays, ClipboardList, FileText, ListTree, Plus, Scale, Wallet } from 'lucide-react';
-import { useAccounts, useCurrentCompany, useJournalEntries, usePeriods, useTrialBalance } from '@/api/hooks';
-import { Amount, StatusBadge } from '@/components/ledger';
-import { Card, EmptyState, ErrorAlert, LinkButton, PageHeader, Spinner } from '@/components/ui';
-import { currentYear, formatDate, monthName, startOfMonth, startOfYear, today } from '@/lib/dates';
+import { ArrowDownRight, ArrowUpRight, CheckCircle2, ChevronDown, ListTree, Plus, Scale, CalendarDays } from 'lucide-react';
+import { useCurrentCompany, useDashboard } from '@/api/hooks';
+import { Amount } from '@/components/ledger';
+import { MonthlyChart } from '@/components/MonthlyChart';
+import { Card, ErrorAlert, Input, LinkButton, PageHeader } from '@/components/ui';
+import { formatDate, today } from '@/lib/dates';
+import { barShare, buildTasks, deltaAmount, deltaPercent, formatDelta } from '@/lib/dashboard';
 import Decimal from 'decimal.js';
 
-function StatCard({ title, value, hint, icon, to }: { title: string; value: ReactNode; hint?: ReactNode; icon: ReactNode; to?: string }) {
-  const body = (
-    <Card className="flex items-start gap-3 p-4 transition-colors hover:border-slate-300">
-      <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-blue-50 text-blue-700">{icon}</div>
-      <div className="min-w-0">
-        <div className="text-xs font-medium text-slate-500">{title}</div>
-        <div className="mt-1 text-lg font-semibold text-slate-900">{value}</div>
-        {hint && <div className="mt-0.5 text-xs text-slate-500">{hint}</div>}
+function Kpi({ title, to, children }: { title: string; to?: string; children: ReactNode }) {
+  return (
+    <Card className="p-4">
+      <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+        {title}
+        {to && (
+          <Link to={to} className="text-blue-700 hover:underline">
+            Харах
+          </Link>
+        )}
       </div>
+      {children}
     </Card>
   );
-  return to ? <Link to={to}>{body}</Link> : body;
+}
+
+const Big = ({ children }: { children: ReactNode }) => <div className="mt-1 text-xl font-semibold text-slate-900">{children}</div>;
+
+function Skeleton() {
+  return (
+    <div className="animate-pulse space-y-4" aria-busy="true" aria-label="Ачаалж байна">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="h-24 rounded-lg bg-slate-100" />
+        ))}
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="h-72 rounded-lg bg-slate-100" />
+        <div className="h-72 rounded-lg bg-slate-100" />
+      </div>
+    </div>
+  );
 }
 
 export function DashboardPage() {
   const { company } = useCurrentCompany();
-  const t = today();
-  const drafts = useJournalEntries({ status: 'draft', page: 1, pageSize: 1 });
-  const monthPosted = useJournalEntries({ status: 'posted', from: startOfMonth(t), to: t, page: 1, pageSize: 1 });
-  const recent = useJournalEntries({ page: 1, pageSize: 8 });
-  const accounts = useAccounts();
-  const periods = usePeriods(currentYear());
-  const tb = useTrialBalance({ from: startOfYear(t), to: t });
+  const [date, setDate] = useState(today());
+  const [showCash, setShowCash] = useState(false);
+  const q = useDashboard(date);
+  const d = q.data;
 
-  // "Мөнгө" бүлэг (110) байвал түүний эцсийн үлдэгдэл — демо зорилгоор
-  const cashRow = tb.data?.rows.find((r) => r.isGroup && /^мөнгө/i.test(r.name));
-  const cash = cashRow ? new Decimal(cashRow.closingDebit).minus(cashRow.closingCredit).toFixed(2) : null;
-  const currentPeriod = periods.data?.find((p) => p.startDate <= t && t <= p.endDate);
-  const openCount = periods.data?.filter((p) => p.status === 'open').length;
-  const leafActive = accounts.data?.filter((a) => !a.isGroup && a.isActive).length;
-
-  const loading = (v: ReactNode, q: { isLoading: boolean }) => (q.isLoading ? <Spinner className="size-4" /> : v);
+  const rows = d?.trend.map((t) => ({ period: t.period, values: { revenue: t.revenue, expense: t.expense, profit: t.profit, cashIn: t.cashIn, cashOut: t.cashOut } })) ?? [];
+  const tasks = d ? buildTasks(d.tasks) : [];
+  const delta = d ? deltaPercent(d.pnl.month.profit, d.pnl.prevMonth.profit) : null;
+  const up = delta !== null && delta >= 0;
+  const topMax = d?.topCustomers[0]?.revenue ?? '0';
 
   return (
     <div className="max-w-6xl">
@@ -46,103 +62,208 @@ export function DashboardPage() {
         title="Хянах самбар"
         subtitle={company?.name}
         actions={
-          <LinkButton to="/journal/new" variant="primary" icon={<Plus className="size-4" />}>
-            Шинэ бичилт
-          </LinkButton>
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-2 text-sm text-slate-600">
+              <span className="hidden sm:inline">Огноо</span>
+              <Input type="date" value={date} max="9999-12-31" onChange={(e) => e.target.value && setDate(e.target.value)} className="w-40" aria-label="Тайлант огноо" />
+            </label>
+            <LinkButton to="/journal/new" variant="primary" icon={<Plus className="size-4" />}>
+              Шинэ бичилт
+            </LinkButton>
+          </div>
         }
       />
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          title="Мөнгөн хөрөнгө"
-          icon={<Wallet className="size-4.5" />}
-          value={loading(cash !== null ? <Amount value={cash} /> : '—', tb)}
-          hint={`${formatDate(t)}-ны байдлаар`}
-          to="/reports/trial-balance"
-        />
-        <StatCard
-          title="Ноорог бичилт"
-          icon={<ClipboardList className="size-4.5" />}
-          value={loading(drafts.data?.total ?? 0, drafts)}
-          hint="Батлагдаагүй бичилтүүд"
-          to="/journal?status=draft"
-        />
-        <StatCard
-          title="Энэ сарын батлагдсан бичилт"
-          icon={<FileText className="size-4.5" />}
-          value={loading(monthPosted.data?.total ?? 0, monthPosted)}
-          hint={monthName(Number(t.slice(5, 7)))}
-          to="/journal?status=posted"
-        />
-        <StatCard
-          title="Тайлант үе"
-          icon={<CalendarDays className="size-4.5" />}
-          value={loading(currentPeriod ? (currentPeriod.status === 'open' ? 'Нээлттэй' : 'Хаагдсан') : '—', periods)}
-          hint={openCount !== undefined ? `${currentYear()} онд ${openCount} нээлттэй үе` : undefined}
-          to="/periods"
-        />
-      </div>
-
-      <div className="mt-5 grid gap-5 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
-            <h2 className="text-sm font-semibold text-slate-900">Сүүлийн бичилтүүд</h2>
-            <Link to="/journal" className="text-xs font-medium text-blue-700 hover:underline">
-              Бүгдийг харах
-            </Link>
+      {q.isLoading ? (
+        <Skeleton />
+      ) : q.error || !d ? (
+        <ErrorAlert error={q.error} title="Хянах самбарыг ачаалж чадсангүй" onRetry={() => void q.refetch()} />
+      ) : (
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <Kpi title="Мөнгөн хөрөнгө">
+              <Big>
+                <Amount value={d.cash.total} />
+              </Big>
+              <button type="button" onClick={() => setShowCash((v) => !v)} aria-expanded={showCash} className="mt-1 inline-flex items-center gap-1 text-xs text-slate-500 hover:text-blue-700">
+                {d.cash.accounts.length} данс <ChevronDown className={`size-3 transition-transform ${showCash ? 'rotate-180' : ''}`} />
+              </button>
+              {showCash && (
+                <ul className="mt-2 space-y-1 border-t border-slate-100 pt-2 text-xs">
+                  {d.cash.accounts.map((a) => (
+                    <li key={a.id} className="flex justify-between gap-2 text-slate-600">
+                      <span className="truncate">{a.name}</span>
+                      <Amount value={a.balance} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Kpi>
+            <Kpi title="Авлага" to="/arap/receivables">
+              <Big>
+                <Amount value={d.receivable.outstanding} />
+              </Big>
+              <div className={`mt-1 text-xs ${new Decimal(d.receivable.overdue).gt(0) ? 'font-medium text-red-600' : 'text-slate-500'}`}>
+                Хугацаа хэтэрсэн: <Amount value={d.receivable.overdue} className={new Decimal(d.receivable.overdue).gt(0) ? '!text-red-600' : ''} />
+              </div>
+            </Kpi>
+            <Kpi title="Өглөг" to="/arap/payables">
+              <Big>
+                <Amount value={d.payable.outstanding} />
+              </Big>
+              <div className={`mt-1 text-xs ${new Decimal(d.payable.overdue).gt(0) ? 'font-medium text-red-600' : 'text-slate-500'}`}>
+                Хугацаа хэтэрсэн: <Amount value={d.payable.overdue} className={new Decimal(d.payable.overdue).gt(0) ? '!text-red-600' : ''} />
+              </div>
+            </Kpi>
+            <Kpi title="Энэ сарын ашиг">
+              <Big>
+                <Amount value={d.pnl.month.profit} />
+              </Big>
+              <div className="mt-1 flex items-center gap-1 text-xs">
+                {delta === null && !new Decimal(d.pnl.prevMonth.profit).isZero() ? (
+                  <span className={`inline-flex items-center gap-0.5 font-medium ${deltaAmount(d.pnl.month.profit, d.pnl.prevMonth.profit).gte(0) ? 'text-emerald-700' : 'text-red-600'}`}>
+                    {deltaAmount(d.pnl.month.profit, d.pnl.prevMonth.profit).gte(0) ? '+' : ''}
+                    <Amount value={deltaAmount(d.pnl.month.profit, d.pnl.prevMonth.profit).toFixed(2)} />
+                    <span className="font-normal text-slate-500"> өмнөх сараас (өмнөх сар: <Amount value={d.pnl.prevMonth.profit} />)</span>
+                  </span>
+                ) : delta === null ? (
+                  <span className="text-slate-500">Өмнөх сартай харьцуулах өгөгдөлгүй</span>
+                ) : (
+                  <span className={`inline-flex items-center gap-0.5 font-medium ${up ? 'text-emerald-700' : 'text-red-600'}`}>
+                    {up ? <ArrowUpRight className="size-3.5" /> : <ArrowDownRight className="size-3.5" />}
+                    {formatDelta(delta)}
+                    <span className="font-normal text-slate-500"> өмнөх сараас</span>
+                  </span>
+                )}
+              </div>
+              <div className="mt-1 text-xs text-slate-500">
+                Орлого <Amount value={d.pnl.month.revenue} /> · Зардал <Amount value={d.pnl.month.expense} />
+              </div>
+            </Kpi>
           </div>
-          {recent.error ? (
-            <ErrorAlert className="m-4" error={recent.error} />
-          ) : recent.isLoading ? (
-            <div className="flex justify-center p-6">
-              <Spinner />
-            </div>
-          ) : !recent.data?.items.length ? (
-            <EmptyState title="Бичилт алга">Эхний журналын бичилтээ оруулна уу.</EmptyState>
-          ) : (
-            <table className="w-full text-sm">
-              <tbody className="divide-y divide-slate-100">
-                {recent.data.items.map((e) => (
-                  <tr key={e.id} className="hover:bg-slate-50">
-                    <td className="py-2 pl-4 whitespace-nowrap text-slate-600 tabular-nums">{formatDate(e.date)}</td>
-                    <td className="px-3 py-2">
-                      <Link to={`/journal/${e.id}`} className="text-slate-900 hover:text-blue-700 hover:underline">
-                        {e.description}
-                      </Link>
-                      <div className="text-xs text-slate-500">{e.number ?? 'Дугааргүй'}</div>
-                    </td>
-                    <td className="px-3 py-2 text-right">
-                      <Amount value={e.totalDebit} />
-                    </td>
-                    <td className="py-2 pr-4 text-right">
-                      <StatusBadge status={e.status} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </Card>
 
-        <Card className="p-4">
-          <h2 className="mb-3 text-sm font-semibold text-slate-900">Түргэн холбоос</h2>
-          <ul className="space-y-1 text-sm">
-            {[
-              { to: '/journal/new', label: 'Журналын бичилт оруулах', icon: Plus },
-              { to: '/reports/trial-balance', label: 'Гүйлгээ баланс', icon: Scale },
-              { to: '/accounts', label: `Дансны төлөвлөгөө${leafActive !== undefined ? ` (${leafActive} идэвхтэй данс)` : ''}`, icon: ListTree },
-              { to: '/periods', label: 'Тайлант үе хаах', icon: CalendarDays },
-            ].map((l) => (
-              <li key={l.to}>
-                <Link to={l.to} className="flex items-center gap-2 rounded-md px-2 py-1.5 text-slate-700 hover:bg-slate-50 hover:text-blue-700">
-                  <l.icon className="size-4 text-slate-400" />
-                  {l.label}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      </div>
+          <div className="grid gap-4 lg:grid-cols-3">
+            <Card className="p-4 lg:col-span-2">
+              <MonthlyChart
+                title="Орлого, зардал, ашиг — сүүлийн 12 сар"
+                bars={[
+                  { key: 'revenue', label: 'Орлого', color: 'var(--viz-1)' },
+                  { key: 'expense', label: 'Зардал', color: 'var(--viz-2)' },
+                ]}
+                line={{ key: 'profit', label: 'Ашиг', color: 'var(--viz-3)' }}
+                rows={rows}
+              />
+            </Card>
+            <Card className="p-4">
+              <MonthlyChart
+                title="Мөнгөний орлого, зарлага"
+                bars={[
+                  { key: 'cashIn', label: 'Орсон', color: 'var(--viz-4)' },
+                  { key: 'cashOut', label: 'Гарсан', color: 'var(--viz-5)' },
+                ]}
+                rows={rows}
+                height={240}
+              />
+            </Card>
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card className="p-4">
+              <h2 className="mb-3 text-sm font-semibold text-slate-900">Оны эхнээс ({formatDate(d.date)} хүртэл)</h2>
+              <dl className="grid grid-cols-3 gap-3 text-sm">
+                {[
+                  ['Орлого', d.pnl.ytd.revenue],
+                  ['Зардал', d.pnl.ytd.expense],
+                  ['Ашиг', d.pnl.ytd.profit],
+                ].map(([k, v]) => (
+                  <div key={k}>
+                    <dt className="text-xs text-slate-500">{k}</dt>
+                    <dd className="mt-0.5 font-semibold text-slate-900">
+                      <Amount value={v} />
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              {d.inventoryValue !== null && (
+                <div className="mt-4 border-t border-slate-100 pt-3">
+                  <div className="text-xs text-slate-500">Бараа материалын үлдэгдэл</div>
+                  <Link to="/inventory/reports/balance" className="mt-0.5 block text-lg font-semibold text-slate-900 hover:text-blue-700">
+                    <Amount value={d.inventoryValue} />
+                  </Link>
+                </div>
+              )}
+            </Card>
+
+            <Card className="p-4">
+              <h2 className="mb-3 text-sm font-semibold text-slate-900">Шилдэг 5 харилцагч (оны эхнээс)</h2>
+              {d.topCustomers.length === 0 ? (
+                <p className="text-sm text-slate-500">Борлуулалт алга.</p>
+              ) : (
+                <ul className="space-y-2.5">
+                  {d.topCustomers.map((c) => (
+                    <li key={c.partnerId}>
+                      <Link to={`/sales/invoices?partnerId=${c.partnerId}`} className="group block">
+                        <div className="flex justify-between gap-2 text-sm">
+                          <span className="truncate text-slate-700 group-hover:text-blue-700">{c.name}</span>
+                          <Amount value={c.revenue} />
+                        </div>
+                        <div className="mt-1 h-1.5 rounded-full bg-slate-100">
+                          <div className="h-full rounded-full" style={{ width: `${barShare(c.revenue, topMax)}%`, background: 'var(--viz-1)' }} />
+                        </div>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+
+            <Card className="p-4">
+              <h2 className="mb-3 text-sm font-semibold text-slate-900">Хийх ажил</h2>
+              {tasks.length === 0 ? (
+                <p className="flex items-center gap-2 text-sm text-emerald-700">
+                  <CheckCircle2 className="size-4" /> Бүх зүйл хэвийн
+                </p>
+              ) : (
+                <ul className="space-y-1 text-sm">
+                  {tasks.map((t) => (
+                    <li key={t.key}>
+                      <Link to={t.to} className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-slate-700 hover:bg-slate-50 hover:text-blue-700">
+                        <span>{t.label}</span>
+                        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${t.key === 'overdueInvoices' ? 'bg-red-50 text-red-700' : 'bg-amber-50 text-amber-800'}`}>{t.count}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {d.tasks.draftInvoices > 0 && (
+                <p className="mt-2 px-2 text-xs text-slate-500">
+                  Ноорог нэхэмжлэх: <Link to="/sales/invoices?status=draft" className="text-blue-700 hover:underline">борлуулалт</Link> ·{' '}
+                  <Link to="/purchases/invoices?status=draft" className="text-blue-700 hover:underline">худалдан авалт</Link>
+                </p>
+              )}
+            </Card>
+
+            <Card className="p-4">
+              <h2 className="mb-3 text-sm font-semibold text-slate-900">Түргэн холбоос</h2>
+              <ul className="space-y-1 text-sm">
+                {[
+                  { to: '/journal/new', label: 'Журналын бичилт оруулах', icon: Plus },
+                  { to: '/reports/trial-balance', label: 'Гүйлгээ баланс', icon: Scale },
+                  { to: '/accounts', label: 'Дансны төлөвлөгөө', icon: ListTree },
+                  { to: '/periods', label: 'Тайлант үе хаах', icon: CalendarDays },
+                ].map((l) => (
+                  <li key={l.to}>
+                    <Link to={l.to} className="flex items-center gap-2 rounded-md px-2 py-1.5 text-slate-700 hover:bg-slate-50 hover:text-blue-700">
+                      <l.icon className="size-4 text-slate-400" />
+                      {l.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

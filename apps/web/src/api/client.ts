@@ -13,6 +13,7 @@ import type {
 export type BankLineListQuery = Omit<BankStatementLineQuery, 'page' | 'pageSize'> & { page?: number; pageSize?: number };
 import type {
   ArapSummary,
+  DashboardData,
   CashFlowReport,
   EquityChangesReport,
   PeriodCloseChecklist,
@@ -410,6 +411,7 @@ export interface ApiClient {
 
   // Авлага / өглөг (arap)
   getArapSummary(date?: string): Promise<ArapSummary>;
+  getDashboard(date?: string): Promise<DashboardData>;
   listOpenItems(query: Partial<OpenItemQuery> & { side: PartnerLedger }): Promise<OpenItemPage>;
   getOpenItem(lineId: string): Promise<OpenItemDetail>;
   listSettlementCandidates(lineId: string): Promise<OpenItem[]>;
