@@ -17,3 +17,4 @@ export * from './contracts/inventory';
 export * from './contracts/fixed-assets';
 export * from './contracts/payroll';
 export * from './contracts/arap';
+export * from './contracts/bank-statements';

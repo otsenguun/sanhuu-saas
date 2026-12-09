@@ -26,6 +26,8 @@ export const partners = partnersSchema.table(
     isVatPayer: boolean('is_vat_payer').notNull().default(false),
     isCustomer: boolean('is_customer').notNull().default(true),
     isSupplier: boolean('is_supplier').notNull().default(false),
+    /** Банкны дансны дугаарууд (хуулга импортод таних) */
+    bankAccounts: text('bank_accounts').array().notNull().default(sql`'{}'::text[]`),
     phone: text('phone'),
     email: text('email'),
     address: text('address'),

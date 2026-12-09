@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
+  jsonb,
   boolean,
   check,
   date,
@@ -46,6 +47,8 @@ export const cashBankAccounts = treasury.table(
     accountId: uuid('account_id').notNull(),
     bankName: text('bank_name'),
     bankAccountNumber: text('bank_account_number'),
+    /** Банкны хуулга импортын баганын профайл (StatementImportProfile) */
+    importProfile: jsonb('import_profile'),
     isActive: boolean('is_active').notNull().default(true),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -189,4 +192,119 @@ export const cashDocumentSequences = treasury.table(
     lastNumber: integer('last_number').notNull().default(0),
   },
   (t) => [primaryKey({ name: 'cash_document_sequences_pk', columns: [t.companyId, t.series, t.year] })],
+);
+
+export const statementLineStatus = treasury.enum('statement_line_status', ['new', 'posted', 'ignored']);
+export const bankRuleDirection = treasury.enum('bank_rule_direction', ['in', 'out', 'any']);
+
+/** Банкны хуулгын импорт (файл бүр) */
+export const bankStatementImports = treasury.table(
+  'bank_statement_imports',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    cashBankAccountId: uuid('cash_bank_account_id').notNull(),
+    fileName: text('file_name').notNull().default(''),
+    lineCount: integer('line_count').notNull().default(0),
+    duplicateCount: integer('duplicate_count').notNull().default(0),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('bank_statement_imports_company_id_uq').on(t.companyId, t.id),
+    foreignKey({
+      name: 'bank_statement_imports_account_fk',
+      columns: [t.companyId, t.cashBankAccountId],
+      foreignColumns: [cashBankAccounts.companyId, cashBankAccounts.id],
+    }),
+  ],
+);
+
+/** Хуулгын мөр. hash = sha256(данс|огноо|дүн|утга|лавлагаа) — данс бүрт давтагдашгүй (давхар импортлохгүй). */
+export const bankStatementLines = treasury.table(
+  'bank_statement_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    importId: uuid('import_id').notNull(),
+    cashBankAccountId: uuid('cash_bank_account_id').notNull(),
+    date: date('date').notNull(),
+    /** + орлого / − зарлага */
+    amount: money('amount').notNull(),
+    description: text('description').notNull().default(''),
+    reference: text('reference'),
+    counterpartyName: text('counterparty_name'),
+    counterpartyAccount: text('counterparty_account'),
+    hash: text('hash').notNull(),
+    status: statementLineStatus('status').notNull().default('new'),
+    cashDocumentId: uuid('cash_document_id'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('bank_statement_lines_company_id_uq').on(t.companyId, t.id),
+    unique('bank_statement_lines_account_hash_uq').on(t.companyId, t.cashBankAccountId, t.hash),
+    index('bank_statement_lines_account_status_idx').on(t.companyId, t.cashBankAccountId, t.status, t.date),
+    foreignKey({
+      name: 'bank_statement_lines_import_fk',
+      columns: [t.companyId, t.importId],
+      foreignColumns: [bankStatementImports.companyId, bankStatementImports.id],
+    }),
+    foreignKey({
+      name: 'bank_statement_lines_account_fk',
+      columns: [t.companyId, t.cashBankAccountId],
+      foreignColumns: [cashBankAccounts.companyId, cashBankAccounts.id],
+    }),
+    foreignKey({
+      name: 'bank_statement_lines_cash_doc_fk',
+      columns: [t.companyId, t.cashDocumentId],
+      foreignColumns: [cashDocuments.companyId, cashDocuments.id],
+    }),
+    check('bank_statement_lines_amount_chk', sql`amount <> 0`),
+  ],
+);
+
+/** Түлхүүр үгийн дүрэм: гүйлгээний утга/харьцсан нэрэнд keyword байвал загвар/данс (+ харилцагч) санал болгоно */
+export const bankRules = treasury.table(
+  'bank_rules',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    keyword: text('keyword').notNull(),
+    direction: bankRuleDirection('direction').notNull().default('any'),
+    templateId: uuid('template_id'),
+    counterAccountId: uuid('counter_account_id'),
+    partnerId: uuid('partner_id'),
+    priority: integer('priority').notNull().default(100),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('bank_rules_company_id_uq').on(t.companyId, t.id),
+    foreignKey({
+      name: 'bank_rules_template_fk',
+      columns: [t.companyId, t.templateId],
+      foreignColumns: [transactionTemplates.companyId, transactionTemplates.id],
+    }),
+    foreignKey({
+      name: 'bank_rules_account_fk',
+      columns: [t.companyId, t.counterAccountId],
+      foreignColumns: [accounts.companyId, accounts.id],
+    }),
+    foreignKey({
+      name: 'bank_rules_partner_fk',
+      columns: [t.companyId, t.partnerId],
+      foreignColumns: [partners.companyId, partners.id],
+    }),
+    check('bank_rules_target_chk', sql`template_id is not null or counter_account_id is not null`),
+  ],
 );
