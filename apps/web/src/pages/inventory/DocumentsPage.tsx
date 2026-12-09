@@ -64,7 +64,7 @@ export function InventoryDocumentsPage() {
         actions={
           canEdit &&
           InventoryDocumentType.options.map((t) => (
-            <LinkButton key={t} to={`/inventory/documents/new?type=${t}`} variant={t === 'receipt' ? 'success' : 'secondary'} icon={<Plus className="size-4" />}>
+            <LinkButton write key={t} to={`/inventory/documents/new?type=${t}`} variant={t === 'receipt' ? 'success' : 'secondary'} icon={<Plus className="size-4" />}>
               {InventoryDocumentTypeLabel[t]}
             </LinkButton>
           ))

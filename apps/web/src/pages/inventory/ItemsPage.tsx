@@ -80,7 +80,7 @@ function ItemDialog({ item, onClose }: { item: Item | null; onClose: () => void 
           <Button onClick={onClose} disabled={save.isPending}>
             Болих
           </Button>
-          <Button variant="primary" loading={save.isPending} onClick={() => void submit()}>
+          <Button variant="primary" write loading={save.isPending} onClick={() => void submit()}>
             Хадгалах
           </Button>
         </>
@@ -181,7 +181,7 @@ export function ItemsPage() {
         subtitle="Бараа материалын бүртгэл"
         actions={
           canEdit && (
-            <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setDialog({ item: null })}>
+            <Button variant="primary" write icon={<Plus className="size-4" />} onClick={() => setDialog({ item: null })}>
               Шинэ бараа
             </Button>
           )

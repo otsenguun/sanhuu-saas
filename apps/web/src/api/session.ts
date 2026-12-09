@@ -44,6 +44,8 @@ export const sessionEvents = {
 
 const paymentRequiredListeners = new Set<Listener>();
 
+const moduleNotInPlanListeners = new Set<(message: string) => void>();
+
 /** Бичих хүсэлт 402 (захиалга дууссан) буцаахад — глобал баннер/цонх сонсоно */
 export const subscriptionEvents = {
   onPaymentRequired(fn: Listener): () => void {
@@ -54,5 +56,15 @@ export const subscriptionEvents = {
   },
   emitPaymentRequired(): void {
     for (const fn of paymentRequiredListeners) fn();
+  },
+  /** 403 MODULE_NOT_IN_PLAN — toast + billing холбоос */
+  onModuleNotInPlan(fn: (message: string) => void): () => void {
+    moduleNotInPlanListeners.add(fn);
+    return () => {
+      moduleNotInPlanListeners.delete(fn);
+    };
+  },
+  emitModuleNotInPlan(message: string): void {
+    for (const fn of moduleNotInPlanListeners) fn(message);
   },
 };

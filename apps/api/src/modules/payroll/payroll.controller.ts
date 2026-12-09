@@ -1,3 +1,4 @@
+import { RequiresModule } from '../../common/requires-module';
 import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import {
   type AnnualPayrollReport,
@@ -34,6 +35,7 @@ const OrgUnitsQuery = z.object({
 });
 type OrgUnitsQuery = z.infer<typeof OrgUnitsQuery>;
 
+@RequiresModule('payroll')
 @Controller('payroll')
 export class PayrollController {
   constructor(

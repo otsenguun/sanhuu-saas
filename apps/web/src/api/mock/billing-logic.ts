@@ -2,6 +2,7 @@ import {
   GRACE_DAYS,
   TRIAL_DAYS,
   TRIAL_PLAN_CODE,
+  type BillingModuleCode,
   type BillingPeriod,
   type BillingPlan,
   type CompanySubscription,
@@ -17,6 +18,9 @@ import {
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
+const STARTER_MODULES: BillingModuleCode[] = ['ledger', 'treasury', 'partners', 'ebarimt', 'reports'];
+const ALL_MODULES: BillingModuleCode[] = [...STARTER_MODULES, 'inventory', 'fixed_assets', 'payroll'];
+
 export const MOCK_PLANS: BillingPlan[] = [
   {
     id: '7a1d0c52-0001-4b3e-9a11-000000000001',
@@ -27,7 +31,7 @@ export const MOCK_PLANS: BillingPlan[] = [
     yearlyPrice: '490000.00',
     maxUsers: 2,
     maxCompanies: 1,
-    modules: ['ledger', 'treasury', 'partners', 'reports'],
+    modules: STARTER_MODULES,
   },
   {
     id: '7a1d0c52-0002-4b3e-9a11-000000000002',
@@ -38,7 +42,7 @@ export const MOCK_PLANS: BillingPlan[] = [
     yearlyPrice: '990000.00',
     maxUsers: 5,
     maxCompanies: 3,
-    modules: ['ledger', 'treasury', 'partners', 'ebarimt', 'reports', 'inventory'],
+    modules: ALL_MODULES,
   },
   {
     id: '7a1d0c52-0003-4b3e-9a11-000000000003',
@@ -49,7 +53,7 @@ export const MOCK_PLANS: BillingPlan[] = [
     yearlyPrice: '1990000.00',
     maxUsers: null,
     maxCompanies: null,
-    modules: ['ledger', 'treasury', 'partners', 'ebarimt', 'reports', 'inventory', 'fixed_assets', 'payroll'],
+    modules: ALL_MODULES,
   },
 ];
 
@@ -107,12 +111,12 @@ const ceilDays = (until: string | null, now: Date): number =>
 
 /** GET /billing/subscription-ийн хариу */
 export function subscriptionInfo(sub: CompanySubscription | null, now: Date): SubscriptionInfo {
-  if (!sub) return { subscription: null, canWrite: true, daysLeft: null };
+  if (!sub) return { subscription: null, canWrite: true, daysLeft: null, modules: null };
   const s = advanceSubscription(sub, now);
   let daysLeft = 0;
   if (RUNNING.includes(s.status)) daysLeft = ceilDays(s.currentPeriodEnd, now);
   else if (s.status === 'grace') daysLeft = ceilDays(s.graceEndsAt, now);
-  return { subscription: s, canWrite: canWriteStatus(s.status), daysLeft };
+  return { subscription: s, canWrite: canWriteStatus(s.status), daysLeft, modules: s.plan.modules };
 }
 
 /**
@@ -197,4 +201,13 @@ export function fakeDeeplinks(qrText: string): QpayDeeplink[] {
     logo: null,
     link: `${scheme}://q?qPay_QRcode=${encodeURIComponent(qrText)}`,
   }));
+}
+
+/** Mock API-ийн method нэрээс бичих үйлдлийн модуль (null = модульд хамаарахгүй) */
+export function writeModuleOf(method: string): BillingModuleCode | null {
+  if (/^(get|list|preview|export|download)/.test(method)) return null;
+  if (/Warehouse|Item|Inventory|Stock/.test(method)) return 'inventory';
+  if (/Asset|Depreciation|FixedAsset/.test(method)) return 'fixed_assets';
+  if (/Payroll|Employee|Payslip/.test(method)) return 'payroll';
+  return null;
 }

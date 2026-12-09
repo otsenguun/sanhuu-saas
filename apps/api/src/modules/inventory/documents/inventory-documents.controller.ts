@@ -1,3 +1,4 @@
+import { RequiresModule } from '../../../common/requires-module';
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import {
   CancelInventoryDocumentInput,
@@ -13,6 +14,7 @@ import { INVENTORY_WRITE_ROLES } from '../inventory.constants';
 import { InventoryPostingService } from '../posting/inventory-posting.service';
 import { InventoryDocumentsService } from './inventory-documents.service';
 
+@RequiresModule('inventory')
 @Controller('inventory/documents')
 export class InventoryDocumentsController {
   constructor(

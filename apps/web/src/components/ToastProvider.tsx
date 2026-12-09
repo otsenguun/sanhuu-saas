@@ -2,9 +2,9 @@ import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { CircleCheck, CircleExclamationPoint, Info, X } from 'lucide-react';
 import { cn } from '@/lib/cn';
-import { ToastContext, type ToastApi, type ToastTone } from './toast-context';
+import { ToastContext, type ToastAction, type ToastApi, type ToastTone } from './toast-context';
 
-type Toast = { id: number; message: string; tone: ToastTone };
+type Toast = { id: number; message: string; tone: ToastTone; action?: ToastAction };
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -13,9 +13,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const dismiss = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), []);
 
   const show = useCallback(
-    (message: string, tone: ToastTone = 'info') => {
+    (message: string, tone: ToastTone = 'info', action?: ToastAction) => {
       const id = ++seq.current;
-      setToasts((t) => [...t.slice(-3), { id, message, tone }]);
+      setToasts((t) => [...t.slice(-3), { id, message, tone, action }]);
       window.setTimeout(() => dismiss(id), tone === 'error' ? 7000 : 4000);
     },
     [dismiss],
@@ -49,7 +49,21 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               ) : (
                 <Info className="mt-0.5 size-4 shrink-0" />
               )}
-              <div className="flex-1 whitespace-pre-line">{t.message}</div>
+              <div className="flex-1 whitespace-pre-line">
+                {t.message}
+                {t.action && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      t.action?.onClick();
+                      dismiss(t.id);
+                    }}
+                    className="mt-1 block font-semibold underline"
+                  >
+                    {t.action.label}
+                  </button>
+                )}
+              </div>
               <button type="button" onClick={() => dismiss(t.id)} className="opacity-60 hover:opacity-100" aria-label="Хаах">
                 <X className="size-3.5" />
               </button>

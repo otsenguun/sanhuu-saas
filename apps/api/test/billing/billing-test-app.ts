@@ -20,6 +20,7 @@ import {
   QPAY_MESSAGES,
 } from '../../src/modules/billing/qpay/qpay.client';
 import { PosApiClient, PosApiError, type PosReceiptPayload, TinLookupClient } from '../../src/modules/ebarimt/posapi/posapi.client';
+import { RequiresModule } from '../../src/common/requires-module';
 import { TenantScoped } from '../../src/platform/auth/tenant';
 import { PlatformModule } from '../../src/platform/platform.module';
 
@@ -157,6 +158,55 @@ class ProbeController {
   }
 }
 
+/** Модулийн эрхийг шалгах probe-ууд (жинхэнэ inventory/fixed-assets/payroll controller-ийн оронд) */
+@RequiresModule('inventory')
+@Controller('inventory-probe')
+class InventoryProbeController {
+  @Get()
+  @TenantScoped()
+  read() {
+    return { ok: true };
+  }
+
+  @Post()
+  @TenantScoped()
+  write() {
+    return { ok: true };
+  }
+}
+
+@RequiresModule('fixed_assets')
+@Controller('fixed-assets-probe')
+class FixedAssetsProbeController {
+  @Get()
+  @TenantScoped()
+  read() {
+    return { ok: true };
+  }
+
+  @Post()
+  @TenantScoped()
+  write() {
+    return { ok: true };
+  }
+}
+
+@RequiresModule('payroll')
+@Controller('payroll-probe')
+class PayrollProbeController {
+  @Get()
+  @TenantScoped()
+  read() {
+    return { ok: true };
+  }
+
+  @Post()
+  @TenantScoped()
+  write() {
+    return { ok: true };
+  }
+}
+
 export interface BillingTestContext {
   app: INestApplication;
   db: DbService;
@@ -192,7 +242,7 @@ export async function createBillingTestApp(): Promise<BillingTestContext> {
   const clock = new FakeClock();
   const moduleRef = await Test.createTestingModule({
     imports: [EventEmitterModule.forRoot(), DbModule, PlatformModule, BillingModule],
-    controllers: [ProbeController],
+    controllers: [ProbeController, InventoryProbeController, FixedAssetsProbeController, PayrollProbeController],
   })
     .overrideProvider(QpayClient)
     .useValue(qpay)

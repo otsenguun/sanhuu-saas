@@ -382,7 +382,7 @@ function InventoryDocumentForm({
             Ноорог хадгалах
           </Button>
           <Button
-            variant="success"
+            variant="success" write
             icon={<Send className="size-4" />}
             onClick={() => {
               setShowErrors(true);

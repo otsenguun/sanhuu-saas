@@ -1,3 +1,4 @@
+import { RequiresModule } from '../../common/requires-module';
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import {
   ActivateAssetInput,
@@ -27,6 +28,7 @@ import { FaSettingsService } from './settings/fa-settings.service';
 const CategoryListQuery = z.object({ includeInactive: z.enum(['true', 'false']).optional() });
 type CategoryListQuery = z.infer<typeof CategoryListQuery>;
 
+@RequiresModule('fixed_assets')
 @Controller('fixed-assets')
 export class FixedAssetsController {
   constructor(

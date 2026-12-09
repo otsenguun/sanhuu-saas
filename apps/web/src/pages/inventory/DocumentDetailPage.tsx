@@ -144,7 +144,7 @@ export function InventoryDocumentDetailPage() {
               {doc.status === 'draft' && (
                 <>
                   <Button
-                    variant="danger"
+                    variant="danger" write
                     icon={<Trash className="size-4" />}
                     onClick={() => {
                       del.reset();
@@ -153,11 +153,11 @@ export function InventoryDocumentDetailPage() {
                   >
                     Устгах
                   </Button>
-                  <LinkButton to={`/inventory/documents/${doc.id}/edit`} icon={<Pencil className="size-4" />}>
+                  <LinkButton write to={`/inventory/documents/${doc.id}/edit`} icon={<Pencil className="size-4" />}>
                     Засах
                   </LinkButton>
                   <Button
-                    variant="success"
+                    variant="success" write
                     icon={<Send className="size-4" />}
                     onClick={() => {
                       post.reset();
@@ -169,7 +169,7 @@ export function InventoryDocumentDetailPage() {
                 </>
               )}
               {doc.status === 'posted' && (
-                <Button variant="danger" icon={<Ban className="size-4" />} onClick={() => setDialog('cancel')}>
+                <Button write variant="danger" icon={<Ban className="size-4" />} onClick={() => setDialog('cancel')}>
                   Цуцлах
                 </Button>
               )}

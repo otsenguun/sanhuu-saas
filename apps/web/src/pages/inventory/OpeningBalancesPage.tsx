@@ -202,7 +202,7 @@ function OpeningForm({ ledgerOpeningDate }: { ledgerOpeningDate: string | null }
         <Button icon={<Plus className="size-4" />} onClick={() => setLines((ls) => [...ls, blankLine()])}>
           Мөр нэмэх
         </Button>
-        <Button variant="primary" icon={<Save className="size-4" />} loading={create.isPending} onClick={() => void submit()}>
+        <Button variant="primary" write icon={<Save className="size-4" />} loading={create.isPending} onClick={() => void submit()}>
           Бүртгэх
         </Button>
       </div>

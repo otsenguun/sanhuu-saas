@@ -60,7 +60,7 @@ function NewRunDialog({ onClose }: { onClose: () => void }) {
           <Button onClick={onClose} disabled={create.isPending}>
             Болих
           </Button>
-          <Button variant="primary" loading={create.isPending} disabled={!validYear || !validDays} onClick={() => void submit()}>
+          <Button variant="primary" write loading={create.isPending} disabled={!validYear || !validDays} onClick={() => void submit()}>
             Үүсгэх
           </Button>
         </>
@@ -102,7 +102,7 @@ export function PayrollRunsPage() {
         subtitle="Сар бүрийн цалин, НДШ, ХХОАТ-ын тооцоо"
         actions={
           canEdit && (
-            <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setOpen(true)}>
+            <Button variant="primary" write icon={<Plus className="size-4" />} onClick={() => setOpen(true)}>
               Шинэ тооцоо
             </Button>
           )
@@ -235,7 +235,7 @@ function LineRow({ run, line, editable }: { run: PayrollRun; line: PayrollLine; 
         <td className={cell}><Amount value={line.employerNdsh} /></td>
         <td className="px-2 py-1 whitespace-nowrap">
           {dirty && (
-            <Button size="sm" variant="primary" icon={<Save className="size-3.5" />} loading={update.isPending} onClick={() => void save()}>
+            <Button size="sm" variant="primary" write icon={<Save className="size-3.5" />} loading={update.isPending} onClick={() => void save()}>
               Хадгалах
             </Button>
           )}
@@ -334,16 +334,16 @@ export function PayrollRunDetailPage() {
                 <Button icon={<RefreshCw className="size-4" />} loading={refresh.isPending} onClick={() => void doRefresh()}>
                   Шинэчлэх
                 </Button>
-                <Button variant="danger" icon={<Trash2 className="size-4" />} onClick={() => { del.reset(); setConfirm('delete'); }}>
+                <Button write variant="danger" icon={<Trash2 className="size-4" />} onClick={() => { del.reset(); setConfirm('delete'); }}>
                   Устгах
                 </Button>
-                <Button variant="success" icon={<Send className="size-4" />} onClick={() => { post.reset(); setConfirm('post'); }}>
+                <Button write variant="success" icon={<Send className="size-4" />} onClick={() => { post.reset(); setConfirm('post'); }}>
                   Батлах
                 </Button>
               </>
             )}
             {canEdit && run.status === 'posted' && (
-              <Button variant="danger" icon={<Ban className="size-4" />} onClick={() => { cancel.reset(); setConfirm('cancel'); }}>
+              <Button write variant="danger" icon={<Ban className="size-4" />} onClick={() => { cancel.reset(); setConfirm('cancel'); }}>
                 Цуцлах
               </Button>
             )}

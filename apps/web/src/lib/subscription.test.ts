@@ -4,6 +4,7 @@ import { MOCK_PLANS } from '@/api/mock/billing-logic';
 import { qrImageSrc, subscriptionBadgeState, yearlySavings } from './subscription';
 
 const info = (status: SubscriptionStatus, daysLeft: number | null, canWrite = true): SubscriptionInfo => ({
+  modules: null,
   subscription: {
     id: '00000000-0000-4000-8000-000000000001',
     status,
@@ -21,7 +22,7 @@ const info = (status: SubscriptionStatus, daysLeft: number | null, canWrite = tr
 describe('subscriptionBadgeState', () => {
   it('returns null without a subscription', () => {
     expect(subscriptionBadgeState(undefined)).toBeNull();
-    expect(subscriptionBadgeState({ subscription: null, canWrite: true, daysLeft: null })).toBeNull();
+    expect(subscriptionBadgeState({ subscription: null, canWrite: true, daysLeft: null, modules: null })).toBeNull();
   });
 
   it('shows trial/active with days left, warning tone in the last 7 days', () => {

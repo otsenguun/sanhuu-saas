@@ -167,7 +167,7 @@ function AssetForm({ asset, categories }: { asset: Asset | null; categories: Ass
             Болих
           </Button>
           {!lockAll && (
-            <Button type="submit" variant="primary" icon={<Save className="size-4" />} loading={save.isPending}>
+            <Button type="submit" variant="primary" write icon={<Save className="size-4" />} loading={save.isPending}>
               Хадгалах
             </Button>
           )}

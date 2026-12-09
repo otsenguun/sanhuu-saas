@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { Clock, CreditCard, Lock, TriangleExclamationPoint } from 'lucide-react';
 import { SUBSCRIPTION_READ_ONLY_MESSAGE } from '@sanhuu/shared';
@@ -9,6 +9,7 @@ import { useSession } from '@/auth/session-context';
 import { cn } from '@/lib/cn';
 import { canPayBilling } from '@/lib/permissions';
 import { READ_ONLY_BANNER, subscriptionBadgeState } from '@/lib/subscription';
+import { useToast } from './toast-context';
 import { Badge, Button, LinkButton, Modal } from './ui';
 
 export const BILLING_PATH = '/settings/billing';
@@ -40,6 +41,12 @@ export function SubscriptionNotice() {
   const qc = useQueryClient();
   const [blocked, setBlocked] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
+  const toast = useToast();
+  const navigate = useNavigate();
+  useEffect(
+    () => subscriptionEvents.onModuleNotInPlan((m) => toast.show(m, 'error', { label: 'Багц ахиулах', onClick: () => navigate(BILLING_PATH) })),
+    [toast, navigate],
+  );
 
   useEffect(
     () =>

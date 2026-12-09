@@ -29,6 +29,12 @@ import { moneyString, uuid } from './common';
  *   1 сар / 1 жилээр сунгагдана (хугацаа дуусахаас өмнө сунгавал хуримтлагдана; туршилтын үлдсэн хоног ч хадгалагдана).
  * Бичих хориг: `read_only`/`cancelled` компанийн X-Company-Id-тэй, GET-ээс бусад tenant хүсэлт →
  *   402 { statusCode: 402, message: SUBSCRIPTION_READ_ONLY_MESSAGE }. Billing endpoint-ууд (төлбөр төлөх) нээлттэй.
+ *
+ * Модулийн эрх (entitlement): багцын modules-д ороогүй модулийн (inventory, fixed_assets, payroll г.м.) tenant
+ *   БИЧИХ хүсэлт (GET-ээс бусад) → 403 { statusCode: 403, message: moduleNotInPlanMessage(module), error: MODULE_NOT_IN_PLAN }.
+ *   Унших (GET) хэвээр нээлттэй — багц бууруулсан компанийн өгөгдлийг харж, тайлан гаргаж болно.
+ *   Бараатай мөртэй (itemId) нэхэмжлэх үүсгэх/засах/батлах → inventory модуль шаардлагатай (мөн 403).
+ *   Захиалгагүй компани (subscription = null) → бүх модуль нээлттэй. Туршилтын (trialing) үе → багцын (Бизнес) модулиуд.
  */
 
 export const TRIAL_DAYS = 30;
@@ -79,6 +85,11 @@ export const BillingModuleCode = z.enum([
   'payroll',
 ]);
 export type BillingModuleCode = z.infer<typeof BillingModuleCode>;
+
+/** 403-ийн error талбар — web upsell мэдэгдэлд таних */
+export const MODULE_NOT_IN_PLAN = 'MODULE_NOT_IN_PLAN';
+export const moduleNotInPlanMessage = (m: BillingModuleCode): string =>
+  `Таны багцад «${BillingModuleLabel[m]}» модуль ороогүй тул бүртгэл хийх боломжгүй — харах горимд байна. Багцаа ахиулна уу.`;
 export const BillingModuleLabel: Record<BillingModuleCode, string> = {
   ledger: 'Ерөнхий журнал',
   treasury: 'Мөнгөн хөрөнгө',
@@ -131,6 +142,8 @@ export const SubscriptionInfo = z.object({
    * read_only/cancelled → 0, захиалгагүй → null.
    */
   daysLeft: z.number().int().nullable(),
+  /** Нээлттэй модулиуд (багцынх); null = хязгааргүй (захиалгагүй) */
+  modules: z.array(BillingModuleCode).nullable(),
 });
 export type SubscriptionInfo = z.infer<typeof SubscriptionInfo>;
 

@@ -92,6 +92,7 @@ import {
   type VatRegister,
   type VatTreatment,
   type BillingInvoice,
+  type BillingModuleCode,
   type BillingInvoiceDetail,
   type CompanySubscription,
   type OpeningBalances,
@@ -210,7 +211,7 @@ import {
 } from '@sanhuu/shared';
 import { calcLine, defaultWorkedDays, insuredTypesFor, parametersFor, weekdaysInMonth } from './payroll-logic';
 import { addMonths, buildSchedule, monthAmounts, periodOf, plannedAccumulated, startPeriodOf, type DepInput } from './fixed-assets-logic';
-import { ApiRequestError, PaymentRequiredError } from '../errors';
+import { ApiRequestError, ModuleNotInPlanError, PaymentRequiredError } from '../errors';
 import { companyStore, subscriptionEvents, tokenStore } from '../session';
 import { safeStorage } from '@/lib/storage';
 import { endOfMonth, today, toIsoDate as toIso } from '@/lib/dates';
@@ -242,6 +243,7 @@ import {
   DAY_MS,
   MOCK_PLANS,
   advanceSubscription,
+  writeModuleOf,
   extendSubscription,
   fakeDeeplinks,
   fakeQrImageBase64,
@@ -4254,7 +4256,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     return clone(result);
   };
 
-  return {
+  const api: ApiClient = {
     /* Auth */
     register: (input) =>
       run(() => {
@@ -5671,4 +5673,33 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         return paginate(items, q.page, q.pageSize);
       }),
   };
+
+  // Модулийн эрх: багцад ороогүй модулийн бичих method → 403 MODULE_NOT_IN_PLAN (унших нь нээлттэй)
+  const guard = (module: BillingModuleCode): Promise<never> | null => {
+    let allowed = true;
+    try {
+      const { company } = tenant();
+      const mods = refreshSubscription(company, clock()).modules;
+      allowed = !mods || mods.includes(module);
+    } catch {
+      return null;
+    }
+    if (allowed) return null;
+    const err = new ModuleNotInPlanError(module);
+    subscriptionEvents.emitModuleNotInPlan(err.message);
+    return Promise.reject(err);
+  };
+  const guarded = api as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+  for (const name of Object.keys(guarded)) {
+    const mod = writeModuleOf(name);
+    const fn = guarded[name]!;
+    if (mod) guarded[name] = (...a) => guard(mod) ?? fn(...a);
+    else if (name === 'createInvoice' || name === 'updateInvoice') {
+      guarded[name] = (...a) => {
+        const input = a[a.length - 1] as { lines?: { itemId?: string | null }[] } | undefined;
+        return (input?.lines?.some((l) => l.itemId) ? guard('inventory') : null) ?? fn(...a);
+      };
+    }
+  }
+  return api;
 }

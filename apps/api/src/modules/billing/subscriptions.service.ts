@@ -12,7 +12,7 @@ import { COMPANY_CREATED, type CompanyCreatedEvent } from '../../common/events';
 import { DbService, type Tx } from '../../db/db.service';
 import { plans, subscriptions } from '../../db/schema';
 import { BillingClock } from './billing-clock';
-import { toSubscriptionDto } from './billing.common';
+import { toPlanDto, toSubscriptionDto } from './billing.common';
 import { canWrite, daysLeft, resolveState } from './domain/lifecycle';
 import { addDays, extendPeriod } from './domain/period';
 import { PlansService } from './plans.service';
@@ -81,13 +81,14 @@ export class SubscriptionsService {
       .innerJoin(plans, eq(plans.id, subscriptions.planId))
       .where(eq(subscriptions.companyId, companyId))
       .limit(1);
-    if (!row) return { subscription: null, canWrite: true, daysLeft: null };
+    if (!row) return { subscription: null, canWrite: true, daysLeft: null, modules: null };
     const now = this.clock.now();
     const state = resolveState(row.sub, now);
     return {
       subscription: toSubscriptionDto(row.sub, row.plan, state),
       canWrite: canWrite(state.status),
       daysLeft: daysLeft(state, now),
+      modules: toPlanDto(row.plan).modules,
     };
   }
 

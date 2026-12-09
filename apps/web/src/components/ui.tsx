@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import { CircleExclamationPoint, Info, LoaderCircle, X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { errorMessage } from '@/api/errors';
+import { LOCKED_TITLE, useModuleLock } from '@/lib/module-lock-context';
 
 /* ---------------- Button ---------------- */
 
@@ -36,12 +37,23 @@ export function Button({
   children,
   disabled,
   type = 'button',
+  write,
+  title,
   ...props
-}: ComponentProps<'button'> & { variant?: ButtonVariant; size?: ButtonSize; loading?: boolean; icon?: ReactNode }) {
+}: ComponentProps<'button'> & {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  loading?: boolean;
+  icon?: ReactNode;
+  /** Бичих үйлдэл: модуль багцад ороогүй (харах горим) үед идэвхгүй болно */
+  write?: boolean;
+}) {
+  const locked = useModuleLock().locked && !!write;
   return (
     <button
       type={type}
-      disabled={disabled || loading}
+      title={locked ? LOCKED_TITLE : title}
+      disabled={disabled || loading || locked}
       className={cn(buttonBase, buttonVariants[variant], buttonSizes[size], className)}
       {...props}
     >
@@ -58,8 +70,18 @@ export function LinkButton({
   icon,
   className,
   children,
+  write,
   ...props
-}: ComponentProps<typeof Link> & { variant?: ButtonVariant; size?: ButtonSize; icon?: ReactNode }) {
+}: ComponentProps<typeof Link> & { variant?: ButtonVariant; size?: ButtonSize; icon?: ReactNode; write?: boolean }) {
+  const locked = useModuleLock().locked && !!write;
+  if (locked) {
+    return (
+      <span aria-disabled title={LOCKED_TITLE} className={cn(buttonBase, buttonVariants[variant], buttonSizes[size], 'cursor-not-allowed opacity-50', className)}>
+        {icon}
+        {children}
+      </span>
+    );
+  }
   return (
     <Link className={cn(buttonBase, buttonVariants[variant], buttonSizes[size], className)} {...props}>
       {icon}

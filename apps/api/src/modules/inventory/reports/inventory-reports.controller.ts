@@ -1,3 +1,4 @@
+import { RequiresModule } from '../../../common/requires-module';
 import { Controller, Get, Query } from '@nestjs/common';
 import {
   ItemCardQuery,
@@ -11,6 +12,7 @@ import { ZodPipe } from '../../../common/zod.pipe';
 import { type CompanyContext, CurrentCompany, TenantScoped } from '../../../platform/auth/tenant';
 import { InventoryReportsService } from './inventory-reports.service';
 
+@RequiresModule('inventory')
 @Controller('inventory/reports')
 export class InventoryReportsController {
   constructor(private readonly svc: InventoryReportsService) {}

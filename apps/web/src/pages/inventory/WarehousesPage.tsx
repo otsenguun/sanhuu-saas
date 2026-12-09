@@ -40,7 +40,7 @@ function WarehouseDialog({ warehouse, onClose }: { warehouse: Warehouse | null; 
           <Button onClick={onClose} disabled={save.isPending}>
             Болих
           </Button>
-          <Button variant="primary" loading={save.isPending} onClick={() => void submit()}>
+          <Button variant="primary" write loading={save.isPending} onClick={() => void submit()}>
             Хадгалах
           </Button>
         </>
@@ -82,7 +82,7 @@ export function WarehousesPage() {
         subtitle="Агуулах устгахгүй — идэвхгүй болгоно"
         actions={
           canEdit && (
-            <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setDialog({ warehouse: null })}>
+            <Button variant="primary" write icon={<Plus className="size-4" />} onClick={() => setDialog({ warehouse: null })}>
               Шинэ агуулах
             </Button>
           )

@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
   type CancelInvoiceInput,
@@ -28,6 +28,7 @@ import {
   partners,
   warehouses,
 } from '../../../db/schema';
+import { EntitlementService } from '../../billing/entitlement.service';
 import { InventoryDocumentsService } from '../../inventory/documents/inventory-documents.service';
 import { InventoryPostingService } from '../../inventory/posting/inventory-posting.service';
 import { InventorySettingsService } from '../../inventory/settings/inventory-settings.service';
@@ -77,6 +78,8 @@ export class InvoicesService {
     private readonly inventoryDocs: InventoryDocumentsService,
     private readonly inventoryPosting: InventoryPostingService,
     private readonly inventorySettings: InventorySettingsService,
+    // BillingModule-гүй орчинд (тест) байхгүй — модулийн эрх шалгахгүй
+    @Optional() private readonly entitlements?: EntitlementService,
   ) {}
 
   // ---------------------------------------------------------------- queries
@@ -328,6 +331,8 @@ export class InvoicesService {
    * standard мөр байвал огноонд хүчинтэй НӨАТ-ын хувь.
    */
   private async prepare(tx: Tx, companyId: string, kind: InvoiceKind, input: InvoiceInput): Promise<Prepared> {
+    // Бараатай мөр (itemId) → багцад `inventory` модуль шаардлагатай (үүсгэх/засах/батлах)
+    if (input.lines.some((l) => l.itemId)) await this.entitlements?.assertModule(companyId, 'inventory');
     assertDate(input.date);
     const dueDate = input.dueDate ?? input.date;
     assertDate(dueDate, 'Төлөх хугацаа');

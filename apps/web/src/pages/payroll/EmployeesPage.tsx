@@ -64,7 +64,7 @@ function OrgUnitSelect({ id, kind, label, value, error, onChange }: { id: string
               }
             }}
           />
-          <Button type="button" variant="primary" loading={save.isPending} onClick={() => void add()}>
+          <Button type="button" variant="primary" write loading={save.isPending} onClick={() => void add()}>
             Нэмэх
           </Button>
         </div>
@@ -124,7 +124,7 @@ function EmployeeDialog({ employee, onClose }: { employee: Employee | null; onCl
           <Button onClick={onClose} disabled={save.isPending}>
             Болих
           </Button>
-          <Button variant="primary" loading={save.isPending} onClick={() => void submit()}>
+          <Button variant="primary" write loading={save.isPending} onClick={() => void submit()}>
             Хадгалах
           </Button>
         </>
@@ -252,7 +252,7 @@ export function EmployeesPage() {
         subtitle="Ажилтны бүртгэл, үндсэн цалин"
         actions={
           canEdit && (
-            <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setDialog({ employee: null })}>
+            <Button variant="primary" write icon={<Plus className="size-4" />} onClick={() => setDialog({ employee: null })}>
               Шинэ ажилтан
             </Button>
           )

@@ -1,16 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate, useNavigation } from 'react-router';
-import { Building, Check, ChevronsUpDown, LogOut, Plus, ShieldCheck } from 'lucide-react';
+import { Building, Check, Lock, ChevronsUpDown, LogOut, Plus, ShieldCheck } from 'lucide-react';
 import { CompanyRoleLabel } from '@sanhuu/shared';
 import { useCompanies, useCurrentCompany } from '@/api/hooks';
 import { isMockApi } from '@/api';
 import { useSession } from '@/auth/session-context';
 import { cn } from '@/lib/cn';
+import { NAV_MODULE_CODE } from '@/lib/module-access';
+import { useModuleAccess } from '@/lib/module-access';
+import { ModuleLockBanner, ModuleLockProvider } from '@/components/module-lock';
 import { Badge } from '@/components/ui';
 import { SubscriptionBadge, SubscriptionNotice } from '@/components/subscription';
 import { Logo } from './Logo';
 import { QuickSearch } from './CommandPalette';
 import { matchNav, moduleHref, visibleGroups, visibleTabs } from './modules';
+
+function LockIcon({ code }: { code: NonNullable<(typeof NAV_MODULE_CODE)[string]> }) {
+  const { allowed } = useModuleAccess(code);
+  if (allowed) return null;
+  return <Lock className="ml-auto size-3 shrink-0 text-slate-500" aria-label="Багцад ороогүй" />;
+}
 
 function Sidebar() {
   const { company } = useCurrentCompany();
@@ -44,6 +53,7 @@ function Sidebar() {
                     >
                       <mod.icon className="size-4 shrink-0" />
                       {mod.label}
+                      {NAV_MODULE_CODE[mod.key] && <LockIcon code={NAV_MODULE_CODE[mod.key]!} />}
                     </Link>
                   </li>
                 );
@@ -248,8 +258,11 @@ export function AppLayout() {
         </header>
         <SubscriptionNotice key={company?.id ?? 'none'} />
         <ModuleTabs />
+        <ModuleLockBanner />
         <main className="flex-1 overflow-auto px-6 py-5 print:overflow-visible print:p-0">
-          <Outlet />
+          <ModuleLockProvider>
+            <Outlet />
+          </ModuleLockProvider>
         </main>
       </div>
     </div>

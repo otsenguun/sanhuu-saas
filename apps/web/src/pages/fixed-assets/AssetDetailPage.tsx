@@ -307,26 +307,26 @@ export function AssetDetailPage() {
             <>
               {asset.status === 'draft' && (
                 <>
-                  <Button variant="danger" icon={<Trash className="size-4" />} onClick={() => { del.reset(); setDialog('delete'); }}>
+                  <Button write variant="danger" icon={<Trash className="size-4" />} onClick={() => { del.reset(); setDialog('delete'); }}>
                     Устгах
                   </Button>
-                  <Button variant="success" icon={<Play className="size-4" />} onClick={() => setDialog('activate')}>
+                  <Button write variant="success" icon={<Play className="size-4" />} onClick={() => setDialog('activate')}>
                     Ашиглалтад оруулах
                   </Button>
                 </>
               )}
               {asset.status !== 'disposed' && (
-                <LinkButton to={`/fixed-assets/assets/${asset.id}/edit`} icon={<Pencil className="size-4" />}>
+                <LinkButton write to={`/fixed-assets/assets/${asset.id}/edit`} icon={<Pencil className="size-4" />}>
                   Засах
                 </LinkButton>
               )}
               {asset.status === 'active' && (
-                <Button variant="danger" icon={<LogOut className="size-4" />} onClick={() => setDialog('dispose')}>
+                <Button write variant="danger" icon={<LogOut className="size-4" />} onClick={() => setDialog('dispose')}>
                   Данснаас хасах
                 </Button>
               )}
               {asset.status === 'disposed' && (
-                <Button variant="danger" icon={<Ban className="size-4" />} onClick={() => setDialog('cancel-disposal')}>
+                <Button write variant="danger" icon={<Ban className="size-4" />} onClick={() => setDialog('cancel-disposal')}>
                   Хасалт цуцлах
                 </Button>
               )}

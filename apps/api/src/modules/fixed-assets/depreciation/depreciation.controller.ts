@@ -1,3 +1,4 @@
+import { RequiresModule } from '../../../common/requires-module';
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import {
   type AssetSchedule,
@@ -13,6 +14,7 @@ import { type AuthUser, type CompanyContext, CurrentCompany, CurrentUser, Tenant
 import { FA_WRITE_ROLES } from '../fixed-assets.constants';
 import { DepreciationService } from './depreciation.service';
 
+@RequiresModule('fixed_assets')
 @Controller('fixed-assets')
 export class DepreciationController {
   constructor(private readonly svc: DepreciationService) {}

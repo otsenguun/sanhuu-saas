@@ -54,7 +54,7 @@ export function AssetsPage() {
         subtitle="Хөрөнгийн бүртгэл, цэвэр дүн"
         actions={
           canEdit && (
-            <LinkButton to="/fixed-assets/assets/new" variant="primary" icon={<Plus className="size-4" />}>
+            <LinkButton to="/fixed-assets/assets/new" variant="primary" write icon={<Plus className="size-4" />}>
               Шинэ хөрөнгө
             </LinkButton>
           )

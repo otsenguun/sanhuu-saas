@@ -1,9 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import QRCode from 'qrcode';
-import { Check, CircleCheck, CircleX, CreditCard, ExternalLink, Hourglass, QrCode, Receipt, Smartphone } from 'lucide-react';
+import { Check, X, CircleCheck, CircleX, CreditCard, ExternalLink, Hourglass, QrCode, Receipt, Smartphone } from 'lucide-react';
 import {
   BillingInvoiceStatusLabel,
   BillingModuleLabel,
+  type BillingModuleCode,
   BillingPeriod,
   BillingPeriodLabel,
   SubscriptionStatusLabel,
@@ -235,11 +236,15 @@ function PlanCard({
       <ul className="mt-3 flex-1 space-y-1 text-sm text-slate-700">
         <li>Хэрэглэгч: {plan.maxUsers ?? 'хязгааргүй'}</li>
         <li>Компани: {plan.maxCompanies ?? 'хязгааргүй'}</li>
-        {plan.modules.map((m) => (
-          <li key={m} className="flex items-center gap-1.5">
-            <Check className="size-3.5 text-emerald-600" aria-hidden /> {BillingModuleLabel[m]}
-          </li>
-        ))}
+        {(Object.keys(BillingModuleLabel) as BillingModuleCode[]).map((m) => {
+          const has = plan.modules.includes(m);
+          return (
+            <li key={m} className={has ? 'flex items-center gap-1.5' : 'flex items-center gap-1.5 text-slate-400'}>
+              {has ? <Check className="size-3.5 text-emerald-600" aria-label="Орсон" /> : <X className="size-3.5" aria-label="Ороогүй" />}{' '}
+              {BillingModuleLabel[m]}
+            </li>
+          );
+        })}
       </ul>
       <Button
         className="mt-4"

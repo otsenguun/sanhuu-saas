@@ -1,8 +1,9 @@
 import { createContext, useContext } from 'react';
 
 export type ToastTone = 'success' | 'error' | 'info';
+export type ToastAction = { label: string; onClick: () => void };
 export type ToastApi = {
-  show: (message: string, tone?: ToastTone) => void;
+  show: (message: string, tone?: ToastTone, action?: ToastAction) => void;
   success: (message: string) => void;
   error: (message: string) => void;
 };

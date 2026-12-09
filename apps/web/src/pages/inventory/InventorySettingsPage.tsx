@@ -120,7 +120,7 @@ function SettingsForm({ settings, accounts, warehouses }: { settings: InventoryS
           </div>
           {canEdit && (
             <div className="flex justify-end md:col-span-2">
-              <Button type="submit" variant="primary" icon={<Save className="size-4" />} loading={save.isPending}>
+              <Button type="submit" variant="primary" write icon={<Save className="size-4" />} loading={save.isPending}>
                 Хадгалах
               </Button>
             </div>

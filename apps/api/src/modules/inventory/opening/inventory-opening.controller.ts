@@ -1,3 +1,4 @@
+import { RequiresModule } from '../../../common/requires-module';
 import { Body, Controller, Get, Post } from '@nestjs/common';
 import { type InventoryDocument, InventoryOpeningInput, type InventoryOpeningOverview } from '@sanhuu/shared';
 import { ZodPipe } from '../../../common/zod.pipe';
@@ -5,6 +6,7 @@ import { type AuthUser, type CompanyContext, CurrentCompany, CurrentUser, Tenant
 import { INVENTORY_WRITE_ROLES } from '../inventory.constants';
 import { InventoryOpeningService } from './inventory-opening.service';
 
+@RequiresModule('inventory')
 @Controller('inventory/opening-balances')
 export class InventoryOpeningController {
   constructor(private readonly svc: InventoryOpeningService) {}

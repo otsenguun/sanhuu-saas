@@ -56,7 +56,7 @@ function OrgUnitList({ kind, units, canEdit }: { kind: OrgUnitKind; units: OrgUn
             {editing?.id === u.id ? (
               <>
                 <Input aria-label="Нэр" className="h-7 flex-1" value={editing.name} onChange={(e) => setEditing({ id: u.id, name: e.target.value })} />
-                <Button size="sm" variant="primary" icon={<Check className="size-3.5" />} loading={save.isPending} onClick={() => void run(u.id, { name: editing.name, isActive: u.isActive }, 'Хадгалагдлаа').then((ok) => ok && setEditing(null))}>
+                <Button size="sm" variant="primary" write icon={<Check className="size-3.5" />} loading={save.isPending} onClick={() => void run(u.id, { name: editing.name, isActive: u.isActive }, 'Хадгалагдлаа').then((ok) => ok && setEditing(null))}>
                   Хадгалах
                 </Button>
                 <Button size="sm" variant="ghost" icon={<X className="size-3.5" />} onClick={() => setEditing(null)}>
@@ -175,7 +175,7 @@ function SettingsForm({ settings, accounts, canEdit }: { settings: PayrollSettin
         </div>
         {canEdit && (
           <div className="flex justify-end md:col-span-2">
-            <Button type="submit" variant="primary" icon={<Save className="size-4" />} loading={save.isPending}>
+            <Button type="submit" variant="primary" write icon={<Save className="size-4" />} loading={save.isPending}>
               Хадгалах
             </Button>
           </div>

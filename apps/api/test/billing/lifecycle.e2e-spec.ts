@@ -133,7 +133,7 @@ describe('Billing: lifecycle job and read-only write guard (e2e)', () => {
     await api(ctx, owner, cid).post('/billing-probe').expect(201);
     await api(ctx, accountant, cid).get('/billing/subscription').expect(403); // гишүүн биш
     const res = await api(ctx, owner, cid).get('/billing/subscription').expect(200);
-    expect(res.body).toEqual({ subscription: null, canWrite: true, daysLeft: null });
+    expect(res.body).toEqual({ subscription: null, canWrite: true, daysLeft: null, modules: null });
     ctx.clock.set(new Date(BASE_NOW.getTime() + 400 * DAY_MS));
     await lifecycle().run();
     expect(await subscriptionRow(ctx, cid)).toBeUndefined();

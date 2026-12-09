@@ -86,7 +86,7 @@ function CategoryDialog({ category, accounts, onClose }: { category: AssetCatego
           <Button onClick={onClose} disabled={save.isPending}>
             Болих
           </Button>
-          <Button variant="primary" loading={save.isPending} onClick={() => void submit()}>
+          <Button variant="primary" write loading={save.isPending} onClick={() => void submit()}>
             Хадгалах
           </Button>
         </>
@@ -178,7 +178,7 @@ function SettingsCard({ settings, accounts, canEdit }: { settings: FixedAssetSet
         </div>
         {canEdit && (
           <div className="flex justify-end md:col-span-2">
-            <Button type="submit" variant="primary" icon={<Save className="size-4" />} loading={save.isPending}>
+            <Button type="submit" variant="primary" write icon={<Save className="size-4" />} loading={save.isPending}>
               Хадгалах
             </Button>
           </div>
@@ -208,7 +208,7 @@ export function FixedAssetSettingsPage() {
         subtitle="Данснаас хасалтын дансууд, хөрөнгийн ангилал"
         actions={
           canEdit && (
-            <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setDialog({ category: null })}>
+            <Button variant="primary" write icon={<Plus className="size-4" />} onClick={() => setDialog({ category: null })}>
               Шинэ ангилал
             </Button>
           )

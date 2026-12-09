@@ -1,3 +1,4 @@
+import { RequiresModule } from '../../../common/requires-module';
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
 import {
   CreatePayrollRunInput,
@@ -11,6 +12,7 @@ import { type AuthUser, type CompanyContext, CurrentCompany, CurrentUser, Tenant
 import { PAYROLL_WRITE_ROLES } from '../payroll.constants';
 import { PayrollRunsService } from './payroll-runs.service';
 
+@RequiresModule('payroll')
 @Controller('payroll/runs')
 export class PayrollRunsController {
   constructor(private readonly svc: PayrollRunsService) {}

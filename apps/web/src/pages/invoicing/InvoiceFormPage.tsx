@@ -25,6 +25,7 @@ import { PartnerPicker } from '@/components/PartnerPicker';
 import { Button, Card, ConfirmDialog, ErrorAlert, Field, InfoAlert, Input, LinkButton, PageHeader, PageLoader, Select } from '@/components/ui';
 import { useToast } from '@/components/toast-context';
 import { cn } from '@/lib/cn';
+import { useModuleAccess } from '@/lib/module-access';
 import { currentYear, isValidIsoDate, today } from '@/lib/dates';
 import { moneyFieldClass } from '@/lib/form-styles';
 import {
@@ -145,6 +146,7 @@ function InvoiceForm({
   const pickableItems = useMemo(() => items.filter((i) => i.isActive || usedItemIds.has(i.id)), [items, draft.lines]); // eslint-disable-line react-hooks/exhaustive-deps
   const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
   const hasItem = draft.lines.some((l) => l.itemId);
+  const { allowed: invAllowed } = useModuleAccess('inventory');
   const pickItem = (key: string, itemId: string) => {
     const it = itemById.get(itemId);
     setDraft((d) => ({
@@ -297,7 +299,7 @@ function InvoiceForm({
               />
             </Field>
           )}
-          {hasItem && (
+          {hasItem && invAllowed && (
             <Field label="Агуулах" htmlFor="inv-wh" required error={showErrors ? errors.warehouseId : undefined}>
               <WarehouseSelect id="inv-wh" warehouses={warehouses} value={draft.warehouseId} invalid={showErrors && !!errors.warehouseId} onChange={(warehouseId) => set({ warehouseId })} />
             </Field>
@@ -310,6 +312,9 @@ function InvoiceForm({
           </Field>
         </div>
 
+        {!invAllowed && (
+          <InfoAlert>Таны багцад «Бараа материал» модуль ороогүй тул мөрөнд бараа сонгох боломжгүй. Багц ахиулна уу.</InfoAlert>
+        )}
         <div className="mt-5 overflow-x-auto">
           <table className="w-full min-w-[68rem] text-sm">
             <thead>
@@ -334,6 +339,7 @@ function InvoiceForm({
                   <tr key={l.key} className="border-b border-slate-100 align-top">
                     <td className="py-2 pr-1 text-xs text-slate-400">{i + 1}</td>
                     <td className="px-1 py-1.5">
+                      {invAllowed || l.itemId ? (
                       <div className="flex items-center gap-1">
                         <ItemPicker items={pickableItems} value={l.itemId} placeholder="Бараа (заавал биш)" className="min-w-0 flex-1" onChange={(itemId) => pickItem(l.key, itemId)} />
                         {l.itemId && (
@@ -342,6 +348,9 @@ function InvoiceForm({
                           </button>
                         )}
                       </div>
+                      ) : (
+                        <span className="text-xs text-slate-400">—</span>
+                      )}
                       {sales && l.itemId && itemById.get(l.itemId) && (
                         <p className="mt-0.5 text-xs text-slate-500">
                           Үлдэгдэл: {formatQty(itemById.get(l.itemId)!.quantityOnHand)} {itemById.get(l.itemId)!.unit}

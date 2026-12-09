@@ -1,3 +1,4 @@
+import { RequiresModule } from '../../../common/requires-module';
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { type Warehouse, WarehouseInput } from '@sanhuu/shared';
 import { z } from 'zod';
@@ -9,6 +10,7 @@ import { WarehousesService } from './warehouses.service';
 const WarehouseListQuery = z.object({ includeInactive: z.enum(['true', 'false']).optional() });
 type WarehouseListQuery = z.infer<typeof WarehouseListQuery>;
 
+@RequiresModule('inventory')
 @Controller('inventory/warehouses')
 export class WarehousesController {
   constructor(private readonly svc: WarehousesService) {}

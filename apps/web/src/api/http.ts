@@ -1,6 +1,6 @@
 import { COMPANY_HEADER, InvoiceKindPath, isMfaChallenge, type AuthResponse, type LoginResponse } from '@sanhuu/shared';
 import type { ApiClient } from './client';
-import { ApiRequestError, createApiError, defaultMessageForStatus, isPaymentRequired } from './errors';
+import { ApiRequestError, createApiError, defaultMessageForStatus, isModuleNotInPlan, isPaymentRequired } from './errors';
 import { companyStore, sessionEvents, subscriptionEvents, tokenStore } from './session';
 
 type Query = Record<string, string | number | undefined | null>;
@@ -27,8 +27,12 @@ function buildUrl(base: string, path: string, query?: Query): string {
 
 async function toApiError(res: Response): Promise<ApiRequestError> {
   let message: string | string[] = defaultMessageForStatus(res.status);
+  let code: string | undefined;
   try {
     const data: unknown = await res.json();
+    if (data && typeof data === 'object' && 'error' in data && typeof (data as { error: unknown }).error === 'string') {
+      code = (data as { error: string }).error;
+    }
     if (data && typeof data === 'object' && 'message' in data) {
       const m = (data as { message: unknown }).message;
       if (typeof m === 'string' && m) message = m;
@@ -40,7 +44,7 @@ async function toApiError(res: Response): Promise<ApiRequestError> {
   } catch {
     /* JSON биш хариу */
   }
-  return createApiError(res.status, message);
+  return createApiError(res.status, message, code);
 }
 
 export function createHttpApi(baseUrl = '/api'): ApiClient {
@@ -99,6 +103,7 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
     if (!res.ok) {
       const err = await toApiError(res);
       if (isPaymentRequired(err)) subscriptionEvents.emitPaymentRequired();
+      if (isModuleNotInPlan(err)) subscriptionEvents.emitModuleNotInPlan(err.message);
       throw err;
     }
     if (res.status === 204) return undefined as T;

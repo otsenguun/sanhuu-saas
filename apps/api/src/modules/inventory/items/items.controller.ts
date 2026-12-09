@@ -1,3 +1,4 @@
+import { RequiresModule } from '../../../common/requires-module';
 import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import { type Item, ItemInput, ItemListQuery, type Paginated } from '@sanhuu/shared';
 import { ZodPipe } from '../../../common/zod.pipe';
@@ -5,6 +6,7 @@ import { type CompanyContext, CurrentCompany, TenantScoped } from '../../../plat
 import { INVENTORY_WRITE_ROLES } from '../inventory.constants';
 import { ItemsService } from './items.service';
 
+@RequiresModule('inventory')
 @Controller('inventory/items')
 export class ItemsController {
   constructor(private readonly svc: ItemsService) {}

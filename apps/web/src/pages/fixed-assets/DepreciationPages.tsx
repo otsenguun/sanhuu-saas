@@ -132,7 +132,7 @@ function RunPanel({ defaultYear, defaultMonth }: { defaultYear: number; defaultM
               </div>
             )}
             <div className="flex justify-end">
-              <Button variant="success" icon={<Send className="size-4" />} disabled={!!result.blockedReason} onClick={() => { create.reset(); setConfirm(true); }}>
+              <Button write variant="success" icon={<Send className="size-4" />} disabled={!!result.blockedReason} onClick={() => { create.reset(); setConfirm(true); }}>
                 Батлах
               </Button>
             </div>
@@ -248,7 +248,7 @@ export function DepreciationRunDetailPage() {
         }
         actions={
           canCancel && (
-            <Button variant="danger" icon={<Ban className="size-4" />} onClick={() => { cancel.reset(); setConfirm(true); }}>
+            <Button write variant="danger" icon={<Ban className="size-4" />} onClick={() => { cancel.reset(); setConfirm(true); }}>
               Цуцлах
             </Button>
           )
