@@ -1,11 +1,12 @@
+import { ExportButtons } from '@/components/ExportButtons';
 import { useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { BookText, Printer } from 'lucide-react';
+import { BookText } from 'lucide-react';
 import { AccountTypeLabel, sumMoney } from '@sanhuu/shared';
 import { useAccounts, useCurrentCompany, useGeneralLedger } from '@/api/hooks';
 import { AccountPicker } from '@/components/AccountPicker';
 import { Amount, DateRangeFields } from '@/components/ledger';
-import { Button, Card, EmptyState, ErrorAlert, PageHeader, PageLoader } from '@/components/ui';
+import { Card, EmptyState, ErrorAlert, PageHeader, PageLoader } from '@/components/ui';
 import { formatDate, isValidIsoDate, startOfYear, today } from '@/lib/dates';
 import { cn } from '@/lib/cn';
 
@@ -44,9 +45,27 @@ export function GeneralLedgerPage() {
           title="Ерөнхий дэвтэр"
           subtitle="Дансны гүйлгээ, үлдэгдэл (зөвхөн батлагдсан бичилт)"
           actions={
-            <Button icon={<Printer className="size-4" />} onClick={() => window.print()} disabled={!data}>
-              Хэвлэх
-            </Button>
+            <ExportButtons disabled={!data} getTable={() => ({
+                title: 'Ерөнхий дэвтэр',
+                period: `${account ? `${account.code} ${account.name}, ` : ''}${formatDate(from)} – ${formatDate(to)}`,
+                fileSuffix: [account?.code ?? '', from, to],
+                columns: [
+                  { header: 'Огноо', key: 'date', type: 'date' as const },
+                  { header: 'Дугаар', key: 'num', width: 16 },
+                  { header: 'Гүйлгээний утга', key: 'desc', width: 50 },
+                  { header: 'Дебит', key: 'debit', type: 'money' as const },
+                  { header: 'Кредит', key: 'credit', type: 'money' as const },
+                  { header: `Үлдэгдэл (${sideLabel})`, key: 'balance', type: 'money' as const },
+                ],
+                rows: [
+                  { values: { date: data!.from, desc: 'Эхний үлдэгдэл', balance: data!.openingBalance } },
+                  ...data!.lines.map((l) => ({ values: { date: l.date, num: l.entryNumber, desc: l.description, debit: l.debit, credit: l.credit, balance: l.balance } })),
+                ],
+                totals: [
+                  { desc: 'Үеийн нийт дүн', debit: periodDebit, credit: periodCredit },
+                  { date: data!.to, desc: 'Эцсийн үлдэгдэл', balance: data!.closingBalance },
+                ],
+              })} />
           }
         />
       </div>

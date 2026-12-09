@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { Printer } from 'lucide-react';
+import { ExportButtons } from '@/components/ExportButtons';
 import { InventoryDocumentPrefix } from '@sanhuu/shared';
 import { useItemCard, useItems, useStockBalance, useStockSummary, useWarehouses } from '@/api/hooks';
 import { Amount, DateRangeFields, type DateRangeValue } from '@/components/ledger';
 import { ItemPicker, Qty, WarehouseSelect } from '@/components/inventory';
-import { Button, Card, EmptyState, ErrorAlert, Input, PageHeader, PageLoader } from '@/components/ui';
+import { Card, EmptyState, ErrorAlert, Input, PageHeader, PageLoader } from '@/components/ui';
 import { endOfMonthIso, formatDate, startOfYear, today } from '@/lib/dates';
 import { formatUnitCost } from '@/lib/inventory';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
@@ -21,11 +21,6 @@ const Label = ({ text, children }: { text: string; children: ReactNode }) => (
     <span className="text-xs font-medium text-slate-700">{text}</span>
     {children}
   </label>
-);
-const PrintButton = () => (
-  <Button icon={<Printer className="size-4" />} onClick={() => window.print()}>
-    Хэвлэх
-  </Button>
 );
 const cardLink = (itemId: string, extra: Record<string, string> = {}) =>
   `/inventory/reports/item-card?${new URLSearchParams({ itemId, ...extra })}`;
@@ -43,7 +38,30 @@ export function StockBalancePage() {
 
   return (
     <div className="max-w-6xl">
-      <PageHeader title="Барааны үлдэгдэл" subtitle="Сонгосон огноо хүртэлх үлдэгдэл" actions={<PrintButton />} />
+      <PageHeader title="Барааны үлдэгдэл" subtitle="Сонгосон огноо хүртэлх үлдэгдэл"
+        actions={
+          <ExportButtons
+            disabled={rows.length === 0}
+            orientation="portrait"
+            getTable={() => ({
+              title: 'Барааны үлдэгдэл',
+              period: formatDate(date),
+              fileSuffix: [date],
+              columns: [
+                { header: 'Код', key: 'code', width: 14 },
+                { header: 'Бараа', key: 'name', width: 40 },
+                { header: 'Агуулах', key: 'wh', width: 24 },
+                { header: 'Нэгж', key: 'unit', width: 10 },
+                { header: 'Тоо', key: 'qty', type: 'quantity' as const },
+                { header: 'Дундаж өртөг', key: 'cost', type: 'money' as const },
+                { header: 'Дүн', key: 'amount', type: 'money' as const },
+              ],
+              rows: rows.map((r) => ({ values: { code: r.itemCode, name: r.itemName, wh: r.warehouseName, unit: r.unit, qty: r.quantity, cost: r.averageCost, amount: r.amount } })),
+              totals: [{ name: 'Нийт дүн', amount: data?.totalAmount }],
+            })}
+          />
+        }
+      />
       <Card>
         <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 p-3 print:hidden">
           <Label text="Огноо">
@@ -126,7 +144,37 @@ export function StockSummaryPage() {
 
   return (
     <div className="max-w-7xl">
-      <PageHeader title="Барааны товчоо" subtitle="Эхний үлдэгдэл, орлого, зарлага, эцсийн үлдэгдэл" actions={<PrintButton />} />
+      <PageHeader title="Барааны товчоо" subtitle="Эхний үлдэгдэл, орлого, зарлага, эцсийн үлдэгдэл" actions={
+          <ExportButtons
+            disabled={rows.length === 0}
+            getTable={() => ({
+              title: 'Барааны товчоо',
+              period: `${formatDate(range.from)} – ${formatDate(range.to)}`,
+              fileSuffix: [range.from, range.to],
+              columns: [
+                { header: 'Код', key: 'code', width: 14 },
+                { header: 'Бараа', key: 'name', width: 40 },
+                { header: 'Нэгж', key: 'unit', width: 10 },
+                ...(['open', 'in', 'out', 'close'] as const).flatMap((k) => {
+                  const h = { open: 'Эхний', in: 'Орлого', out: 'Зарлага', close: 'Эцсийн' }[k];
+                  return [
+                    { header: `${h} тоо`, key: `${k}Q`, type: 'quantity' as const },
+                    { header: `${h} дүн`, key: `${k}A`, type: 'money' as const },
+                  ];
+                }),
+              ],
+              rows: rows.map((r) => ({
+                values: {
+                  code: r.itemCode, name: r.itemName, unit: r.unit,
+                  openQ: r.openingQuantity, openA: r.openingAmount, inQ: r.inQuantity, inA: r.inAmount,
+                  outQ: r.outQuantity, outA: r.outAmount, closeQ: r.closingQuantity, closeA: r.closingAmount,
+                },
+              })),
+              totals: t ? [{ name: 'Нийт дүн', openA: t.openingAmount, inA: t.inAmount, outA: t.outAmount, closeA: t.closingAmount }] : [],
+            })}
+          />
+        }
+      />
       <Card>
         <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 p-3 print:hidden">
           <DateRangeFields value={range} onChange={setRange} />
@@ -261,7 +309,38 @@ export function ItemCardPage() {
       <PageHeader
         title="Барааны карт"
         subtitle={data ? `${data.itemCode} · ${data.itemName} (${data.unit})` : 'Барааны хөдөлгөөн, үлдэгдлийн дараалал'}
-        actions={<PrintButton />}
+        actions={
+          <ExportButtons
+            disabled={!data}
+            getTable={() => ({
+              title: 'Барааны карт',
+              period: `${data!.itemCode} ${data!.itemName} (${data!.unit}), ${formatDate(from)} – ${formatDate(to)}`,
+              fileSuffix: [data!.itemCode, from, to],
+              columns: [
+                { header: 'Огноо', key: 'date', type: 'date' as const },
+                { header: 'Баримт', key: 'num', width: 16 },
+                { header: 'Агуулах', key: 'wh', width: 10 },
+                { header: 'Тайлбар', key: 'desc', width: 40 },
+                { header: 'Орлого', key: 'inQ', type: 'quantity' as const },
+                { header: 'Зарлага', key: 'outQ', type: 'quantity' as const },
+                { header: 'Нэгж өртөг', key: 'cost', type: 'money' as const },
+                { header: 'Дүн (+/−)', key: 'amount', type: 'money' as const },
+                { header: 'Үлдэгдэл тоо', key: 'balQ', type: 'quantity' as const },
+                { header: 'Үлдэгдэл дүн', key: 'balA', type: 'money' as const },
+              ],
+              rows: [
+                { values: { desc: 'Эхний үлдэгдэл', balQ: data!.openingQuantity, balA: data!.openingAmount } },
+                ...data!.rows.map((r) => ({
+                  values: {
+                    date: r.date, num: r.documentNumber, wh: r.warehouseCode, desc: r.description, inQ: r.inQuantity,
+                    outQ: r.outQuantity, cost: r.unitCost, amount: r.amount, balQ: r.balanceQuantity, balA: r.balanceAmount,
+                  },
+                })),
+              ],
+              totals: [{ desc: 'Эцсийн үлдэгдэл', balQ: data!.closingQuantity, balA: data!.closingAmount }],
+            })}
+          />
+        }
       />
       <Card>
         <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 p-3 print:hidden">

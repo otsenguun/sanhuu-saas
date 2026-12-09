@@ -1,12 +1,13 @@
+import { ExportButtons } from '@/components/ExportButtons';
 import Decimal from 'decimal.js';
 import { useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { Percent, Printer } from 'lucide-react';
+import { Percent } from 'lucide-react';
 import { VatResultLabel, formatMoney, type VatRegisterSection } from '@sanhuu/shared';
 import { useCurrentCompany, useVatRegister } from '@/api/hooks';
 import { Amount } from '@/components/ledger';
 import { invoicePath } from '@/lib/invoicing';
-import { Badge, Button, Card, ErrorAlert, Input, PageHeader, PageLoader, Select } from '@/components/ui';
+import { Badge, Card, ErrorAlert, Input, PageHeader, PageLoader, Select } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { MONTH_NAMES, currentYear, formatDate, today } from '@/lib/dates';
 
@@ -112,9 +113,48 @@ export function VatRegisterPage() {
           title="НӨАТ-ын бүртгэл"
           subtitle="Сарын борлуулалтын НӨАТ (төлөх) ба худалдан авалтын НӨАТ (хасагдах)"
           actions={
-            <Button icon={<Printer className="size-4" />} onClick={() => window.print()} disabled={!data}>
-              Хэвлэх
-            </Button>
+            <ExportButtons disabled={!data} getTable={() => {
+                const sec = (title: string, s: VatRegisterSection) => [
+                  { values: { date: title } },
+                  ...s.rows.map((r) => ({
+                    values: {
+                      date: r.date,
+                      num: r.number + (r.isCancellation ? ' (цуцлалт)' : ''),
+                      sup: r.supplierInvoiceNumber,
+                      partner: r.partnerName,
+                      reg: r.partnerRegistrationNumber,
+                      taxable: r.taxableNet,
+                      zero: r.zeroRatedNet,
+                      exempt: r.exemptNet,
+                      vat: r.vat,
+                    },
+                    level: 1,
+                  })),
+                  { values: { partner: 'Нийт дүн', taxable: s.totals.taxableNet, zero: s.totals.zeroRatedNet, exempt: s.totals.exemptNet, vat: s.totals.vat } },
+                ];
+                return {
+                  title: 'НӨАТ-ын бүртгэл',
+                  period: `${year} оны ${MONTH_NAMES[month - 1]}`,
+                  fileSuffix: [String(year), String(month).padStart(2, '0')],
+                  columns: [
+                    { header: 'Огноо', key: 'date', type: 'date' as const },
+                    { header: 'Нэхэмжлэх', key: 'num', width: 18 },
+                    { header: 'Нийлүүлэгчийн №', key: 'sup', width: 18 },
+                    { header: 'Харилцагч', key: 'partner', width: 35 },
+                    { header: 'Регистр', key: 'reg', width: 14 },
+                    { header: 'НӨАТ-тай борлуулалт / худалдан авалт', key: 'taxable', type: 'money' as const },
+                    { header: '0%', key: 'zero', type: 'money' as const },
+                    { header: 'Чөлөөлөгдсөн', key: 'exempt', type: 'money' as const },
+                    { header: 'НӨАТ', key: 'vat', type: 'money' as const },
+                  ],
+                  rows: [...sec('Борлуулалт — НӨАТ-ын өглөг (төлөх)', data!.output), ...sec('Худалдан авалт — НӨАТ-ын авлага (хасагдах)', data!.input)],
+                  totals: [
+                    { partner: 'Борлуулалтын НӨАТ', vat: data!.outputVat },
+                    { partner: 'Худалдан авалтын НӨАТ', vat: data!.inputVat },
+                    { partner: VatResultLabel[data!.result], vat: data!.difference },
+                  ],
+                };
+              }} />
           }
         />
       </div>

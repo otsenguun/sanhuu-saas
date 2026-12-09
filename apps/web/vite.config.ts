@@ -18,6 +18,7 @@ export default defineConfig({
         // Вендор санг тусдаа, урт хугацаанд cache-лэгдэх chunk болгоно (хуудсууд router-т lazy)
         codeSplitting: {
           groups: [
+            { name: 'xlsx', test: /[\\/]node_modules[\\/]xlsx[\\/]/, priority: 40 },
             { name: 'react', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/, priority: 30 },
             { name: 'router', test: /[\\/]node_modules[\\/](react-router|cookie|set-cookie-parser)[\\/]/, priority: 20 },
             { name: 'validation', test: /[\\/]node_modules[\\/](zod|@hookform|react-hook-form|decimal\.js)[\\/]/, priority: 15 },

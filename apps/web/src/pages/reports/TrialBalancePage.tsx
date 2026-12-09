@@ -1,11 +1,12 @@
+import { ExportButtons } from '@/components/ExportButtons';
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { Printer, Scale } from 'lucide-react';
+import { Scale } from 'lucide-react';
 import Decimal from 'decimal.js';
 import type { TrialBalanceRow } from '@sanhuu/shared';
 import { useCurrentCompany, useTrialBalance } from '@/api/hooks';
 import { Amount, DateRangeFields } from '@/components/ledger';
-import { Button, Card, Checkbox, EmptyState, ErrorAlert, InfoAlert, PageHeader, PageLoader } from '@/components/ui';
+import { Card, Checkbox, EmptyState, ErrorAlert, InfoAlert, PageHeader, PageLoader } from '@/components/ui';
 import { formatDate, isValidIsoDate, startOfYear, today } from '@/lib/dates';
 import { cn } from '@/lib/cn';
 
@@ -52,9 +53,18 @@ export function TrialBalancePage() {
           title="Гүйлгээ баланс"
           subtitle="Зөвхөн батлагдсан бичилтээр. Дэд дансны мөр дээр дарж ерөнхий дэвтрийг нээнэ."
           actions={
-            <Button icon={<Printer className="size-4" />} onClick={() => window.print()} disabled={!data}>
-              Хэвлэх
-            </Button>
+            <ExportButtons disabled={!data} getTable={() => ({
+                title: 'Гүйлгээ баланс',
+                period: `${formatDate(from)} – ${formatDate(to)}`,
+                fileSuffix: [from, to],
+                columns: [
+                  { header: 'Код', key: 'code', width: 12 },
+                  { header: 'Дансны нэр', key: 'name', width: 40 },
+                  ...COLS.map((c, i) => ({ header: (i < 2 ? 'Эхний ' : i < 4 ? 'Гүйлгээ ' : 'Эцсийн ') + (i % 2 === 0 ? 'дебит' : 'кредит'), key: c, type: 'money' as const })),
+                ],
+                rows: rows.map((r) => ({ values: { ...r }, level: r.level })),
+                totals: t ? [{ name: 'Нийт дүн', ...t }] : [],
+              })} />
           }
         />
       </div>

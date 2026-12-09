@@ -134,6 +134,13 @@
       "when": 1796833727196,
       "tag": "0018_bank_statements",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1796836772409,
+      "tag": "0019_platform_admin",
+      "breakpoints": true
     }
   ]
 }

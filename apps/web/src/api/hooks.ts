@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { AdminChangePlanInput, AdminCompanyDetail, AdminCompanyQuery, AdminExtendInput, AdminManualPaymentInput, AdminUserQuery } from '@sanhuu/shared';
 import type { BankRuleInput, BankStatementImportInput, BankStatementImportProfile, PostBankStatementLineInput } from '@sanhuu/shared';
 import type { AutoSettleInput, Item, CreateSettlementInput, OpenItemQuery, PartnerLedger } from '@sanhuu/shared';
 import type { CurrencyCode, ExchangeRateQuery, PostFxRevaluationInput, UpsertExchangeRatesInput, YearEndCloseInput } from '@sanhuu/shared';
@@ -1439,4 +1440,52 @@ export function useRunYearEndClose() {
 export function useCancelYearEndClose() {
   const invalidate = useInvalidateTenant();
   return useMutation({ mutationFn: (fiscalYear: number) => api.cancelYearEndClose(fiscalYear), onSuccess: invalidate });
+}
+
+/* ---------------- Платформын админ ---------------- */
+
+/** /auth/me — isPlatformAdmin, mfaEnabled (админ цэс, guard) */
+export function useMe() {
+  const { status } = useSession();
+  return useQuery({ queryKey: ['me'] as const, queryFn: () => api.me(), enabled: status === 'authenticated', staleTime: 60_000 });
+}
+
+export function useAdminOverview() {
+  return useQuery({ queryKey: ['admin', 'overview'] as const, queryFn: () => api.adminOverview() });
+}
+
+export function useAdminCompanies(q: Partial<AdminCompanyQuery>) {
+  return useQuery({ queryKey: ['admin', 'companies', 'list', q] as const, queryFn: () => api.adminListCompanies(q), placeholderData: keepPreviousData });
+}
+
+export function useAdminCompany(id: string | undefined) {
+  return useQuery({ queryKey: ['admin', 'companies', 'detail', id] as const, queryFn: () => api.adminGetCompany(id!), enabled: !!id });
+}
+
+function useAdminCompanyMutation<I>(fn: (id: string, input: I) => Promise<AdminCompanyDetail>) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: I }) => fn(id, input),
+    onSuccess: (detail, { id }) => {
+      qc.setQueryData(['admin', 'companies', 'detail', id], detail);
+      void qc.invalidateQueries({ queryKey: ['admin', 'companies', 'list'] });
+      void qc.invalidateQueries({ queryKey: ['admin', 'overview'] });
+    },
+  });
+}
+export const useAdminExtend = () => useAdminCompanyMutation<AdminExtendInput>((id, i) => api.adminExtend(id, i));
+export const useAdminChangePlan = () => useAdminCompanyMutation<AdminChangePlanInput>((id, i) => api.adminChangePlan(id, i));
+export const useAdminManualPayment = () => useAdminCompanyMutation<AdminManualPaymentInput>((id, i) => api.adminManualPayment(id, i));
+
+export function useAdminUsers(q: Partial<AdminUserQuery>) {
+  return useQuery({ queryKey: ['admin', 'users', q] as const, queryFn: () => api.adminListUsers(q), placeholderData: keepPreviousData });
+}
+
+export function useAdminUserAction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, action }: { id: string; action: 'deactivate' | 'activate' | 'reset-mfa' }) =>
+      action === 'deactivate' ? api.adminDeactivateUser(id) : action === 'activate' ? api.adminActivateUser(id) : api.adminResetMfa(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin'] }),
+  });
 }

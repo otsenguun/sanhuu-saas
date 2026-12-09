@@ -245,6 +245,18 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
     reverseTransfer: (entryId, input) =>
       request('POST', `/treasury/transfers/${enc(entryId)}/reverse`, { ...tenant, body: input }),
 
+    // Platform admin
+    adminOverview: () => request('GET', '/admin/overview'),
+    adminListCompanies: (q) => request('GET', '/admin/companies', { query: { ...q } }),
+    adminGetCompany: (id) => request('GET', `/admin/companies/${enc(id)}`),
+    adminExtend: (id, input) => request('POST', `/admin/companies/${enc(id)}/extend`, { body: input }),
+    adminChangePlan: (id, input) => request('POST', `/admin/companies/${enc(id)}/plan`, { body: input }),
+    adminManualPayment: (id, input) => request('POST', `/admin/companies/${enc(id)}/manual-payment`, { body: input }),
+    adminListUsers: (q) => request('GET', '/admin/users', { query: { ...q } }),
+    adminDeactivateUser: (id) => request('POST', `/admin/users/${enc(id)}/deactivate`),
+    adminActivateUser: (id) => request('POST', `/admin/users/${enc(id)}/activate`),
+    adminResetMfa: (id) => request('POST', `/admin/users/${enc(id)}/reset-mfa`),
+
     // Billing
     listBillingPlans: () => request('GET', '/billing/plans'),
     getSubscription: () => request('GET', '/billing/subscription', tenant),

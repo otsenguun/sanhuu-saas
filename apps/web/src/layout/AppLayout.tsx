@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate, useNavigation } from 'react-router';
-import { Building, Check, Lock, ChevronsUpDown, LogOut, Plus, ShieldCheck } from 'lucide-react';
+import { Building, Check, Lock, ChevronsUpDown, LogOut, Plus, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { CompanyRoleLabel } from '@sanhuu/shared';
-import { useCompanies, useCurrentCompany } from '@/api/hooks';
+import { useCompanies, useCurrentCompany, useMe } from '@/api/hooks';
 import { isMockApi } from '@/api';
 import { useSession } from '@/auth/session-context';
 import { cn } from '@/lib/cn';
@@ -206,12 +206,23 @@ function CompanySwitcher() {
 export function UserMenu() {
   const { user, logout } = useSession();
   const navigate = useNavigate();
+  const isAdmin = useMe().data?.isPlatformAdmin === true;
   return (
     <div className="flex items-center gap-3">
       <div className="hidden text-right leading-tight sm:block">
         <div className="text-sm font-medium text-slate-800">{user?.fullName}</div>
         <div className="text-xs text-slate-500">{user?.email}</div>
       </div>
+      {isAdmin && (
+        <Link
+          to="/admin"
+          className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+          title="Платформын админ"
+        >
+          <ShieldAlert className="size-4" />
+          <span className="hidden lg:inline">Платформын админ</span>
+        </Link>
+      )}
       <Link
         to="/account/security"
         className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-slate-600 hover:bg-slate-100 hover:text-slate-900"

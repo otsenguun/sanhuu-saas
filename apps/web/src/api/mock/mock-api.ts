@@ -14,6 +14,7 @@ import {
   type BulkPostResult,
 } from '@sanhuu/shared';
 import { buildDashboard } from './dashboard-logic';
+import * as adminLogic from './admin-logic';
 import { lineHash, suggestForLine, type SugContext } from './bank-statements-logic';
 import {
   AuditAction,
@@ -495,6 +496,7 @@ type MockCompany = {
   fiscalYearStartMonth: number;
   startYear: number;
   members: { userId: string; role: CompanyRole; joinedAt?: string }[];
+  createdAt?: string;
   /** Урилгууд (хуучин өгөгдөлд байхгүй) */
   invitations?: MockInvitation[];
   /** Үйлдлийн түүх, шинэ нь эхэндээ (хуучин өгөгдөлд байхгүй) */
@@ -573,7 +575,22 @@ type MockInvitation = InvitationDto & { token: string; status: 'pending' | 'acce
 
 type MockMfa = { secret: string; enabled: boolean; enabledAt: string | null; recoveryCodes: string[] };
 
-type MockUser = { id: string; email: string; fullName: string; password: string; mfa?: MockMfa };
+type MockUser = {
+  id: string;
+  email: string;
+  fullName: string;
+  password: string;
+  mfa?: MockMfa;
+  /** Платформын админ самбарын талбарууд (хуучин өгөгдөлд байхгүй) */
+  isActive?: boolean;
+  isPlatformAdmin?: boolean;
+  createdAt?: string;
+  lastLoginAt?: string | null;
+};
+/** Demo хэрэглэгч mock-д админ, 2FA идэвхтэй гэж тооцогдоно (нэвтрэлтэд 2FA код асуухгүй) */
+const isDemoUser = (u: MockUser): boolean => u.email === DEMO_USER.email;
+const userIsAdmin = (u: MockUser): boolean => u.isPlatformAdmin ?? isDemoUser(u);
+const userHasMfa = (u: MockUser): boolean => !!u.mfa?.enabled || (isDemoUser(u) && u.mfa === undefined);
 
 export type MockDb = {
   version: 3;
@@ -4058,7 +4075,20 @@ export function buildSeedDb(now = new Date()): MockDb {
   postEntry(second, e1.id, '2026-10-01T09:00:00.000Z');
   createCashAccountIn(second, { kind: 'cash', name: 'Касс', accountId: sId.get('1101')! });
 
-  return { version: 3, users: [user], companies: [demo, second], billingSeq: {} };
+  // Платформын админ самбарт зориулсан нэмэлт хэрэглэгч, компани
+  user.createdAt = new Date(now.getTime() - 40 * DAY_MS).toISOString();
+  user.lastLoginAt = now.toISOString();
+  const bold: MockUser = { id: uid(), email: 'bold@altangobi.mn', fullName: 'Болд Ганбаатар', password: 'demo1234', createdAt: new Date(now.getTime() - 27 * DAY_MS).toISOString(), lastLoginAt: new Date(now.getTime() - 2 * DAY_MS).toISOString() };
+  const sarnai: MockUser = { id: uid(), email: 'sarnai@khukhtenger.mn', fullName: 'Сарнай Цэндээ', password: 'demo1234', isActive: true, createdAt: new Date(now.getTime() - 90 * DAY_MS).toISOString(), lastLoginAt: new Date(now.getTime() - 5 * DAY_MS).toISOString() };
+  const old: MockUser = { id: uid(), email: 'old@example.mn', fullName: 'Хуучин Хэрэглэгч', password: 'demo1234', isActive: false, createdAt: new Date(now.getTime() - 200 * DAY_MS).toISOString(), lastLoginAt: null };
+  const altan = newCompany({ name: 'Алтан Говь ХХК', registrationNumber: '7001122', isVatPayer: false, fiscalYearStartMonth: 1, startYear: 2026 }, bold.id, 'owner', new Date(now.getTime() - 27 * DAY_MS));
+  altan.createdAt = new Date(now.getTime() - 27 * DAY_MS).toISOString();
+  const khukh = newCompany({ name: 'Хөх Тэнгэр ХХК', registrationNumber: '7003344', isVatPayer: true, fiscalYearStartMonth: 1, startYear: 2026 }, sarnai.id, 'owner', new Date(now.getTime() - 90 * DAY_MS));
+  khukh.createdAt = new Date(now.getTime() - 90 * DAY_MS).toISOString();
+  khukh.members.push({ userId: bold.id, role: 'accountant' });
+  khukh.subscription = extendSubscription(khukh.subscription!, findPlan('starter')!, 'monthly', new Date(now.getTime() - 20 * DAY_MS));
+
+  return { version: 3, users: [user, bold, sarnai, old], companies: [demo, second, altan, khukh], billingSeq: {} };
 }
 
 /** v2 (billing, statements-ээс өмнөх) өгөгдлийг шинэ талбаруудаар нөхнө */
@@ -4225,6 +4255,20 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
   /** Харилцагч, мөнгөн хөрөнгө: кассчин мөн бичнэ */
   const TREASURY_WRITERS: CompanyRole[] = ['owner', 'chief_accountant', 'accountant', 'cashier'];
 
+  /** Платформын админ: is_platform_admin + 2FA, эс бөгөөс 403 */
+  const adminCtx = (): adminLogic.AdminCtx => {
+    const actor = currentUser();
+    if (!userIsAdmin(actor)) fail(403, 'Платформын админ эрх шаардлагатай');
+    if (!userHasMfa(actor)) fail(403, 'Админ үйлдэлд 2FA заавал');
+    return {
+      db,
+      now: clock(),
+      actor,
+      audit: (c, action, meta) => pushAudit(c as MockCompany, actor, action, { meta }),
+      userFlags: (u) => ({ isPlatformAdmin: userIsAdmin(u as MockUser), mfaEnabled: userHasMfa(u as MockUser) }),
+    };
+  };
+
   /** Тодорхой үүрэгтэй гишүүн (захиалгын хоригоос үл хамаарна — billing endpoint) */
   const member = (allowed: CompanyRole[]): MockCompany => {
     const { company, role } = tenant();
@@ -4274,13 +4318,14 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         const data = parse(LoginInput, input);
         const email = data.email.trim().toLowerCase();
         const user = db.users.find((u) => u.email === email && u.password === data.password);
-        if (!user) fail(401, 'Имэйл эсвэл нууц үг буруу байна');
+        if (!user || user.isActive === false) fail(401, 'Имэйл эсвэл нууц үг буруу байна');
         if (user.mfa?.enabled) {
           const mfaToken = `mfa.${uid()}`;
           mfaTokens.set(mfaToken, user.id);
           return { mfaRequired: true as const, mfaToken };
         }
         auditUser(user, AuditAction.loginSuccess);
+        user.lastLoginAt = clock().toISOString();
         return issueToken(user);
       }, true),
 
@@ -4408,7 +4453,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     me: () =>
       run(() => {
         const user = currentUser();
-        return { user: userDto(user), companies: myCompanies(user), mfaEnabled: !!user.mfa?.enabled };
+        return { user: userDto(user), companies: myCompanies(user), mfaEnabled: userHasMfa(user), isPlatformAdmin: userIsAdmin(user) };
       }),
 
     /* Companies */
@@ -5069,6 +5114,18 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         company.billingInvoices.unshift(invoice);
         return invoice;
       }, true),
+
+    /* Platform admin */
+    adminOverview: () => run(() => adminLogic.adminOverview(adminCtx())),
+    adminListCompanies: (q) => run(() => adminLogic.adminListCompanies(adminCtx(), q)),
+    adminGetCompany: (id) => run(() => adminLogic.adminCompanyDetail(adminCtx(), id)),
+    adminExtend: (id, input) => run(() => adminLogic.adminExtend(adminCtx(), id, input), true),
+    adminChangePlan: (id, input) => run(() => adminLogic.adminChangePlan(adminCtx(), id, input), true),
+    adminManualPayment: (id, input) => run(() => adminLogic.adminManualPayment(adminCtx(), id, input), true),
+    adminListUsers: (q) => run(() => adminLogic.adminListUsers(adminCtx(), q)),
+    adminDeactivateUser: (id) => run(() => adminLogic.adminSetUserActive(adminCtx(), id, false), true),
+    adminActivateUser: (id) => run(() => adminLogic.adminSetUserActive(adminCtx(), id, true), true),
+    adminResetMfa: (id) => run(() => adminLogic.adminResetMfa(adminCtx(), id), true),
 
     listBillingInvoices: () =>
       run(() => member(['owner', 'chief_accountant']).billingInvoices.slice(0, 100).map(toBillingInvoice)),

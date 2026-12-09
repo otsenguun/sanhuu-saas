@@ -1,3 +1,4 @@
+import { ExportButtons } from '@/components/ExportButtons';
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { ArrowLeft, Ban, Calculator, ChevronDown, ChevronRight, FileText, Plus, RefreshCw, Save, Send, Trash2 } from 'lucide-react';
@@ -329,6 +330,41 @@ export function PayrollRunDetailPage() {
             <LinkButton to="/payroll/runs" icon={<ArrowLeft className="size-4" />}>
               Жагсаалт
             </LinkButton>
+            <ExportButtons
+              getTable={() => ({
+                title: 'Цалингийн тооцоо',
+                period,
+                fileSuffix: [String(run.year), String(run.month).padStart(2, '0')],
+                columns: [
+                  { header: 'Код', key: 'code', width: 12 },
+                  { header: 'Ажилтан', key: 'name', width: 30 },
+                  { header: 'Төрлийн код', key: 'ins', width: 12 },
+                  { header: 'Ажилласан өдөр', key: 'days', type: 'quantity' as const },
+                  { header: 'Үндсэн цалин', key: 'base', type: 'money' as const },
+                  { header: 'Бодогдсон', key: 'earned', type: 'money' as const },
+                  { header: 'Илүү цаг', key: 'overtime', type: 'money' as const },
+                  { header: 'Бонус', key: 'bonus', type: 'money' as const },
+                  { header: 'Бусад нэмэгдэл', key: 'oadd', type: 'money' as const },
+                  { header: 'Нийт олговор', key: 'gross', type: 'money' as const },
+                  { header: 'НДШ (ажилтан)', key: 'ens', type: 'money' as const },
+                  { header: 'ХХОАТ (өмнө)', key: 'pitb', type: 'money' as const },
+                  { header: 'Хөнгөлөлт', key: 'cred', type: 'money' as const },
+                  { header: 'ХХОАТ', key: 'pit', type: 'money' as const },
+                  { header: 'Урьдчилгаа', key: 'adv', type: 'money' as const },
+                  { header: 'Бусад суутгал', key: 'oded', type: 'money' as const },
+                  { header: 'Гарт олгох', key: 'net', type: 'money' as const },
+                  { header: 'НДШ (ажил олгогч)', key: 'rns', type: 'money' as const },
+                ],
+                rows: run.lines.map((l) => ({
+                  values: {
+                    code: l.employeeCode, name: l.employeeName, ins: l.insuredTypeCode, days: l.workedDays, base: l.baseSalary, earned: l.earned,
+                    overtime: l.overtime, bonus: l.bonus, oadd: l.otherAdditions, gross: l.gross, ens: l.employeeNdsh, pitb: l.pitBeforeCredit,
+                    cred: l.pitCredit, pit: l.pit, adv: l.advance, oded: l.otherDeductions, net: l.net, rns: l.employerNdsh,
+                  },
+                })),
+                totals: [{ code: 'Нийт', gross: t.gross, ens: t.employeeNdsh, pit: t.pit, adv: t.advance, oded: t.otherDeductions, net: t.net, rns: t.employerNdsh }],
+              })}
+            />
             {canEdit && draft && (
               <>
                 <Button icon={<RefreshCw className="size-4" />} loading={refresh.isPending} onClick={() => void doRefresh()}>

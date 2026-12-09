@@ -1,3 +1,5 @@
+import { ExportButtons, fetchAllPages } from '@/components/ExportButtons';
+import { api } from '@/api';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { Plus, Search, Users } from 'lucide-react';
@@ -82,20 +84,56 @@ export function PartnersPage() {
         title="Харилцагч"
         subtitle="Худалдан авагч, нийлүүлэгч байгууллага, хувь хүмүүс"
         actions={
-          <Button
-            variant="primary"
-            icon={<Plus className="size-4" />}
-            disabled={!canEdit}
-            title={canEdit ? undefined : NO_TREASURY_WRITE}
-            onClick={() => setDialog({ mode: 'create' })}
-          >
-            Шинэ харилцагч
-          </Button>
+          <>
+            <ExportButtons
+              disabled={!data || data.items.length === 0}
+              getTable={async () => {
+                const all = await fetchAllPages((p, ps) => api.listPartners({ ...query, page: p, pageSize: ps }));
+                return {
+                  title: 'Харилцагч',
+                  fileSuffix: [],
+                  columns: [
+                    { header: 'Код', key: 'code', width: 12 },
+                    { header: 'Нэр', key: 'name', width: 40 },
+                    { header: 'Төрөл', key: 'type', width: 16 },
+                    { header: 'Регистр', key: 'reg', width: 14 },
+                    { header: 'Харилцаа', key: 'roles', width: 28 },
+                    { header: 'Утас', key: 'phone', width: 16 },
+                    { header: 'И-мэйл', key: 'email', width: 28 },
+                    { header: 'Хаяг', key: 'addr', width: 40 },
+                    { header: 'Идэвхтэй', key: 'active', width: 10 },
+                  ],
+                  rows: all.map((p) => ({
+                    values: {
+                      code: p.code,
+                      name: p.name,
+                      type: PartnerTypeLabel[p.type],
+                      reg: p.registrationNumber,
+                      roles: [p.isCustomer && 'Худалдан авагч', p.isSupplier && 'Нийлүүлэгч', p.isVatPayer && 'НӨАТ'].filter(Boolean).join(', '),
+                      phone: p.phone,
+                      email: p.email,
+                      addr: p.address,
+                      active: p.isActive ? 'Тийм' : 'Үгүй',
+                    },
+                  })),
+                };
+              }}
+            />
+            <Button
+              variant="primary"
+              icon={<Plus className="size-4" />}
+              disabled={!canEdit}
+              title={canEdit ? undefined : NO_TREASURY_WRITE}
+              onClick={() => setDialog({ mode: 'create' })}
+            >
+              Шинэ харилцагч
+            </Button>
+          </>
         }
       />
 
       <Card>
-        <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 p-3">
+        <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 p-3 print:hidden">
           <label className="flex flex-col gap-1">
             <span className="text-xs font-medium text-slate-700">Хайх</span>
             <div className="relative">
@@ -199,14 +237,14 @@ export function PartnersPage() {
         )}
 
         {data && (
-          <Pagination
+          <div className="print:hidden"><Pagination
             total={data.total}
             page={data.page}
             pageSize={data.pageSize}
             unitFrom="харилцагчаас"
             onPage={(p) => update({ page: p }, false)}
             onPageSize={(s) => update({ pageSize: s })}
-          />
+          /></div>
         )}
       </Card>
 

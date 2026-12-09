@@ -89,6 +89,7 @@ export class AuthService {
       return { mfaRequired: true, mfaToken: await this.mfa.signMfaToken(row.id) };
     }
     await this.audit.record({ action: AuditAction.loginSuccess, userId: row.id, ...info });
+    await this.touchLastLogin(row.id);
     return this.issue({ id: row.id, email: row.email, fullName: row.fullName });
   }
 
@@ -96,6 +97,7 @@ export class AuthService {
     const userId = await this.mfa.readMfaToken(input.mfaToken);
     const row = await this.mfa.verifyLogin(userId, input.code, info);
     await this.audit.record({ action: AuditAction.loginSuccess, userId, meta: { mfa: true }, ...info });
+    await this.touchLastLogin(userId);
     return this.issue({ id: row.id, email: row.email, fullName: row.fullName });
   }
 
@@ -120,11 +122,16 @@ export class AuthService {
     if (!user) throw new UnauthorizedException('Нэвтрэх шаардлагатай');
     const companies = await this.membership.listCompanies(userId);
     const [flags] = await this.dbs.db
-      .select({ at: users.totpEnabledAt })
+      .select({ at: users.totpEnabledAt, admin: users.isPlatformAdmin })
       .from(users)
       .where(eq(users.id, userId))
       .limit(1);
-    return { user, companies, mfaEnabled: flags?.at != null };
+    return { user, companies, mfaEnabled: flags?.at != null, isPlatformAdmin: flags?.admin === true };
+  }
+
+  /** Сүүлд нэвтэрсэн цаг (админ самбарт). Алдаа нэвтрэлтийг унагаахгүй. */
+  private async touchLastLogin(userId: string): Promise<void> {
+    await this.dbs.db.update(users).set({ lastLoginAt: new Date() }).where(eq(users.id, userId)).catch(() => undefined);
   }
 
   private async issue(user: UserDto): Promise<AuthResult> {

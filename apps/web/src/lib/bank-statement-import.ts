@@ -56,17 +56,24 @@ export function parseCsv(input: string, delimiter?: string): string[][] {
   return rows;
 }
 
-/** Файлыг мөрүүд болгон уншина (.csv — өөрөө, .xlsx — read-excel-file) */
+/** Excel (.xls/.xlsx) агуулгыг эхний хуудсаас мөрүүд болгон уншина. Огноо нь сериал тоо хэвээр (цагийн бүс шилжихгүй) */
+export async function parseWorkbookRows(data: ArrayBuffer | Uint8Array): Promise<RawRow[]> {
+  const XLSX = await import('xlsx');
+  const wb = XLSX.read(data, { type: 'array', cellDates: false });
+  const name = wb.SheetNames[0];
+  const sheet = name ? wb.Sheets[name] : undefined;
+  if (!sheet) return [];
+  return XLSX.utils.sheet_to_json<RawCell[]>(sheet, { header: 1, raw: true, defval: null, blankrows: false });
+}
+
+/** Файлыг мөрүүд болгон уншина (.csv — өөрөө, .xls/.xlsx — SheetJS) */
 export async function readStatementFile(file: File): Promise<RawRow[]> {
   const name = file.name.toLowerCase();
   if (name.endsWith('.csv') || name.endsWith('.txt') || file.type === 'text/csv') {
     return parseCsv(await file.text());
   }
-  if (name.endsWith('.xls')) throw new Error('.xls (хуучин Excel) формат дэмжигдэхгүй. Файлаа .xlsx эсвэл .csv болгон хадгалаад оруулна уу');
-  if (!name.endsWith('.xlsx')) throw new Error('Дэмжигдэхгүй файл. .xlsx эсвэл .csv оруулна уу');
-  const { readSheet } = await import('read-excel-file/browser');
-  const data = await readSheet(file);
-  return data as RawRow[];
+  if (!name.endsWith('.xlsx') && !name.endsWith('.xls')) throw new Error('Дэмжигдэхгүй файл. .xls, .xlsx эсвэл .csv оруулна уу');
+  return parseWorkbookRows(await file.arrayBuffer());
 }
 
 export function cellToText(c: RawCell): string {

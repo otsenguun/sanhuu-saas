@@ -37,6 +37,6 @@ import { SubscriptionsService } from './subscriptions.service';
     { provide: APP_GUARD, useClass: SubscriptionWriteGuard },
     { provide: APP_GUARD, useClass: ModuleEntitlementGuard },
   ],
-  exports: [PlansService, SubscriptionsService],
+  exports: [PlansService, SubscriptionsService, BillingReceiptsService, BillingClock],
 })
 export class BillingModule {}

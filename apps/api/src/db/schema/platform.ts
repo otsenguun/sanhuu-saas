@@ -43,6 +43,10 @@ export const users = platform.table('users', {
   /** 2FA кодын дараалсан буруу оролдлого; амжилттай үед 0 */
   mfaFailedCount: integer('mfa_failed_count').notNull().default(0),
   mfaLockedUntil: timestamp('mfa_locked_until', { withTimezone: true }),
+  /** Платформын (SaaS оператор) админ — зөвхөн серверийн скриптээр (admin:grant) олгоно */
+  isPlatformAdmin: boolean('is_platform_admin').notNull().default(false),
+  /** Сүүлд амжилттай нэвтэрсэн (админ самбарт) */
+  lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
 });
 
 export const companies = platform.table('companies', {

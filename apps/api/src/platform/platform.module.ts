@@ -12,6 +12,7 @@ import { AuthService } from './auth/auth.service';
 import { MfaController } from './auth/mfa.controller';
 import { MfaService } from './auth/mfa.service';
 import { RefreshTokenService } from './auth/refresh-token.service';
+import { PlatformAdminGuard } from './auth/platform-admin.guard';
 import { AuthGuard, CompanyGuard } from './auth/tenant';
 import { TokenService } from './auth/token.service';
 import { CompaniesController } from './companies/companies.controller';
@@ -46,6 +47,7 @@ import { accessTokenSecret, accessTokenTtl } from './platform.config';
   providers: [
     AuthGuard,
     CompanyGuard,
+    PlatformAdminGuard,
     TokenService,
     MembershipService,
     RefreshTokenService,
@@ -64,6 +66,6 @@ import { accessTokenSecret, accessTokenTtl } from './platform.config';
     MailService,
     PasswordService,
   ],
-  exports: [AuthGuard, CompanyGuard, TokenService, MembershipService, AuditService, MailService],
+  exports: [AuthGuard, CompanyGuard, PlatformAdminGuard, TokenService, MembershipService, AuditService, MailService],
 })
 export class PlatformModule {}

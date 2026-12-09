@@ -1,13 +1,14 @@
+import { ExportButtons } from '@/components/ExportButtons';
 import { Fragment, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { ChevronDown, ChevronRight, Clock, Printer } from 'lucide-react';
+import { ChevronDown, ChevronRight, Clock } from 'lucide-react';
 import { AgingBucketLabel, type AgingBucket, type InvoiceKind } from '@sanhuu/shared';
 import { useAgingReport, useCurrentCompany, useInvoicingSettings } from '@/api/hooks';
 import { Amount } from '@/components/ledger';
 import { invoicePath } from '@/lib/invoicing';
 import { PartnerPicker } from '@/components/PartnerPicker';
 import { PrintTitle } from '@/components/statements';
-import { Button, Card, EmptyState, ErrorAlert, Input, PageHeader, PageLoader } from '@/components/ui';
+import { Card, EmptyState, ErrorAlert, Input, PageHeader, PageLoader } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatDate, isValidIsoDate, startOfYear, today } from '@/lib/dates';
 
@@ -57,9 +58,27 @@ function AgingPage({ kind }: { kind: InvoiceKind }) {
           title={title}
           subtitle={`${sales ? 'Худалдан авагчийн' : 'Нийлүүлэгчийн'} төлөгдөөгүй нэхэмжлэхийг төлөх хугацаа хэтэрсэн хоногоор`}
           actions={
-            <Button icon={<Printer className="size-4" />} onClick={() => window.print()} disabled={!data}>
-              Хэвлэх
-            </Button>
+            <ExportButtons disabled={!data} getTable={() => ({
+                title,
+                period: `${formatDate(asOf)}-ны байдлаар`,
+                fileSuffix: [asOf],
+                columns: [
+                  { header: sales ? 'Худалдан авагч / нэхэмжлэх' : 'Нийлүүлэгч / нэхэмжлэх', key: 'name', width: 45 },
+                  { header: 'Регистр', key: 'reg', width: 14 },
+                  { header: 'Нэхэмжлэх огноо', key: 'date', type: 'date' as const },
+                  { header: 'Төлөх хугацаа', key: 'due', type: 'date' as const },
+                  ...BUCKETS.map((b) => ({ header: AgingBucketLabel[b], key: b, type: 'money' as const })),
+                  { header: 'Нийт', key: 'total', type: 'money' as const },
+                ],
+                rows: data!.rows.flatMap((r) => [
+                  { values: { name: r.partnerName, reg: r.registrationNumber, ...Object.fromEntries(BUCKETS.map((b) => [b, r[b]])), total: r.total } },
+                  ...r.invoices.map((i) => ({
+                    values: { name: i.number, date: i.date, due: i.dueDate, [i.bucket]: i.outstanding, total: i.outstanding },
+                    level: 1,
+                  })),
+                ]),
+                totals: [{ name: 'Нийт дүн', ...Object.fromEntries(BUCKETS.map((b) => [b, data!.totals[b]])), total: data!.totals.total }],
+              })} />
           }
         />
       </div>

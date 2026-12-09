@@ -1,3 +1,5 @@
+import { ExportButtons, fetchAllPages } from '@/components/ExportButtons';
+import { api } from '@/api';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { FileText, Plus } from 'lucide-react';
@@ -90,16 +92,65 @@ function InvoicesPage({ kind }: { kind: InvoiceKind }) {
         title={title}
         subtitle={sales ? 'Худалдан авагчид олгосон нэхэмжлэх, авлагын төлөлт' : 'Нийлүүлэгчээс ирсэн нэхэмжлэх, өглөгийн төлөлт'}
         actions={
-          canEdit && (
-            <LinkButton to={`${base}/new`} variant="primary" icon={<Plus className="size-4" />}>
-              Шинэ нэхэмжлэх
-            </LinkButton>
-          )
+          <>
+            <ExportButtons
+              disabled={!data || data.items.length === 0}
+              getTable={async () => {
+                const all = await fetchAllPages((p, ps) => api.listInvoices(kind, { ...query, page: p, pageSize: ps }));
+                return {
+                  title,
+                  period: from || to ? `${from ? formatDate(from) : ''} – ${to ? formatDate(to) : ''}` : undefined,
+                  fileSuffix: [from, to],
+                  columns: [
+                    { header: 'Огноо', key: 'date', type: 'date' as const },
+                    { header: 'Дугаар', key: 'num', width: 16 },
+                    { header: sales ? 'Худалдан авагч' : 'Нийлүүлэгч', key: 'partner', width: 32 },
+                    { header: 'Нийлүүлэгчийн нэхэмжлэх №', key: 'sup', width: 18 },
+                    { header: 'Төлөх хугацаа', key: 'due', type: 'date' as const },
+                    { header: 'Цэвэр дүн', key: 'net', type: 'money' as const },
+                    { header: 'НӨАТ', key: 'vat', type: 'money' as const },
+                    { header: 'Нийт дүн', key: 'total', type: 'money' as const },
+                    { header: 'Үлдэгдэл', key: 'out', type: 'money' as const },
+                    { header: 'Төлөв', key: 'status', width: 14 },
+                    { header: 'Төлбөрийн төлөв', key: 'pay', width: 16 },
+                  ],
+                  rows: all.map((i) => ({
+                    values: {
+                      date: i.date,
+                      num: i.number ?? 'ноорог',
+                      partner: i.partnerName,
+                      sup: i.supplierInvoiceNumber,
+                      due: i.dueDate,
+                      net: i.netAmount,
+                      vat: i.vatAmount,
+                      total: i.totalAmount,
+                      out: i.status === 'posted' ? i.outstanding : null,
+                      status: InvoiceStatusLabel[i.status],
+                      pay: PaymentStatusLabel[i.paymentStatus],
+                    },
+                  })),
+                  totals: [
+                    {
+                      partner: `Нийт (${all.length})`,
+                      net: sumMoney(all.map((i) => i.netAmount)),
+                      vat: sumMoney(all.map((i) => i.vatAmount)),
+                      total: sumMoney(all.map((i) => i.totalAmount)),
+                    },
+                  ],
+                };
+              }}
+            />
+            {canEdit && (
+              <LinkButton to={`${base}/new`} variant="primary" icon={<Plus className="size-4" />}>
+                Шинэ нэхэмжлэх
+              </LinkButton>
+            )}
+          </>
         }
       />
 
       <Card>
-        <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 p-3">
+        <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 p-3 print:hidden">
           <label className="flex w-60 flex-col gap-1">
             <span className="text-xs font-medium text-slate-700">{sales ? 'Худалдан авагч' : 'Нийлүүлэгч'}</span>
             <PartnerPicker
@@ -241,14 +292,14 @@ function InvoicesPage({ kind }: { kind: InvoiceKind }) {
         )}
 
         {data && (
-          <Pagination
+          <div className="print:hidden"><Pagination
             total={data.total}
             page={data.page}
             pageSize={data.pageSize}
             unitFrom="нэхэмжлэхээс"
             onPage={(p) => update({ page: p }, false)}
             onPageSize={(s) => update({ pageSize: s })}
-          />
+          /></div>
         )}
       </Card>
     </div>

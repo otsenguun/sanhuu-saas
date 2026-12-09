@@ -38,6 +38,17 @@ export const router = createBrowserRouter([
             lazy: () => import('@/pages/companies/CompanySelectPage').then((m) => ({ Component: m.CompanySelectPage })),
           },
           {
+            // Платформын админ (компанийн layout-аас гадуур; AdminLayout өөрөө эрх, 2FA шалгана)
+            path: '/admin',
+            lazy: () => import('@/pages/admin/AdminLayout').then((m) => ({ Component: m.AdminLayout })),
+            children: [
+              { index: true, lazy: () => import('@/pages/admin/AdminOverviewPage').then((m) => ({ Component: m.AdminOverviewPage })) },
+              { path: 'companies', lazy: () => import('@/pages/admin/AdminCompaniesPage').then((m) => ({ Component: m.AdminCompaniesPage })) },
+              { path: 'companies/:id', lazy: () => import('@/pages/admin/AdminCompanyDetailPage').then((m) => ({ Component: m.AdminCompanyDetailPage })) },
+              { path: 'users', lazy: () => import('@/pages/admin/AdminUsersPage').then((m) => ({ Component: m.AdminUsersPage })) },
+            ],
+          },
+          {
             // Хэрэглэгчийн түвшин (компани сонгоогүй ч нээгдэнэ)
             element: <AppLayout />,
             children: [

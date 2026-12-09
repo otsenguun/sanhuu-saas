@@ -1,6 +1,7 @@
+import { ExportButtons } from '@/components/ExportButtons';
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { BookOpen, Printer, RotateCcw } from 'lucide-react';
+import { BookOpen, RotateCcw } from 'lucide-react';
 import type { JournalEntry } from '@sanhuu/shared';
 import { cashAccountLabel } from '@/lib/cash-document-form';
 import { useCashBankAccounts, useCashBook, useCurrentCompany, useJournalEntriesById, useReverseTransfer } from '@/api/hooks';
@@ -125,9 +126,40 @@ export function CashBookPage() {
           title="Кассын дэвтэр"
           subtitle="Касс, харилцахын гүйлгээ ба үлдэгдэл (батлагдсан бичилтээр)"
           actions={
-            <Button icon={<Printer className="size-4" />} onClick={() => window.print()} disabled={!data}>
-              Хэвлэх
-            </Button>
+            <ExportButtons disabled={!data} getTable={() => ({
+                title: account?.kind === 'bank' ? 'Харилцахын дэвтэр' : 'Кассын дэвтэр',
+                period: `${account ? `${account.name}, ` : ''}${formatDate(data!.from)} – ${formatDate(data!.to)}`,
+                fileSuffix: [data!.from, data!.to],
+                columns: [
+                  { header: 'Огноо', key: 'date', type: 'date' as const },
+                  { header: 'Баримт', key: 'doc', width: 16 },
+                  { header: 'Бичилт', key: 'num', width: 16 },
+                  { header: 'Гүйлгээний утга', key: 'desc', width: 50 },
+                  { header: 'Харилцагч', key: 'partner', width: 30 },
+                  { header: 'Орлого', key: 'receipt', type: 'money' as const },
+                  { header: 'Зарлага', key: 'payment', type: 'money' as const },
+                  { header: 'Үлдэгдэл', key: 'balance', type: 'money' as const },
+                ],
+                rows: [
+                  { values: { date: data!.from, desc: 'Эхний үлдэгдэл', balance: data!.openingBalance } },
+                  ...data!.lines.map((l) => ({
+                    values: {
+                      date: l.date,
+                      doc: l.documentNumber,
+                      num: l.entryNumber,
+                      desc: l.description,
+                      partner: l.partnerName,
+                      receipt: l.receipt,
+                      payment: l.payment,
+                      balance: l.balance,
+                    },
+                  })),
+                ],
+                totals: [
+                  { desc: 'Нийт дүн', receipt: data!.totalReceipt, payment: data!.totalPayment },
+                  { date: data!.to, desc: 'Эцсийн үлдэгдэл', balance: data!.closingBalance },
+                ],
+              })} />
           }
         />
       </div>

@@ -1,3 +1,5 @@
+import { ExportButtons, fetchAllPages } from '@/components/ExportButtons';
+import { api } from '@/api';
 import { useMemo } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { ChevronLeft, ChevronRight, FileText, Plus } from 'lucide-react';
@@ -49,14 +51,40 @@ export function JournalListPage() {
         title="Журналын бичилт"
         subtitle="Ерөнхий журналын гар бичилтүүд"
         actions={
-          <LinkButton to="/journal/new" variant="primary" icon={<Plus className="size-4" />}>
-            Шинэ бичилт
-          </LinkButton>
+          <>
+            <ExportButtons
+              disabled={items.length === 0}
+              getTable={async () => {
+                const all = await fetchAllPages((p, ps) => api.listJournalEntries({ ...query, page: p, pageSize: ps }));
+                return {
+                  title: 'Журналын бичилт',
+                  period: from || to ? `${from ? formatDate(from) : ''} – ${to ? formatDate(to) : ''}` : undefined,
+                  fileSuffix: [from, to],
+                  columns: [
+                    { header: 'Огноо', key: 'date', type: 'date' as const },
+                    { header: 'Дугаар', key: 'num', width: 16 },
+                    { header: 'Гүйлгээний утга', key: 'desc', width: 50 },
+                    { header: 'Баримт', key: 'ref', width: 18 },
+                    { header: 'Дебит', key: 'debit', type: 'money' as const },
+                    { header: 'Кредит', key: 'credit', type: 'money' as const },
+                    { header: 'Төлөв', key: 'status', width: 14 },
+                  ],
+                  rows: all.map((e) => ({
+                    values: { date: e.date, num: e.number ?? 'ноорог', desc: e.description, ref: e.reference, debit: e.totalDebit, credit: e.totalCredit, status: EntryStatusLabel[e.status] },
+                  })),
+                  totals: [{ desc: `Нийт (${all.length} бичилт)`, debit: sumMoney(all.map((e) => e.totalDebit)), credit: sumMoney(all.map((e) => e.totalCredit)) }],
+                };
+              }}
+            />
+            <LinkButton to="/journal/new" variant="primary" icon={<Plus className="size-4" />}>
+              Шинэ бичилт
+            </LinkButton>
+          </>
         }
       />
 
       <Card>
-        <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 p-3">
+        <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 p-3 print:hidden">
           <DateRangeFields value={{ from, to }} allowEmpty onChange={(r) => update({ from: r.from, to: r.to })} />
           <label className="flex flex-col gap-1">
             <span className="text-xs font-medium text-slate-700">Төлөв</span>
@@ -146,7 +174,7 @@ export function JournalListPage() {
         )}
 
         {data && data.total > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-3 py-2 text-sm text-slate-600">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-3 py-2 text-sm text-slate-600 print:hidden">
             <div>
               Нийт <b>{data.total}</b> бичилтээс {firstIndex}–{lastIndex}
             </div>

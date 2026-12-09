@@ -1,6 +1,7 @@
+import { ExportButtons } from '@/components/ExportButtons';
 import { useEffect, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { Printer, Scale } from 'lucide-react';
+import { Scale } from 'lucide-react';
 import Decimal from 'decimal.js';
 import { AccountStatementLineKindLabel, formatMoney, type StatementLine } from '@sanhuu/shared';
 import { useAccounts, useCurrentCompany, useInvoicingSettings, useStatementOfAccount } from '@/api/hooks';
@@ -8,7 +9,7 @@ import { AccountPicker } from '@/components/AccountPicker';
 import { Amount, DateRangeFields } from '@/components/ledger';
 import { invoiceKindFromNumber, invoicePath } from '@/lib/invoicing';
 import { PartnerPicker } from '@/components/PartnerPicker';
-import { Badge, Button, Card, EmptyState, ErrorAlert, InfoAlert, PageHeader, PageLoader } from '@/components/ui';
+import { Badge, Card, EmptyState, ErrorAlert, InfoAlert, PageHeader, PageLoader } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatDate, isValidIsoDate, startOfYear, today } from '@/lib/dates';
 
@@ -81,9 +82,52 @@ export function StatementOfAccountPage() {
           title="Тооцоо нийлсэн акт"
           subtitle="Харилцагчтай хийсэн тооцооны үлдэгдэл, гүйлгээ (батлагдсан бичилтээр)"
           actions={
-            <Button icon={<Printer className="size-4" />} onClick={() => window.print()} disabled={!data}>
-              Хэвлэх
-            </Button>
+            <ExportButtons disabled={!data} getTable={() => ({
+                title: 'Тооцоо нийлсэн акт',
+                period: `${data!.partner.name}, ${data!.account.code} ${data!.account.name}, ${formatDate(data!.from)} – ${formatDate(data!.to)}`,
+                fileSuffix: [data!.partner.name, from, to],
+                columns: [
+                  { header: 'Огноо', key: 'date', type: 'date' as const },
+                  { header: 'Баримт', key: 'num', width: 16 },
+                  { header: 'Төрөл', key: 'kind', width: 18 },
+                  { header: 'Гүйлгээний утга', key: 'desc', width: 50 },
+                  { header: 'Дебит', key: 'debit', type: 'money' as const },
+                  { header: 'Кредит', key: 'credit', type: 'money' as const },
+                  { header: 'Үлдэгдэл (Дт +, Кт −)', key: 'balance', type: 'money' as const },
+                ],
+                rows: [
+                  {
+                    values: {
+                      date: data!.from,
+                      desc: 'Эхний үлдэгдэл',
+                      debit: data!.openingDebit,
+                      credit: data!.openingCredit,
+                      balance: new Decimal(data!.openingDebit).minus(data!.openingCredit).toFixed(2),
+                    },
+                  },
+                  ...data!.lines.map((l) => ({
+                    values: {
+                      date: l.date,
+                      num: l.entryNumber,
+                      kind: AccountStatementLineKindLabel[l.kind],
+                      desc: l.description + (l.allocatedInvoices.length > 0 ? ` (тулгасан: ${l.allocatedInvoices.join(', ')})` : ''),
+                      debit: l.debit,
+                      credit: l.credit,
+                      balance: l.balance,
+                    },
+                  })),
+                ],
+                totals: [
+                  { desc: 'Үеийн нийт дүн', debit: data!.totalDebit, credit: data!.totalCredit },
+                  {
+                    date: data!.to,
+                    desc: 'Эцсийн үлдэгдэл',
+                    debit: data!.closingDebit,
+                    credit: data!.closingCredit,
+                    balance: new Decimal(data!.closingDebit).minus(data!.closingCredit).toFixed(2),
+                  },
+                ],
+              })} />
           }
         />
       </div>

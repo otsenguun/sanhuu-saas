@@ -1,0 +1,2 @@
+ALTER TABLE "platform"."users" ADD COLUMN "is_platform_admin" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "platform"."users" ADD COLUMN "last_login_at" timestamp with time zone;

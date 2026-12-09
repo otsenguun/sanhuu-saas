@@ -1,11 +1,12 @@
+import { ExportButtons } from '@/components/ExportButtons';
 import { useMemo } from 'react';
 import { useSearchParams } from 'react-router';
-import { ChartColumn, Printer } from 'lucide-react';
+import { ChartColumn } from 'lucide-react';
 import { EQUITY_CHANGES_TITLE, formatMoney } from '@sanhuu/shared';
 import { useCurrentCompany, useEquityChanges } from '@/api/hooks';
 import { DateRangeFields } from '@/components/ledger';
 import { PrintTitle } from '@/components/statements';
-import { Button, Card, EmptyState, ErrorAlert, PageHeader, PageLoader } from '@/components/ui';
+import { Card, EmptyState, ErrorAlert, PageHeader, PageLoader } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatDate, isValidIsoDate, startOfYear, today } from '@/lib/dates';
 
@@ -32,9 +33,19 @@ export function EquityChangesPage() {
           title={EQUITY_CHANGES_TITLE}
           subtitle="Өмчийн бүрэлдэхүүн тус бүрийн эхний үлдэгдэл, тайлант үеийн цэвэр ашиг, бусад өөрчлөлт, эцсийн үлдэгдэл"
           actions={
-            <Button icon={<Printer className="size-4" />} onClick={() => window.print()} disabled={!data}>
-              Хэвлэх
-            </Button>
+            <ExportButtons disabled={!data} getTable={() => ({
+                title: EQUITY_CHANGES_TITLE,
+                period: `${formatDate(from)} – ${formatDate(to)}`,
+                fileSuffix: [from, to],
+                columns: [
+                  { header: 'Үзүүлэлт', key: 'label', width: 40 },
+                  ...data!.columns.map((c, i) => ({ header: c.name, key: `c${i}`, type: 'money' as const })),
+                  { header: 'Нийт дүн', key: 'total', type: 'money' as const },
+                ],
+                rows: data!.rows.map((r) => ({
+                  values: { label: r.label, total: r.total, ...Object.fromEntries(r.amounts.map((a, i) => [`c${i}`, a])) },
+                })),
+              })} />
           }
         />
       </div>

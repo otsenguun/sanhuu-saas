@@ -1,3 +1,5 @@
+import { ExportButtons, fetchAllPages } from '@/components/ExportButtons';
+import { api } from '@/api';
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { Wand2 } from 'lucide-react';
@@ -103,21 +105,62 @@ function OpenItemsPage({ side }: { side: PartnerLedger }) {
         title={title}
         subtitle={`${rec ? 'Худалдан авагчийн' : 'Нийлүүлэгчийн'} нээлттэй тооцоо (бүх эх үүсвэрийн журналын мөр)`}
         actions={
-          canEdit && (
-            <Button
-              icon={<Wand2 className="size-4" />}
-              disabled={!partnerId}
-              title={partnerId ? undefined : 'Эхлээд харилцагч сонгоно уу'}
-              onClick={() => setAutoOpen(true)}
-            >
-              Автоматаар тулгах
-            </Button>
-          )
+          <>
+            <ExportButtons
+              disabled={!data || data.items.length === 0}
+              getTable={async () => {
+                const all = await fetchAllPages((p, ps) => api.listOpenItems({ ...query, page: p, pageSize: ps }));
+                return {
+                  title,
+                  period: from || to ? `${from ? formatDate(from) : ''} – ${to ? formatDate(to) : ''}` : undefined,
+                  fileSuffix: [from, to],
+                  columns: [
+                    { header: 'Огноо', key: 'date', type: 'date' as const },
+                    { header: 'Бичилт', key: 'entry', width: 14 },
+                    { header: 'Баримт', key: 'doc', width: 18 },
+                    { header: 'Харилцагч', key: 'partner', width: 30 },
+                    { header: 'Данс', key: 'acc', width: 10 },
+                    { header: 'Гүйлгээний утга', key: 'desc', width: 40 },
+                    { header: 'Төлөх хугацаа', key: 'due', type: 'date' as const },
+                    { header: 'Дүн', key: 'amount', type: 'money' as const },
+                    { header: 'Хаагдсан', key: 'settled', type: 'money' as const },
+                    { header: 'Үлдэгдэл', key: 'remaining', type: 'money' as const },
+                    { header: 'Төлөв', key: 'status', width: 12 },
+                  ],
+                  rows: all.map((i) => ({
+                    values: {
+                      date: i.date,
+                      entry: i.entryNumber,
+                      doc: documentLink(i).label,
+                      partner: i.partnerName,
+                      acc: i.accountCode,
+                      desc: i.description,
+                      due: i.dueDate,
+                      amount: i.amount,
+                      settled: i.settled,
+                      remaining: i.remaining,
+                      status: i.status === 'settled' ? 'Хаагдсан' : Number(i.settled) > 0 ? 'Хэсэгчлэн' : 'Нээлттэй',
+                    },
+                  })),
+                };
+              }}
+            />
+            {canEdit && (
+              <Button
+                icon={<Wand2 className="size-4" />}
+                disabled={!partnerId}
+                title={partnerId ? undefined : 'Эхлээд харилцагч сонгоно уу'}
+                onClick={() => setAutoOpen(true)}
+              >
+                Автоматаар тулгах
+              </Button>
+            )}
+          </>
         }
       />
 
       <Card>
-        <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 p-3">
+        <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 p-3 print:hidden">
           <label className="flex w-60 flex-col gap-1">
             <span className="text-xs font-medium text-slate-700">Харилцагч</span>
             <PartnerPicker value={partnerId} allowCreate={false} placeholder="Бүгд" onChange={(p) => setParam({ partnerId: p?.id ?? '' })} />
@@ -292,14 +335,14 @@ function OpenItemsPage({ side }: { side: PartnerLedger }) {
           </div>
         )}
         {data && (
-          <Pagination
+          <div className="print:hidden"><Pagination
             total={data.total}
             page={data.page}
             pageSize={data.pageSize}
             unitFrom="мөрөөс"
             onPage={(p) => setParam({ page: p > 1 ? String(p) : '' })}
             onPageSize={(s) => setParam({ pageSize: String(s) })}
-          />
+          /></div>
         )}
       </Card>
 

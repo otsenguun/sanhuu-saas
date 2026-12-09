@@ -32,7 +32,7 @@ export function BankImportWizard({ account }: { account: CashBankAccount }) {
       <div className="flex flex-wrap items-center justify-between gap-3 p-3">
         <div>
           <div className="text-sm font-medium text-slate-900">Банкны хуулга импортлох</div>
-          <div className="text-xs text-slate-500">.xlsx, .csv файлыг хөтөч дээр уншиж, баганаа тохируулаад оруулна</div>
+          <div className="text-xs text-slate-500">.xls, .xlsx, .csv файлыг хөтөч дээр уншиж, баганаа тохируулаад оруулна</div>
         </div>
         <Button variant={open ? 'secondary' : 'primary'} icon={<FileUp className="size-4" />} onClick={() => setOpen((v) => !v)}>
           {open ? 'Хаах' : 'Хуулга оруулах'}

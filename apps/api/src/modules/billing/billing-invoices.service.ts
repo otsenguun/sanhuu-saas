@@ -298,7 +298,7 @@ export class BillingInvoicesService {
 }
 
 /** Жил бүрийн тоолуур: ТН-{он}-{000001}. Нэхэмжлэх оруулах transaction дотор (мөрийн түгжээтэй upsert). */
-async function nextInvoiceSeq(tx: Tx, year: number): Promise<number> {
+export async function nextInvoiceSeq(tx: Tx, year: number): Promise<number> {
   const [row] = await tx
     .insert(billingInvoiceSequences)
     .values({ year, lastNumber: 1 })

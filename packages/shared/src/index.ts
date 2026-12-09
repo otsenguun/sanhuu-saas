@@ -19,3 +19,4 @@ export * from './contracts/payroll';
 export * from './contracts/arap';
 export * from './contracts/bank-statements';
 export * from './contracts/dashboard';
+export * from './contracts/admin';

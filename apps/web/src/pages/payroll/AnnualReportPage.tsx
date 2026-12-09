@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Printer } from 'lucide-react';
+import { ExportButtons } from '@/components/ExportButtons';
 import { useAnnualPayroll } from '@/api/hooks';
 import { FaHead } from '@/components/fixed-assets';
 import { Amount } from '@/components/ledger';
-import { Button, Card, EmptyState, ErrorAlert, Field, Input, PageHeader, PageLoader } from '@/components/ui';
+import { Card, EmptyState, ErrorAlert, Field, Input, PageHeader, PageLoader } from '@/components/ui';
 import { currentYear } from '@/lib/dates';
 
 export function AnnualPayrollReportPage() {
@@ -19,9 +19,31 @@ export function AnnualPayrollReportPage() {
         title="Жилийн цалингийн тайлан"
         subtitle="Ажилтан бүрийн жилийн нийлбэр (батлагдсан тооцоо) — ХХОАТ-ын жилийн тайланд"
         actions={
-          <Button icon={<Printer className="size-4" />} onClick={() => window.print()}>
-            Хэвлэх
-          </Button>
+          <ExportButtons
+            disabled={!data || data.rows.length === 0}
+            getTable={() => ({
+              title: 'Жилийн цалингийн тайлан',
+              period: `${yearNum} он`,
+              fileSuffix: [String(yearNum)],
+              columns: [
+                { header: 'Код', key: 'code', width: 12 },
+                { header: 'Ажилтан', key: 'name', width: 30 },
+                { header: 'Регистр', key: 'reg', width: 14 },
+                { header: 'Сар', key: 'months', type: 'quantity' as const, width: 8 },
+                { header: 'Нийт олговор', key: 'gross', type: 'money' as const },
+                { header: 'НДШ (ажилтан)', key: 'ens', type: 'money' as const },
+                { header: 'НДШ (ажил олгогч)', key: 'rns', type: 'money' as const },
+                { header: 'ХХОАТ (өмнө)', key: 'pitb', type: 'money' as const },
+                { header: 'Хөнгөлөлт', key: 'cred', type: 'money' as const },
+                { header: 'ХХОАТ', key: 'pit', type: 'money' as const },
+                { header: 'Гарт олгосон', key: 'net', type: 'money' as const },
+              ],
+              rows: data!.rows.map((r) => ({
+                values: { code: r.employeeCode, name: r.employeeName, reg: r.registrationNumber, months: r.months, gross: r.gross, ens: r.employeeNdsh, rns: r.employerNdsh, pitb: r.pitBeforeCredit, cred: r.pitCredit, pit: r.pit, net: r.net },
+              })),
+              totals: [{ code: 'Нийт', gross: data!.totals.gross, ens: data!.totals.employeeNdsh, rns: data!.totals.employerNdsh, pitb: data!.totals.pitBeforeCredit, cred: data!.totals.pitCredit, pit: data!.totals.pit, net: data!.totals.net }],
+            })}
+          />
         }
       />
       <Card>

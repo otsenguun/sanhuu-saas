@@ -1,11 +1,12 @@
+import { ExportButtons } from '@/components/ExportButtons';
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { ChartColumn, Printer } from 'lucide-react';
+import { ChartColumn } from 'lucide-react';
 import { StatementColumnLabel, StatementKindLabel } from '@sanhuu/shared';
 import { useCurrentCompany, useIncomeStatement } from '@/api/hooks';
 import { DateRangeFields } from '@/components/ledger';
 import { ColumnLabel, PrintTitle, StatementTable, UnmappedWarning } from '@/components/statements';
-import { Button, Card, Checkbox, EmptyState, ErrorAlert, PageHeader, PageLoader } from '@/components/ui';
+import { Card, Checkbox, EmptyState, ErrorAlert, PageHeader, PageLoader } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatDate, isValidIsoDate, startOfYear, today } from '@/lib/dates';
 import { canManageStatements } from '@/lib/permissions';
@@ -35,9 +36,20 @@ export function IncomeStatementPage() {
           title={StatementKindLabel.income}
           subtitle="Батлагдсан бичилтээр. Харьцуулах багана — ижил урттай өмнөх хугацаа."
           actions={
-            <Button icon={<Printer className="size-4" />} onClick={() => window.print()} disabled={!data}>
-              Хэвлэх
-            </Button>
+            <ExportButtons disabled={!data} orientation="portrait" getTable={() => ({
+                title: StatementKindLabel.income,
+                period: `${formatDate(from)} – ${formatDate(to)}`,
+                fileSuffix: [from, to],
+                columns: [
+                  { header: 'Мөр', key: 'ref', width: 10 },
+                  { header: 'Үзүүлэлт', key: 'name', width: 60 },
+                  { header: labels.current + ' ' + formatDate(data!.from) + '–' + formatDate(data!.to), key: 'current', type: 'money' as const },
+                  { header: labels.comparative + ' ' + formatDate(data!.comparativeFrom) + '–' + formatDate(data!.comparativeTo), key: 'comparative', type: 'money' as const },
+                ],
+                rows: data!.rows
+                  .filter((r) => !hideZero || r.kind !== 'line' || Number(r.current ?? 0) !== 0 || Number(r.comparative ?? 0) !== 0)
+                  .map((r) => ({ values: { ref: r.ref, name: r.name, current: r.current, comparative: r.comparative }, level: r.level })),
+              })} />
           }
         />
       </div>

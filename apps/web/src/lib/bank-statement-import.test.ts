@@ -75,3 +75,25 @@ describe('normalizeRows', () => {
     expect(r.lines[0]!.line).toMatchObject({ reference: 'REF1', counterpartyName: 'Нэр', counterpartyAccount: '5012345678' });
   });
 });
+
+describe('parseWorkbookRows (.xlsx / .xls)', () => {
+  for (const bookType of ['xlsx', 'biff8'] as const) {
+    it(`${bookType}: огноо серial хэвээр, дүн тоо, огноо зөв`, async () => {
+      const XLSX = await import('xlsx');
+      const ws = XLSX.utils.aoa_to_sheet([
+        ['Огноо', 'Дүн', 'Утга'],
+        [{ t: 'n', v: 46086, z: 'yyyy-mm-dd' }, 1500.5, 'Орлого'],
+        ['05.03.2026', -20, 'Зарлага'],
+      ] as never);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'S');
+      const buf = XLSX.write(wb, { type: 'array', bookType });
+      const { parseWorkbookRows, parseDateCell } = await import('./bank-statement-import');
+      const rows = await parseWorkbookRows(buf);
+      expect(rows).toHaveLength(3);
+      expect(rows[1]![1]).toBe(1500.5);
+      expect(parseDateCell(rows[1]![0], 'excel')).toBe('2026-03-05');
+      expect(parseDateCell(rows[2]![0], 'dd.MM.yyyy')).toBe('2026-03-05');
+    });
+  }
+});

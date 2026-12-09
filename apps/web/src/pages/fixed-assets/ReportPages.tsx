@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { Printer } from 'lucide-react';
+import { ExportButtons } from '@/components/ExportButtons';
 import { AssetStatus, AssetStatusLabel } from '@sanhuu/shared';
 import { useAssetCategories, useAssetDepreciationReport, useAssetRegister } from '@/api/hooks';
 import { AssetStatusBadge, CategorySelect, FaHead } from '@/components/fixed-assets';
 import { Amount } from '@/components/ledger';
-import { Button, Card, EmptyState, ErrorAlert, Input, PageHeader, PageLoader, Select } from '@/components/ui';
+import { Card, EmptyState, ErrorAlert, Input, PageHeader, PageLoader, Select } from '@/components/ui';
 import { formatDate, today } from '@/lib/dates';
 
 const Label = ({ text, children }: { text: string; children: ReactNode }) => (
@@ -13,11 +13,6 @@ const Label = ({ text, children }: { text: string; children: ReactNode }) => (
     <span className="text-xs font-medium text-slate-700">{text}</span>
     {children}
   </label>
-);
-const PrintButton = () => (
-  <Button icon={<Printer className="size-4" />} onClick={() => window.print()}>
-    Хэвлэх
-  </Button>
 );
 const assetLink = (id: string, text: string) => (
   <Link to={`/fixed-assets/assets/${id}`} className="hover:text-blue-700 hover:underline">
@@ -35,7 +30,39 @@ export function AssetRegisterPage() {
 
   return (
     <div className="max-w-7xl">
-      <PageHeader title="Хөрөнгийн бүртгэл" subtitle="Сонгосон огноо дахь өртөг, хуримтлагдсан элэгдэл, цэвэр дүн" actions={<PrintButton />} />
+      <PageHeader title="Хөрөнгийн бүртгэл" subtitle="Сонгосон огноо дахь өртөг, хуримтлагдсан элэгдэл, цэвэр дүн"
+        actions={
+          <ExportButtons
+            disabled={rows.length === 0}
+            getTable={() => ({
+              title: 'Хөрөнгийн бүртгэл',
+              period: formatDate(date),
+              fileSuffix: [date],
+              columns: [
+                { header: 'Дугаар', key: 'code', width: 14 },
+                { header: 'Нэр', key: 'name', width: 36 },
+                { header: 'Ангилал', key: 'cat', width: 24 },
+                { header: 'Төлөв', key: 'status', width: 18 },
+                { header: 'Ашиглалтад', key: 'date', type: 'date' as const },
+                { header: 'Өртөг', key: 'cost', type: 'money' as const },
+                { header: 'Хуримтлагдсан', key: 'acc', type: 'money' as const },
+                { header: 'Цэвэр дүн', key: 'nbv', type: 'money' as const },
+                { header: 'Татварын хуримтлал', key: 'tacc', type: 'money' as const },
+                { header: 'Татварын цэвэр дүн', key: 'tnbv', type: 'money' as const },
+              ],
+              rows: rows.map((r) => ({
+                values: {
+                  code: r.code, name: r.name, cat: r.categoryName, status: AssetStatusLabel[r.status], date: r.inServiceDate,
+                  cost: r.cost, acc: r.accumulatedDepreciation, nbv: r.netBookValue, tacc: r.taxAccumulatedDepreciation, tnbv: r.taxNetBookValue,
+                },
+              })),
+              totals: data
+                ? [{ code: 'Нийт', cost: data.totals.cost, acc: data.totals.accumulatedDepreciation, nbv: data.totals.netBookValue, tacc: data.totals.taxAccumulatedDepreciation, tnbv: data.totals.taxNetBookValue }]
+                : [],
+            })}
+          />
+        }
+      />
       <Card>
         <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 p-3 print:hidden">
           <Label text="Огноо">
@@ -124,7 +151,29 @@ export function AssetDepreciationReportPage() {
 
   return (
     <div className="max-w-6xl">
-      <PageHeader title="Элэгдлийн тайлан" subtitle="Санхүүгийн болон татварын элэгдэл, ААНОАТ-ын зөрүү" actions={<PrintButton />} />
+      <PageHeader title="Элэгдлийн тайлан" subtitle="Санхүүгийн болон татварын элэгдэл, ААНОАТ-ын зөрүү"
+        actions={
+          <ExportButtons
+            disabled={rows.length === 0}
+            orientation="portrait"
+            getTable={() => ({
+              title: 'Элэгдлийн тайлан',
+              period: `${from} – ${to}`,
+              fileSuffix: [from, to],
+              columns: [
+                { header: 'Дугаар', key: 'code', width: 14 },
+                { header: 'Нэр', key: 'name', width: 36 },
+                { header: 'Ангилал', key: 'cat', width: 24 },
+                { header: 'Санхүүгийн', key: 'amount', type: 'money' as const },
+                { header: 'Татварын', key: 'tax', type: 'money' as const },
+                { header: 'Зөрүү', key: 'diff', type: 'money' as const },
+              ],
+              rows: rows.map((r) => ({ values: { code: r.code, name: r.name, cat: r.categoryName, amount: r.amount, tax: r.taxAmount, diff: r.difference } })),
+              totals: data ? [{ code: 'Нийт', amount: data.totals.amount, tax: data.totals.taxAmount, diff: data.totals.difference }] : [],
+            })}
+          />
+        }
+      />
       <Card>
         <div className="flex flex-wrap items-end gap-3 border-b border-slate-200 p-3 print:hidden">
           <Label text="Эхлэх сар">

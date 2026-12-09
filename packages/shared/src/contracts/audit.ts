@@ -29,6 +29,12 @@ export const AuditAction = {
   mfaRecoveryCodesRegenerated: 'auth.mfa_recovery_regenerated',
   mfaRecoveryCodeUsed: 'auth.mfa_recovery_used',
   invitationAccepted: 'members.invitation_accepted',
+  adminExtend: 'admin.extend',
+  adminChangePlan: 'admin.change_plan',
+  adminManualPayment: 'admin.manual_payment',
+  adminUserDeactivate: 'admin.user_deactivate',
+  adminUserActivate: 'admin.user_activate',
+  adminUserResetMfa: 'admin.user_reset_mfa',
 } as const;
 export type AuditAction = (typeof AuditAction)[keyof typeof AuditAction];
 

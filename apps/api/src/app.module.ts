@@ -15,6 +15,7 @@ import { FixedAssetsModule } from './modules/fixed-assets/fixed-assets.module';
 import { PayrollModule } from './modules/payroll/payroll.module';
 import { ArapModule } from './modules/arap/arap.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { AdminModule } from './modules/admin/admin.module';
 
 @Controller('health')
 class HealthController {
@@ -42,6 +43,7 @@ class HealthController {
     PayrollModule,
     ArapModule,
     DashboardModule,
+    AdminModule,
   ],
   controllers: [HealthController],
 })

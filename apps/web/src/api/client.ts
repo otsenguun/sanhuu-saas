@@ -1,4 +1,13 @@
 import type {
+  AdminChangePlanInput,
+  AdminCompanyDetail,
+  AdminCompanyQuery,
+  AdminCompanyRow,
+  AdminExtendInput,
+  AdminManualPaymentInput,
+  AdminOverview,
+  AdminUserQuery,
+  AdminUserRow,
   BankRule,
   BankRuleInput,
   BankStatementImport,
@@ -345,6 +354,18 @@ export interface ApiClient {
   createTransfer(input: TransferInput): Promise<JournalEntry>;
   /** Шилжүүлгийг сторно хийнэ (зөвхөн мөнгөн баримтад холбогдоогүй treasury бичилт) */
   reverseTransfer(entryId: string, input: ReverseTransferInput): Promise<JournalEntry>;
+
+  // Платформын админ (X-Company-Id шаардлагагүй; platform admin + 2FA)
+  adminOverview(): Promise<AdminOverview>;
+  adminListCompanies(query: Partial<AdminCompanyQuery>): Promise<Paginated<AdminCompanyRow>>;
+  adminGetCompany(id: string): Promise<AdminCompanyDetail>;
+  adminExtend(id: string, input: AdminExtendInput): Promise<AdminCompanyDetail>;
+  adminChangePlan(id: string, input: AdminChangePlanInput): Promise<AdminCompanyDetail>;
+  adminManualPayment(id: string, input: AdminManualPaymentInput): Promise<AdminCompanyDetail>;
+  adminListUsers(query: Partial<AdminUserQuery>): Promise<Paginated<AdminUserRow>>;
+  adminDeactivateUser(id: string): Promise<AdminUserRow>;
+  adminActivateUser(id: string): Promise<AdminUserRow>;
+  adminResetMfa(id: string): Promise<AdminUserRow>;
 
   // Billing (захиалга, QPay)
   /** Bearer л шаардлагатай (tenant биш) */

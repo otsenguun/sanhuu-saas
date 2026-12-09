@@ -1,12 +1,13 @@
+import { ExportButtons } from '@/components/ExportButtons';
 import { Fragment, useMemo } from 'react';
 import { useSearchParams } from 'react-router';
-import { HandCoins, Printer } from 'lucide-react';
+import { HandCoins } from 'lucide-react';
 import { sumMoney, type PartnerBalanceRow } from '@sanhuu/shared';
 import { useAccounts, useCurrentCompany, usePartnerBalances } from '@/api/hooks';
 import { AccountPicker } from '@/components/AccountPicker';
 import { Amount, DateRangeFields } from '@/components/ledger';
 import { PartnerPicker } from '@/components/PartnerPicker';
-import { Button, Card, EmptyState, ErrorAlert, PageHeader, PageLoader } from '@/components/ui';
+import { Card, EmptyState, ErrorAlert, PageHeader, PageLoader } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatDate, isValidIsoDate, startOfYear, today } from '@/lib/dates';
 
@@ -73,9 +74,21 @@ export function PartnerBalancesPage() {
           title="Авлага, өглөгийн товчоо"
           subtitle="Харилцагчтай бичигдсэн гүйлгээгээр, данс × харилцагчаар (батлагдсан бичилтээр)"
           actions={
-            <Button icon={<Printer className="size-4" />} onClick={() => window.print()} disabled={!data}>
-              Хэвлэх
-            </Button>
+            <ExportButtons disabled={!data} getTable={() => ({
+                title: 'Авлага, өглөгийн товчоо',
+                period: `${formatDate(from)} – ${formatDate(to)}`,
+                fileSuffix: [from, to],
+                columns: [
+                  { header: 'Данс / Харилцагч', key: 'name', width: 45 },
+                  ...COLS.map((c, i) => ({ header: (i < 2 ? 'Эхний ' : i < 4 ? 'Гүйлгээ ' : 'Эцсийн ') + (i % 2 === 0 ? 'дебит' : 'кредит'), key: c, type: 'money' as const })),
+                ],
+                rows: groups.flatMap((g) => [
+                  { values: { name: `${g.accountCode} ${g.accountName}` } },
+                  ...g.rows.map((r) => ({ values: { ...r, name: r.partnerName }, level: 1 })),
+                  { values: { ...g.subtotal, name: `${g.accountCode} дансны дүн` } },
+                ]),
+                totals: data ? [{ ...data.totals, name: 'Нийт дүн' }] : [],
+              })} />
           }
         />
       </div>

@@ -46,5 +46,7 @@ export const MeResponse = z.object({
   companies: z.array(CompanySummary),
   /** 2FA идэвхтэй эсэх */
   mfaEnabled: z.boolean(),
+  /** Платформын админ (SaaS оператор) эсэх — вэбд админ цэс харуулна */
+  isPlatformAdmin: z.boolean(),
 });
 export type MeResponse = z.infer<typeof MeResponse>;

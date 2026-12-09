@@ -1,11 +1,12 @@
+import { ExportButtons } from '@/components/ExportButtons';
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { ChartColumn, Printer } from 'lucide-react';
+import { ChartColumn } from 'lucide-react';
 import { CASH_FLOW_TITLE, StatementColumnLabel } from '@sanhuu/shared';
 import { useCashFlow, useCurrentCompany } from '@/api/hooks';
 import { DateRangeFields } from '@/components/ledger';
 import { BalancedIndicator, ColumnLabel, PrintTitle, StatementTable } from '@/components/statements';
-import { Button, Card, Checkbox, EmptyState, ErrorAlert, PageHeader, PageLoader } from '@/components/ui';
+import { Card, Checkbox, EmptyState, ErrorAlert, PageHeader, PageLoader } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatDate, isValidIsoDate, startOfYear, today } from '@/lib/dates';
 
@@ -35,9 +36,20 @@ export function CashFlowPage() {
           title={CASH_FLOW_TITLE}
           subtitle="Шууд арга: мөнгөн дансны гүйлгээг харьцсан дансны тайлангийн мөрөөр ангилна. Харьцуулах багана — ижил урттай өмнөх хугацаа."
           actions={
-            <Button icon={<Printer className="size-4" />} onClick={() => window.print()} disabled={!data}>
-              Хэвлэх
-            </Button>
+            <ExportButtons disabled={!data} orientation="portrait" getTable={() => ({
+                title: CASH_FLOW_TITLE,
+                period: `${formatDate(from)} – ${formatDate(to)}`,
+                fileSuffix: [from, to],
+                columns: [
+                  { header: 'Мөр', key: 'ref', width: 10 },
+                  { header: 'Үзүүлэлт', key: 'name', width: 60 },
+                  { header: labels.current + ' ' + formatDate(data!.from) + '–' + formatDate(data!.to), key: 'current', type: 'money' as const },
+                  { header: labels.comparative + ' ' + formatDate(data!.comparativeFrom) + '–' + formatDate(data!.comparativeTo), key: 'comparative', type: 'money' as const },
+                ],
+                rows: data!.rows
+                  .filter((r) => !hideZero || r.kind !== 'line' || Number(r.current ?? 0) !== 0 || Number(r.comparative ?? 0) !== 0)
+                  .map((r) => ({ values: { ref: r.ref, name: r.name, current: r.current, comparative: r.comparative }, level: r.level })),
+              })} />
           }
         />
       </div>
