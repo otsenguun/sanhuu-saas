@@ -192,6 +192,14 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
       request('PUT', `/ledger/journal-entries/${enc(id)}`, { ...tenant, body: input }),
     deleteJournalEntry: (id) => request('DELETE', `/ledger/journal-entries/${enc(id)}`, tenant),
     postJournalEntry: (id) => request('POST', `/ledger/journal-entries/${enc(id)}/post`, tenant),
+    listRecurringEntries: (includeInactive) =>
+      request('GET', '/ledger/recurring-entries', { ...tenant, query: includeInactive ? { includeInactive: 'true' } : undefined }),
+    createRecurringEntry: (input) => request('POST', '/ledger/recurring-entries', { ...tenant, body: input }),
+    getRecurringEntry: (id) => request('GET', `/ledger/recurring-entries/${enc(id)}`, tenant),
+    updateRecurringEntry: (id, input) => request('PUT', `/ledger/recurring-entries/${enc(id)}`, { ...tenant, body: input }),
+    deleteRecurringEntry: (id) => request('DELETE', `/ledger/recurring-entries/${enc(id)}`, tenant),
+    listRecurringDue: (asOf) => request('GET', '/ledger/recurring-entries/due', { ...tenant, query: asOf ? { asOf } : undefined }),
+    generateRecurringEntries: (input) => request('POST', '/ledger/recurring-entries/generate', { ...tenant, body: input }),
     reverseJournalEntry: (id, input) =>
       request('POST', `/ledger/journal-entries/${enc(id)}/reverse`, { ...tenant, body: input }),
 

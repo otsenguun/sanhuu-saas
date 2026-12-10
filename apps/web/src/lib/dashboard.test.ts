@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { barShare, buildTasks, chartScale, compactMoney, deltaPercent, formatDelta } from './dashboard';
 
-const zero = { draftJournalEntries: 0, draftInvoices: 0, draftCashDocuments: 0, newBankLines: 0, overdueInvoices: 0, openPastPeriods: 0 };
+const zero = { draftJournalEntries: 0, draftInvoices: 0, draftCashDocuments: 0, newBankLines: 0, overdueInvoices: 0, openPastPeriods: 0, dueRecurringEntries: 0 };
 
 describe('deltaPercent', () => {
   it('өсөлт, бууралт', () => {
@@ -49,5 +49,6 @@ describe('buildTasks', () => {
     expect(t.map((x) => x.key)).toEqual(['draftJournalEntries', 'overdueInvoices']);
     expect(t[0]).toMatchObject({ count: 3, to: '/journal?status=draft' });
     expect(t[1]!.to).toBe('/arap/receivables?overdue=true');
+    expect(buildTasks({ ...zero, dueRecurringEntries: 2 })[0]).toMatchObject({ count: 2, to: '/journal/recurring' });
   });
 });

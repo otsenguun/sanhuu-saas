@@ -18,6 +18,7 @@ export type DashInput = {
   openItems: OpenItem[];
   arap: ArapSummary;
   inventoryValue: string | null;
+  dueRecurringEntries: number;
 };
 
 const D = (v: Decimal.Value) => new Decimal(v);
@@ -108,6 +109,7 @@ export function buildDashboard(i: DashInput): DashboardData {
       newBankLines: i.newBankLines,
       overdueInvoices: i.openItems.filter((o) => o.side === 'receivable' && o.status === 'open' && o.overdue).length,
       openPastPeriods: i.periods.filter((p) => p.status === 'open' && p.endDate < `${cur}-01`).length,
+      dueRecurringEntries: i.dueRecurringEntries,
     },
   };
 }

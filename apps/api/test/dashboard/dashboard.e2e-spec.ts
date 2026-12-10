@@ -99,7 +99,7 @@ describe('Dashboard (e2e)', () => {
       ['Бат ХХК', '400.00'],
     ]);
     expect(r.inventoryValue).toBeNull();
-    expect(r.tasks).toEqual({ draftJournalEntries: 1, draftInvoices: 1, draftCashDocuments: 1, newBankLines: 0, overdueInvoices: 1, openPastPeriods: 5 });
+    expect(r.tasks).toEqual({ draftJournalEntries: 1, draftInvoices: 1, draftCashDocuments: 1, newBankLines: 0, overdueInvoices: 1, openPastPeriods: 5, dueRecurringEntries: 0 });
   });
 
   it('validates the date query', async () => {

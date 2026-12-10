@@ -108,6 +108,9 @@ export async function destroyLedgerTestApp(ctx: LedgerTestContext | undefined): 
       await tx.execute(sql`delete from treasury.cash_document_sequences where company_id = ${id}`);
       await tx.execute(sql`delete from treasury.transaction_templates where company_id = ${id}`);
       await tx.execute(sql`delete from treasury.cash_bank_accounts where company_id = ${id}`);
+      await tx.execute(sql`delete from ledger.recurring_entry_runs where company_id = ${id}`);
+      await tx.execute(sql`delete from ledger.recurring_entry_lines where company_id = ${id}`);
+      await tx.execute(sql`delete from ledger.recurring_entries where company_id = ${id}`);
       await tx.execute(sql`delete from ledger.journal_entries where company_id = ${id}`);
       await tx.execute(sql`delete from ledger.journal_number_sequences where company_id = ${id}`);
       await tx.execute(sql`delete from ledger.exchange_rates where company_id = ${id}`);

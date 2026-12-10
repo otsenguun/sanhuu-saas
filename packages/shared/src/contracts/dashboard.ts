@@ -53,6 +53,8 @@ export const DashboardData = z.object({
     newBankLines: z.number().int(),
     overdueInvoices: z.number().int(),
     openPastPeriods: z.number().int(),
+    /** Iteration 19: dashboard-ийн огноо хүртэл үүсээгүй давтагдах бичилтийн давталтын тоо */
+    dueRecurringEntries: z.number().int(),
   }),
 });
 export type DashboardData = z.infer<typeof DashboardData>;

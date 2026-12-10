@@ -64,6 +64,7 @@ const TASK_DEFS: { key: keyof DashboardData['tasks']; label: string; to: string 
   { key: 'newBankLines', label: 'Бүртгээгүй банкны хуулгын мөр', to: '/treasury/bank-statements' },
   { key: 'overdueInvoices', label: 'Хугацаа хэтэрсэн нэхэмжлэх', to: '/arap/receivables?overdue=true' },
   { key: 'openPastPeriods', label: 'Хаагаагүй өмнөх тайлант үе', to: '/periods' },
+  { key: 'dueRecurringEntries', label: 'Хугацаа болсон давтагдах бичилт', to: '/journal/recurring' },
 ];
 
 /** Тоо нь 0-ээс их ажлуудыг л буцаана. */

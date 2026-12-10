@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { RecurringEntryInput, RecurringGenerateInput } from '@sanhuu/shared';
 import type { AdminChangePlanInput, AdminCompanyDetail, AdminCompanyQuery, AdminExtendInput, AdminManualPaymentInput, AdminUserQuery } from '@sanhuu/shared';
 import type { BankRuleInput, BankStatementImportInput, BankStatementImportProfile, PostBankStatementLineInput } from '@sanhuu/shared';
 import type { DataImportKind } from '@sanhuu/shared';
@@ -327,6 +328,54 @@ export function useReverseJournalEntry() {
   });
 }
 
+
+/* ---------------- Давтагдах журналын бичилт ---------------- */
+
+export function useRecurringEntries(includeInactive: boolean) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: ['tenant', cid, 'recurring', 'list', includeInactive] as const,
+    queryFn: () => api.listRecurringEntries(includeInactive),
+    enabled,
+  });
+}
+
+export function useRecurringEntry(id: string | undefined) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: ['tenant', cid, 'recurring', 'detail', id] as const,
+    queryFn: () => api.getRecurringEntry(id!),
+    enabled: enabled && !!id,
+  });
+}
+
+export function useRecurringDue(asOf: string) {
+  const { cid, enabled } = useTenant();
+  return useQuery({
+    queryKey: ['tenant', cid, 'recurring', 'due', asOf] as const,
+    queryFn: () => api.listRecurringDue(asOf),
+    enabled,
+  });
+}
+
+export function useSaveRecurringEntry() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({
+    mutationFn: ({ id, input }: { id?: string; input: RecurringEntryInput }) =>
+      id ? api.updateRecurringEntry(id, input) : api.createRecurringEntry(input),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteRecurringEntry() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (id: string) => api.deleteRecurringEntry(id), onSuccess: invalidate });
+}
+
+export function useGenerateRecurringEntries() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: RecurringGenerateInput) => api.generateRecurringEntries(input), onSuccess: invalidate });
+}
 /* ---------------- Тайлан ---------------- */
 
 export function useTrialBalance(range: DateRange | null) {

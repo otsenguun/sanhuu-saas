@@ -22,3 +22,4 @@ export * from './contracts/dashboard';
 export * from './contracts/admin';
 export * from './contracts/data-import';
 export * from './zod-mn';
+export * from './contracts/recurring-entries';

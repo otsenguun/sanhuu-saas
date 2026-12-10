@@ -6,6 +6,7 @@ import { DbService } from '../../db/db.service';
 import { ArapService } from '../arap/arap.service';
 import { EntitlementService } from '../billing/entitlement.service';
 import { itemsCte } from '../arap/arap.queries';
+import { occurrences } from '../ledger/domain/recurring';
 import { monthStart, periodWindows, today, trendMonths, ym } from './dashboard.domain';
 
 const isoDateOk = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
@@ -125,6 +126,20 @@ export class DashboardService {
       const od = await tx.execute<{ n: string }>(sql`
         with ${itemsCte(companyId, date)}
         select count(distinct inv_id) as n from items where overdue and inv_id is not null`);
+      const rec = await tx.execute<{ frequency: string; day_of_month: number; start_date: string; end_date: string | null; last_generated_date: string | null }>(sql`
+        select frequency, day_of_month, start_date::text, end_date::text, last_generated_date::text
+          from ledger.recurring_entries where company_id = ${companyId} and is_active`);
+      const dueRecurringEntries = rec.rows.reduce(
+        (n, r) =>
+          n +
+          occurrences(
+            { frequency: r.frequency as 'monthly' | 'quarterly' | 'yearly', dayOfMonth: Number(r.day_of_month), startDate: r.start_date, endDate: r.end_date },
+            r.last_generated_date,
+            date,
+            600,
+          ).length,
+        0,
+      );
       const tr = t.rows[0];
 
       return {
@@ -146,6 +161,7 @@ export class DashboardService {
           newBankLines: Number(tr.bl),
           overdueInvoices: Number(od.rows[0].n),
           openPastPeriods: Number(tr.op),
+          dueRecurringEntries,
         },
       };
     });

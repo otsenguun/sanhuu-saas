@@ -106,6 +106,7 @@ export const MODULE_GROUPS: ModuleGroup[] = [
         icon: FileText,
         tabs: [
           { label: 'Журналын бичилт', to: '/journal', keywords: ['journal entry', 'гүйлгээ', 'бичилт'] },
+          { label: 'Давтагдах бичилт', to: '/journal/recurring', keywords: ['recurring entry', 'давтагдах', 'давтамж', 'тогтмол', 'сар бүр', 'түрээс', 'автомат'] },
           { label: 'Дансны төлөвлөгөө', to: '/accounts', keywords: ['chart of accounts', 'данс'] },
           { label: 'Тайлант үе', to: '/periods', keywords: ['period', 'хаалт', 'тайлант жил'] },
           { label: 'Ханш', to: '/exchange-rates', keywords: ['exchange rate', 'currency', 'валют', 'монголбанк', 'доллар', 'usd'] },

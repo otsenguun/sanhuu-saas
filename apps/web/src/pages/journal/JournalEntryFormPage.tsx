@@ -1,21 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useBlocker, useNavigate, useParams } from 'react-router';
-import { ArrowLeft, CircleCheck, CircleExclamationPoint, Plus, Save, Send, Trash } from 'lucide-react';
+import { ArrowLeft, CircleCheck, CircleExclamationPoint, Save, Send } from 'lucide-react';
 import Decimal from 'decimal.js';
-import { JournalEntryInput, formatMoney, type Account, type CurrencyCode, type JournalEntry } from '@sanhuu/shared';
+import { JournalEntryInput, formatMoney, type Account, type JournalEntry } from '@sanhuu/shared';
 import { useAccounts, useJournalEntry, usePeriods, usePostJournalEntry, useSaveJournalEntry } from '@/api/hooks';
 import { errorMessage } from '@/api/errors';
-import { AccountPicker } from '@/components/AccountPicker';
-import { MoneyInput } from '@/components/MoneyInput';
-import { PartnerPicker } from '@/components/PartnerPicker';
-import { Amount } from '@/components/ledger';
+import { JournalLinesEditor } from '@/components/JournalLinesEditor';
 import { Button, Card, ConfirmDialog, ErrorAlert, Field, InfoAlert, Input, LinkButton, PageHeader, PageLoader } from '@/components/ui';
 import { useToast } from '@/components/toast-context';
 import { isPostableAccount } from '@/lib/account-tree';
-import { cn } from '@/lib/cn';
 import { currentYear, isValidIsoDate, monthName, today } from '@/lib/dates';
 import {
-  balancingAmount,
   emptyLine,
   isBlankLine,
   toJournalLineInputs,
@@ -25,35 +20,6 @@ import {
 import { parseMoneyInput } from '@/lib/money-input';
 
 /** Хуудас: /journal/new эсвэл /journal/:id/edit */
-/** Iteration 11: валютын дансны мөрийн валютын дүн + төгрөгийн дүнгээс гарах ханш */
-function CurrencyAmountCell({
-  line,
-  currency,
-  row,
-  onChange,
-}: {
-  line: DraftLine;
-  currency: CurrencyCode;
-  row: number;
-  onChange: (v: string) => void;
-}) {
-  const cur = parseMoneyInput(line.amountCurrency);
-  const mnt = parseMoneyInput(line.debit).plus(parseMoneyInput(line.credit));
-  const rate = cur.gt(0) && mnt.gt(0) ? mnt.div(cur).toDecimalPlaces(4).toNumber().toLocaleString('mn-MN', { maximumFractionDigits: 4 }) : null;
-  return (
-    <div className="mt-1 flex items-center gap-1.5">
-      <span className="rounded bg-amber-50 px-1.5 text-[11px] font-medium text-amber-800">{currency}</span>
-      <MoneyInput
-        aria-label={`${row + 1}-р мөрийн ${currency} дүн`}
-        value={line.amountCurrency}
-        onValueChange={onChange}
-        className="h-7 w-28 rounded border border-slate-300 px-2 text-right text-xs tabular-nums"
-        placeholder="0.00"
-      />
-      {rate && <span className="text-[11px] text-slate-500">ханш {rate}</span>}
-    </div>
-  );
-}
 
 export function JournalEntryFormPage() {
   const { id } = useParams();
@@ -78,7 +44,6 @@ export function JournalEntryFormPage() {
   return <JournalEntryForm key={entry?.id ?? 'new'} entry={entry} accounts={accountsQ.data ?? []} />;
 }
 
-const COLS = 5; // 0: данс, 1: дебит, 2: кредит, 3: харилцагч, 4: тайлбар
 
 function linesFromEntry(entry: JournalEntry | null): DraftLine[] {
   if (!entry) return [emptyLine(), emptyLine()];
@@ -117,25 +82,21 @@ function JournalEntryForm({ entry, accounts }: { entry: JournalEntry | null; acc
   const [description, setDescription] = useState(entry?.description ?? '');
   const [reference, setReference] = useState(entry?.reference ?? '');
   const [lines, setLines] = useState<DraftLine[]>(() => linesFromEntry(entry));
-  const [touchedRows, setTouchedRows] = useState<Set<string>>(new Set());
   const [headerTouched, setHeaderTouched] = useState({ date: false, description: false });
   const [submitError, setSubmitError] = useState<unknown>(null);
   const [confirmPost, setConfirmPost] = useState(false);
   const [initialSnapshot] = useState(() => snapshot(date, description, reference, lines));
 
   const tbodyRef = useRef<HTMLTableSectionElement>(null);
-  const pendingFocus = useRef<{ row: number; col: number } | null>(null);
   const allowLeave = useRef(false);
 
   const byId = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
-  const options = useMemo(() => accounts.filter(isPostableAccount), [accounts]);
   const currencyOf = useCallback((id: string) => byId.get(id)?.currency ?? null, [byId]);
   const validation = useMemo(
     () => validateLines(lines, (id) => isPostableAccount(byId.get(id)), currencyOf),
     [lines, byId, currencyOf],
   );
   const { totals } = validation;
-  const diff = new Decimal(totals.difference);
 
   // Толгойн шалгалт
   const dateError = !isValidIsoDate(date) ? 'Огноо буруу байна' : null;
@@ -168,57 +129,11 @@ function JournalEntryForm({ entry, accounts }: { entry: JournalEntry | null; acc
     return () => window.removeEventListener('beforeunload', handler);
   }, [dirty]);
 
-  // Шинэ мөр нэмсний дараа focus
-  useEffect(() => {
-    const p = pendingFocus.current;
-    if (!p) return;
-    pendingFocus.current = null;
-    tbodyRef.current?.querySelector<HTMLElement>(`[data-cell="${p.row}:${p.col}"]`)?.focus();
-  }, [lines]);
 
   const focusCell = (row: number, col: number) => {
     tbodyRef.current?.querySelector<HTMLElement>(`[data-cell="${row}:${col}"]`)?.focus();
   };
 
-  const updateLine = (key: string, patch: Partial<DraftLine>) =>
-    setLines((prev) => prev.map((l) => (l.key === key ? { ...l, ...patch } : l)));
-
-  const addLine = (focus = true) => {
-    setLines((prev) => {
-      const bal = balancingAmount(prev.filter((l) => !isBlankLine(l)));
-      const line = emptyLine(!bal ? {} : bal.side === 'debit' ? { debit: bal.amount } : { credit: bal.amount });
-      if (focus) pendingFocus.current = { row: prev.length, col: 0 };
-      return [...prev, line];
-    });
-  };
-
-  const removeLine = (key: string) => {
-    setLines((prev) => (prev.length > 2 ? prev.filter((l) => l.key !== key) : prev.map((l) => (l.key === key ? emptyLine({ key }) : l))));
-  };
-
-  const onGridKeyDown = (e: KeyboardEvent<HTMLTableSectionElement>) => {
-    if (e.key !== 'Enter' || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
-    const cell = (e.target as HTMLElement).dataset.cell;
-    if (!cell) return;
-    e.preventDefault();
-    const [row, col] = cell.split(':').map(Number);
-    if (e.shiftKey) {
-      if (col > 0) focusCell(row, col - 1);
-      else if (row > 0) focusCell(row - 1, COLS - 1);
-      return;
-    }
-    if (col === 1) {
-      // Дебит бөглөсөн бол кредитийг алгасна
-      const line = lines[row];
-      focusCell(row, line && !parseMoneyInput(line.debit).isZero() ? 3 : 2);
-    } else if (col < COLS - 1) {
-      focusCell(row, col + 1);
-    } else if (row < lines.length - 1) {
-      focusCell(row + 1, 0);
-    } else {
-      addLine(true);
-    }
-  };
 
   const buildInput = (): JournalEntryInput => ({
     date,
@@ -257,9 +172,6 @@ function JournalEntryForm({ entry, accounts }: { entry: JournalEntry | null; acc
     setConfirmPost(false);
     navigate(`/journal/${saved.id}`, { replace: !entry });
   };
-
-  const markRowTouched = (key: string) =>
-    setTouchedRows((prev) => (prev.has(key) ? prev : new Set(prev).add(key)));
 
   return (
     <div className="max-w-6xl pb-24">
@@ -335,158 +247,7 @@ function JournalEntryForm({ entry, accounts }: { entry: JournalEntry | null; acc
         )}
       </Card>
 
-      <Card className="mt-4">
-        <table className="w-full table-fixed text-sm">
-          <colgroup>
-            <col className="w-10" />
-            <col />
-            <col className="w-36" />
-            <col className="w-36" />
-            <col className="w-[19%]" />
-            <col className="w-[19%]" />
-            <col className="w-10" />
-          </colgroup>
-          <thead>
-            <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs font-medium text-slate-500">
-              <th className="px-2 py-2 text-center">№</th>
-              <th className="px-2 py-2">Данс</th>
-              <th className="px-2 py-2 text-right">Дебит</th>
-              <th className="px-2 py-2 text-right">Кредит</th>
-              <th className="px-2 py-2">Харилцагч</th>
-              <th className="px-2 py-2">Мөрийн тайлбар</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody ref={tbodyRef} onKeyDown={onGridKeyDown} className="divide-y divide-slate-100">
-            {lines.map((line, row) => {
-              const err = touchedRows.has(line.key) && !isBlankLine(line) ? validation.lineErrors[line.key] : undefined;
-              const cellCls = 'h-8 w-full rounded border px-2 text-sm focus:border-blue-600 focus:ring-2 focus:ring-blue-600/20 focus:outline-none';
-              return (
-                <tr
-                  key={line.key}
-                  className={cn('align-top', err && 'bg-red-50/40')}
-                  onBlur={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) markRowTouched(line.key);
-                  }}
-                >
-                  <td className="px-2 py-1.5 text-center text-xs text-slate-400 tabular-nums">
-                    <div className="leading-8">{row + 1}</div>
-                  </td>
-                  <td className="px-2 py-1.5">
-                    <AccountPicker
-                      options={options}
-                      allAccounts={accounts}
-                      value={line.accountId}
-                      onChange={(accountId) => updateLine(line.key, { accountId })}
-                      dataCell={`${row}:0`}
-                      invalid={!!err && (!line.accountId || !isPostableAccount(byId.get(line.accountId)))}
-                      className="h-8"
-                    />
-                    {currencyOf(line.accountId) && (
-                      <CurrencyAmountCell line={line} currency={currencyOf(line.accountId)!} row={row} onChange={(v) => updateLine(line.key, { amountCurrency: v })} />
-                    )}
-                    {err && <div className="mt-0.5 text-xs text-red-600">{err}</div>}
-                  </td>
-                  <td className="px-2 py-1.5">
-                    <MoneyInput
-                      data-cell={`${row}:1`}
-                      aria-label={`${row + 1}-р мөрийн дебит`}
-                      value={line.debit}
-                      onValueChange={(v) =>
-                        updateLine(line.key, { debit: v, ...(v && !parseMoneyInput(v).isZero() ? { credit: '' } : {}) })
-                      }
-                      className={cn(cellCls, 'border-slate-300')}
-                      placeholder="0.00"
-                    />
-                  </td>
-                  <td className="px-2 py-1.5">
-                    <MoneyInput
-                      data-cell={`${row}:2`}
-                      aria-label={`${row + 1}-р мөрийн кредит`}
-                      value={line.credit}
-                      onValueChange={(v) =>
-                        updateLine(line.key, { credit: v, ...(v && !parseMoneyInput(v).isZero() ? { debit: '' } : {}) })
-                      }
-                      className={cn(cellCls, 'border-slate-300')}
-                      placeholder="0.00"
-                    />
-                  </td>
-                  <td className="px-2 py-1.5">
-                    <PartnerPicker
-                      dataCell={`${row}:3`}
-                      value={line.partnerId}
-                      label={line.partnerName || null}
-                      onChange={(p) => updateLine(line.key, { partnerId: p?.id ?? '', partnerName: p?.name ?? '' })}
-                      placeholder="Сонголттой"
-                      className="h-8"
-                    />
-                  </td>
-                  <td className="px-2 py-1.5">
-                    <input
-                      data-cell={`${row}:4`}
-                      aria-label={`${row + 1}-р мөрийн тайлбар`}
-                      value={line.description}
-                      maxLength={500}
-                      onChange={(e) => updateLine(line.key, { description: e.target.value })}
-                      className={cn(cellCls, 'border-slate-300')}
-                      placeholder={description || 'Тайлбар'}
-                    />
-                  </td>
-                  <td className="px-1 py-1.5 text-center">
-                    <button
-                      type="button"
-                      tabIndex={-1}
-                      onClick={() => removeLine(line.key)}
-                      className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                      title="Мөр устгах"
-                      aria-label={`${row + 1}-р мөр устгах`}
-                    >
-                      <Trash className="size-4" />
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-          <tfoot>
-            <tr className="border-t-2 border-slate-200 bg-slate-50 font-semibold">
-              <td />
-              <td className="px-2 py-2 text-right text-xs text-slate-600">Нийт</td>
-              <td className="px-4 py-2 text-right">
-                <Amount value={totals.totalDebit} />
-              </td>
-              <td className="px-4 py-2 text-right">
-                <Amount value={totals.totalCredit} />
-              </td>
-              <td className="px-2 py-2" colSpan={3}>
-                {diff.isZero() ? (
-                  new Decimal(totals.totalDebit).gt(0) ? (
-                    <span className="inline-flex items-center gap-1 text-emerald-700">
-                      <CircleCheck className="size-4" /> Тэнцсэн
-                    </span>
-                  ) : (
-                    <span className="text-xs font-normal text-slate-400">Дүн оруулна уу</span>
-                  )
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-red-600">
-                    <CircleExclamationPoint className="size-4" />
-                    Зөрүү: <span className="tabular-nums">{formatMoney(diff.abs())}</span>
-                    <span className="text-xs font-normal">({diff.gt(0) ? 'Дт илүү' : 'Кт илүү'})</span>
-                  </span>
-                )}
-              </td>
-            </tr>
-          </tfoot>
-        </table>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-3 py-2">
-          <Button size="sm" variant="ghost" icon={<Plus className="size-3.5" />} onClick={() => addLine(true)}>
-            Мөр нэмэх
-          </Button>
-          <span className="text-xs text-slate-400">
-            Enter — дараагийн нүд · Shift+Enter — өмнөх нүд · Сүүлийн нүдэнд Enter дарвал шинэ мөр (зөрүүг автоматаар бөглөнө)
-          </span>
-        </div>
-      </Card>
+      <JournalLinesEditor accounts={accounts} lines={lines} setLines={setLines} validation={validation} descriptionPlaceholder={description} gridRef={tbodyRef} />
 
       {/* Доод товчны мөр */}
       <div className="fixed right-0 bottom-0 left-56 z-30 border-t border-slate-200 bg-white/95 px-6 py-3 backdrop-blur print:hidden">

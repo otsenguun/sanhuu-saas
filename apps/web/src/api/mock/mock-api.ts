@@ -56,6 +56,12 @@ import {
   type DataImportResult,
   CreateTransactionTemplateInput,
   JournalEntryInput,
+  RecurringEntryInput,
+  RecurringGenerateInput,
+  RECURRING_MAX_DUE_PER_ENTRY,
+  type RecurringDueItem,
+  type RecurringEntryDetail,
+  type RecurringGenerateResult,
   FinancialPositionQuery,
   IncomeStatementQuery,
   LoginInput,
@@ -222,6 +228,7 @@ import { validateImportRows } from './data-import-logic';
 import { companyStore, subscriptionEvents, tokenStore } from '../session';
 import { safeStorage } from '@/lib/storage';
 import { endOfMonth, today, toIsoDate as toIso } from '@/lib/dates';
+import { applyPlaceholders, listOccurrences } from '@/lib/recurring';
 import { descendantIds } from '@/lib/account-tree';
 import {
   computeGeneralLedger,
@@ -536,6 +543,8 @@ type MockCompany = {
   arap?: { settlements: ArapSettlement[] };
   /** Банкны хуулга (хуучин өгөгдөлд байхгүй) */
   bank?: BankState;
+  /** Давтагдах журналын бичилт (хуучин өгөгдөлд байхгүй) */
+  recurring?: StoredRecurring[];
 };
 
 /* Үндсэн хөрөнгийн хадгалалтын хэлбэр */
@@ -839,6 +848,146 @@ function reverseEntry(c: MockCompany, id: string, input: ReverseInput, postedAt 
   orig.reversedById = rev.id;
   arapOnReverse(c, orig, rev, postedAt);
   return rev;
+}
+
+/* ---------------- Давтагдах журналын бичилт ---------------- */
+
+type StoredRecurring = RecurringEntryInput & {
+  id: string;
+  createdAt: string;
+  generated: { occurrenceDate: string; journalEntryId: string; createdAt: string }[];
+};
+
+const recurringOf = (c: MockCompany): StoredRecurring[] => (c.recurring ??= []);
+
+const lastGenerated = (r: StoredRecurring): string | null =>
+  r.generated.reduce<string | null>((m, g) => (m === null || g.occurrenceDate > m ? g.occurrenceDate : m), null);
+
+/** Үүсээгүй давталтууд: lastGeneratedDate-аас хойших, давхардаагүй */
+function pendingOccurrences(r: StoredRecurring, upTo: string | null, limit: number): string[] {
+  const done = new Set(r.generated.map((g) => g.occurrenceDate));
+  return listOccurrences(r, { after: lastGenerated(r), upTo, limit }).filter((d) => !done.has(d));
+}
+
+function dueRecurringIn(c: MockCompany, asOf: string): RecurringDueItem[] {
+  const out: RecurringDueItem[] = [];
+  for (const r of recurringOf(c)) {
+    if (!r.isActive) continue;
+    const amount = recurringAmount(r);
+    for (const d of pendingOccurrences(r, asOf, RECURRING_MAX_DUE_PER_ENTRY)) {
+      out.push({ recurringEntryId: r.id, name: r.name, occurrenceDate: d, amount, autoPost: r.autoPost, description: applyPlaceholders(r.description, d) });
+    }
+  }
+  return out.sort((a, b) => a.occurrenceDate.localeCompare(b.occurrenceDate) || a.name.localeCompare(b.name, 'mn'));
+}
+
+const recurringAmount = (r: RecurringEntryInput): string => r.lines.reduce((a, l) => a.plus(l.debit), new Decimal(0)).toFixed(2);
+
+function hydrateRecurring(c: MockCompany, r: StoredRecurring): RecurringEntryDetail {
+  const byId = new Map(c.accounts.map((a) => [a.id, a]));
+  const next = pendingOccurrences(r, null, 1)[0] ?? null;
+  return {
+    id: r.id,
+    name: r.name,
+    description: r.description,
+    reference: r.reference,
+    frequency: r.frequency,
+    dayOfMonth: r.dayOfMonth,
+    startDate: r.startDate,
+    endDate: r.endDate,
+    autoPost: r.autoPost,
+    isActive: r.isActive,
+    amount: recurringAmount(r),
+    lines: r.lines.map((l, i) => ({
+      lineNo: i + 1,
+      accountId: l.accountId,
+      accountCode: byId.get(l.accountId)?.code ?? '',
+      accountName: byId.get(l.accountId)?.name ?? '',
+      debit: new Decimal(l.debit).toFixed(2),
+      credit: new Decimal(l.credit).toFixed(2),
+      description: l.description,
+      partnerId: l.partnerId,
+      partnerName: partnerNameOf(c, l.partnerId),
+    })),
+    nextDate: r.isActive || next ? next : null,
+    lastGeneratedDate: lastGenerated(r),
+    generatedCount: r.generated.length,
+    createdAt: r.createdAt,
+    generated: r.generated
+      .slice()
+      .sort((a, b) => b.occurrenceDate.localeCompare(a.occurrenceDate))
+      .map((g) => {
+        const e = c.entries.find((x) => x.id === g.journalEntryId);
+        return {
+          occurrenceDate: g.occurrenceDate,
+          journalEntryId: e ? e.id : null,
+          number: e?.number ?? null,
+          status: e ? e.status : null,
+          createdAt: g.createdAt,
+        };
+      }),
+  };
+}
+
+/** Аль ч данс/харилцагч олдохгүй бол 400 (журналын мөрийн дүрмээр) */
+function validateRecurring(c: MockCompany, input: RecurringEntryInput): RecurringEntryInput {
+  const data = parse(RecurringEntryInput, input);
+  buildLines(c, {
+    date: data.startDate,
+    description: data.description,
+    lines: data.lines.map((l) => ({ accountId: l.accountId, debit: l.debit, credit: l.credit, ...(l.partnerId ? { partnerId: l.partnerId } : {}) })),
+  } as JournalEntryInput);
+  return data;
+}
+
+function generateRecurringIn(c: MockCompany, input: RecurringGenerateInput, at: string): RecurringGenerateResult {
+  const data = parse(RecurringGenerateInput, input);
+  const result: RecurringGenerateResult = { created: [], errors: [] };
+  const list = recurringOf(c)
+    .filter((r) => r.isActive && (!data.ids || data.ids.includes(r.id)))
+    .sort((a, b) => a.name.localeCompare(b.name, 'mn'));
+  for (const r of list) {
+    for (const d of pendingOccurrences(r, data.asOf, RECURRING_MAX_DUE_PER_ENTRY)) {
+      // Тус тусдаа "transaction": алдаатай бол үүсгэсэн ноорогийг буцаана
+      const before = c.entries.length;
+      const snapSeq = { numberSeq: { ...c.numberSeq }, postSeq: c.postSeq };
+      try {
+        const entry = createEntry(
+          c,
+          {
+            date: d,
+            description: applyPlaceholders(r.description, d),
+            ...(r.reference ? { reference: r.reference } : {}),
+            lines: r.lines.map((l) => ({
+              accountId: l.accountId,
+              debit: l.debit,
+              credit: l.credit,
+              ...(l.description ? { description: applyPlaceholders(l.description, d) } : {}),
+              ...(l.partnerId ? { partnerId: l.partnerId } : {}),
+            })),
+          } as JournalEntryInput,
+          at,
+        );
+        if (r.autoPost) postEntry(c, entry.id, at);
+        r.generated.push({ occurrenceDate: d, journalEntryId: entry.id, createdAt: at });
+        result.created.push({
+          recurringEntryId: r.id,
+          occurrenceDate: d,
+          journalEntryId: entry.id,
+          number: entry.number,
+          status: entry.status === 'posted' ? 'posted' : 'draft',
+        });
+      } catch (e) {
+        c.entries.length = before;
+        c.numberSeq = snapSeq.numberSeq;
+        c.postSeq = snapSeq.postSeq;
+        const msg = e instanceof Error ? e.message.replaceAll('\n', ', ') : 'Үл мэдэгдэх алдаа';
+        result.errors.push({ recurringEntryId: r.id, occurrenceDate: d, message: msg });
+        break; // үлдсэн давталтыг алгасна (дараалал алдагдахгүй)
+      }
+    }
+  }
+  return result;
 }
 
 /**
@@ -4811,6 +4960,56 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         return hydrate(company, reverseEntry(company, id, input));
       }, true),
 
+    /* Давтагдах журналын бичилт */
+    listRecurringEntries: (includeInactive) =>
+      run(() => {
+        const { company } = tenant();
+        return recurringOf(company)
+          .filter((r) => includeInactive || r.isActive)
+          .map((r) => {
+            const { generated: _g, ...rest } = hydrateRecurring(company, r);
+            return rest;
+          })
+          .sort((a, b) => a.name.localeCompare(b.name, 'mn'));
+      }),
+    createRecurringEntry: (input) =>
+      run(() => {
+        const company = writer(WRITERS);
+        const data = validateRecurring(company, input);
+        const r: StoredRecurring = { ...data, id: uid(), createdAt: nowIso(), generated: [] };
+        recurringOf(company).push(r);
+        const { generated: _g, ...rest } = hydrateRecurring(company, r);
+        return rest;
+      }, true),
+    getRecurringEntry: (id) =>
+      run(() => {
+        const { company } = tenant();
+        const r = recurringOf(company).find((x) => x.id === id);
+        if (!r) fail(404, 'Давтагдах бичилт олдсонгүй');
+        return hydrateRecurring(company, r);
+      }),
+    updateRecurringEntry: (id, input) =>
+      run(() => {
+        const company = writer(WRITERS);
+        const r = recurringOf(company).find((x) => x.id === id);
+        if (!r) fail(404, 'Давтагдах бичилт олдсонгүй');
+        Object.assign(r, validateRecurring(company, input));
+        const { generated: _g, ...rest } = hydrateRecurring(company, r);
+        return rest;
+      }, true),
+    deleteRecurringEntry: (id) =>
+      run(() => {
+        const company = writer(WRITERS);
+        const r = recurringOf(company).find((x) => x.id === id);
+        if (!r) fail(404, 'Давтагдах бичилт олдсонгүй');
+        if (r.generated.length > 0) fail(409, 'Бичилт үүсгэсэн загварыг устгах боломжгүй. Идэвхгүй болгоно уу.');
+        company.recurring = recurringOf(company).filter((x) => x.id !== id);
+      }, true),
+    listRecurringDue: (asOf) =>
+      run(() => dueRecurringIn(tenant().company, asOf ?? toIso(clock()))),
+    generateRecurringEntries: (input) =>
+      run(() => generateRecurringIn(writer(WRITERS), input, nowIso()), true),
+
     /* Reports */
     getTrialBalance: ({ from, to }) =>
       run(() => {
@@ -5399,6 +5598,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
           openItems: items,
           arap: buildSummary(items, d, arapUnassigned(c)),
           inventoryValue: invValue,
+          dueRecurringEntries: dueRecurringIn(c, d).length,
         });
       }),
 

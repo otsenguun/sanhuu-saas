@@ -131,24 +131,36 @@ export class JournalService {
   createDraft(companyId: string, userId: string, input: JournalEntryInput): Promise<JournalEntry> {
     assertDate(input.date);
     this.assertBalanced(input.lines);
-    return this.dbs.withTenant(companyId, async (tx) => {
-      await this.assertPostableAccounts(tx, companyId, input.lines);
-      await this.assertActivePartners(tx, companyId, input.lines);
-      const [entry] = await tx
-        .insert(journalEntries)
-        .values({
-          companyId,
-          date: input.date,
-          description: input.description.trim(),
-          reference: input.reference?.trim() || null,
-          status: 'draft',
-          source: 'manual',
-          createdBy: userId,
-        })
-        .returning({ id: journalEntries.id });
-      await this.insertLines(tx, companyId, entry.id, input.lines);
-      return this.loadEntry(tx, companyId, entry.id);
-    });
+    return this.dbs.withTenant(companyId, (tx) => this.createDraftInTx(tx, companyId, userId, input));
+  }
+
+  /** Ноорог (source='manual') бичилтийг caller-ийн transaction дотор үүсгэнэ — createDraft-тай ижил шалгалт */
+  async createDraftInTx(tx: Tx, companyId: string, userId: string, input: JournalEntryInput): Promise<JournalEntry> {
+    assertDate(input.date);
+    this.assertBalanced(input.lines);
+    await this.assertPostableAccounts(tx, companyId, input.lines);
+    await this.assertActivePartners(tx, companyId, input.lines);
+    const [entry] = await tx
+      .insert(journalEntries)
+      .values({
+        companyId,
+        date: input.date,
+        description: input.description.trim(),
+        reference: input.reference?.trim() || null,
+        status: 'draft',
+        source: 'manual',
+        createdBy: userId,
+      })
+      .returning({ id: journalEntries.id });
+    await this.insertLines(tx, companyId, entry.id, input.lines);
+    return this.loadEntry(tx, companyId, entry.id);
+  }
+
+  /** Мөрүүдийн Дт=Кт, данс (идэвхтэй, бүлэг биш), харилцагчийг шалгана (давтагдах загварт ашиглана) */
+  async assertLinesValid(tx: Tx, companyId: string, lines: LedgerLineInput[]): Promise<void> {
+    this.assertBalanced(lines);
+    await this.assertPostableAccounts(tx, companyId, lines);
+    await this.assertActivePartners(tx, companyId, lines);
   }
 
   updateDraft(companyId: string, id: string, input: JournalEntryInput): Promise<JournalEntry> {

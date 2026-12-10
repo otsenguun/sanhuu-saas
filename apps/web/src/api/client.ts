@@ -1,4 +1,10 @@
 import type {
+  RecurringEntry,
+  RecurringEntryDetail,
+  RecurringEntryInput,
+  RecurringDueItem,
+  RecurringGenerateInput,
+  RecurringGenerateResult,
   DataImportKind,
   DataImportResult,
   AdminChangePlanInput,
@@ -319,6 +325,15 @@ export interface ApiClient {
   deleteJournalEntry(id: string): Promise<void>;
   postJournalEntry(id: string): Promise<JournalEntry>;
   reverseJournalEntry(id: string, input: ReverseInput): Promise<JournalEntry>;
+
+  // Давтагдах журналын бичилт
+  listRecurringEntries(includeInactive?: boolean): Promise<RecurringEntry[]>;
+  createRecurringEntry(input: RecurringEntryInput): Promise<RecurringEntry>;
+  getRecurringEntry(id: string): Promise<RecurringEntryDetail>;
+  updateRecurringEntry(id: string, input: RecurringEntryInput): Promise<RecurringEntry>;
+  deleteRecurringEntry(id: string): Promise<void>;
+  listRecurringDue(asOf?: string): Promise<RecurringDueItem[]>;
+  generateRecurringEntries(input: RecurringGenerateInput): Promise<RecurringGenerateResult>;
 
   // Ledger: reports
   getTrialBalance(range: DateRange): Promise<TrialBalance>;

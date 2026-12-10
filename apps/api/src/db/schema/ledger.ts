@@ -263,3 +263,109 @@ export const journalNumberSequences = ledger.table(
   },
   (t) => [primaryKey({ name: 'journal_number_sequences_pk', columns: [t.companyId, t.year] })],
 );
+
+/** Iteration 19: Давтагдах журналын бичилтийн загвар */
+export const recurringEntries = ledger.table(
+  'recurring_entries',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    name: text('name').notNull(),
+    description: text('description').notNull(),
+    reference: text('reference'),
+    /** monthly | quarterly | yearly */
+    frequency: text('frequency').notNull(),
+    dayOfMonth: integer('day_of_month').notNull(),
+    startDate: date('start_date').notNull(),
+    endDate: date('end_date'),
+    autoPost: boolean('auto_post').notNull().default(false),
+    isActive: boolean('is_active').notNull().default(true),
+    /** Үүсээгүй дараагийн давталт (байхгүй бол null) */
+    nextDate: date('next_date'),
+    lastGeneratedDate: date('last_generated_date'),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => users.id),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    unique('recurring_entries_company_id_uq').on(t.companyId, t.id),
+    index('recurring_entries_company_active_idx').on(t.companyId, t.isActive),
+    check('recurring_entries_day_chk', sql`day_of_month between 1 and 31`),
+    check('recurring_entries_frequency_chk', sql`frequency in ('monthly', 'quarterly', 'yearly')`),
+    check('recurring_entries_dates_chk', sql`end_date is null or end_date >= start_date`),
+  ],
+);
+
+export const recurringEntryLines = ledger.table(
+  'recurring_entry_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    recurringEntryId: uuid('recurring_entry_id').notNull(),
+    lineNo: integer('line_no').notNull(),
+    accountId: uuid('account_id').notNull(),
+    debit: money('debit').notNull().default('0'),
+    credit: money('credit').notNull().default('0'),
+    description: text('description'),
+    partnerId: uuid('partner_id'),
+  },
+  (t) => [
+    unique('recurring_entry_lines_entry_line_uq').on(t.recurringEntryId, t.lineNo),
+    foreignKey({
+      name: 'recurring_entry_lines_entry_fk',
+      columns: [t.companyId, t.recurringEntryId],
+      foreignColumns: [recurringEntries.companyId, recurringEntries.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'recurring_entry_lines_account_fk',
+      columns: [t.companyId, t.accountId],
+      foreignColumns: [accounts.companyId, accounts.id],
+    }),
+    foreignKey({
+      name: 'recurring_entry_lines_partner_fk',
+      columns: [t.companyId, t.partnerId],
+      foreignColumns: [partners.companyId, partners.id],
+    }),
+    index('recurring_entry_lines_company_account_idx').on(t.companyId, t.accountId),
+    check('recurring_entry_lines_debit_nonneg_chk', sql`debit >= 0`),
+    check('recurring_entry_lines_credit_nonneg_chk', sql`credit >= 0`),
+    check('recurring_entry_lines_one_side_chk', sql`(debit = 0) <> (credit = 0)`),
+  ],
+);
+
+/** Үүссэн давталтууд. Ноорог устсан ч мөр үлдэнэ (journal_entry_id → null) — дахин үүсгэхгүй. */
+export const recurringEntryRuns = ledger.table(
+  'recurring_entry_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: uuid('company_id')
+      .notNull()
+      .references(() => companies.id),
+    recurringEntryId: uuid('recurring_entry_id').notNull(),
+    occurrenceDate: date('occurrence_date').notNull(),
+    journalEntryId: uuid('journal_entry_id'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('recurring_entry_runs_occurrence_uq').on(t.companyId, t.recurringEntryId, t.occurrenceDate),
+    foreignKey({
+      name: 'recurring_entry_runs_entry_fk',
+      columns: [t.companyId, t.recurringEntryId],
+      foreignColumns: [recurringEntries.companyId, recurringEntries.id],
+    }),
+    // Composite FK-д SET NULL нь NOT NULL company_id-г бас null болгох тул journal_entry_id дангаараа FK
+    // (journal_entries.id нь PK; tenant бүрэн бүтэн байдлыг сервис + RLS хангана).
+    foreignKey({
+      name: 'recurring_entry_runs_journal_fk',
+      columns: [t.journalEntryId],
+      foreignColumns: [journalEntries.id],
+    }).onDelete('set null'),
+    index('recurring_entry_runs_journal_idx').on(t.companyId, t.journalEntryId),
+  ],
+);

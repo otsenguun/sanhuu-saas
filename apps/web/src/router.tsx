@@ -67,6 +67,22 @@ export const router = createBrowserRouter([
                   { path: '/', lazy: () => import('@/pages/DashboardPage').then((m) => ({ Component: m.DashboardPage })) },
                   { path: '/journal', lazy: () => import('@/pages/journal/JournalListPage').then((m) => ({ Component: m.JournalListPage })) },
                   {
+                    path: '/journal/recurring',
+                    lazy: () => import('@/pages/journal/RecurringListPage').then((m) => ({ Component: m.RecurringListPage })),
+                  },
+                  {
+                    path: '/journal/recurring/new',
+                    lazy: () => import('@/pages/journal/RecurringFormPage').then((m) => ({ Component: m.RecurringFormPage })),
+                  },
+                  {
+                    path: '/journal/recurring/:id',
+                    lazy: () => import('@/pages/journal/RecurringDetailPage').then((m) => ({ Component: m.RecurringDetailPage })),
+                  },
+                  {
+                    path: '/journal/recurring/:id/edit',
+                    lazy: () => import('@/pages/journal/RecurringFormPage').then((m) => ({ Component: m.RecurringFormPage })),
+                  },
+                  {
                     path: '/journal/new',
                     lazy: () => import('@/pages/journal/JournalEntryFormPage').then((m) => ({ Component: m.JournalEntryFormPage })),
                   },
