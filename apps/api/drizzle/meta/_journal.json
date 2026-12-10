@@ -141,6 +141,13 @@
       "when": 1796836772409,
       "tag": "0019_platform_admin",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796913587921,
+      "tag": "0020_vacation_pay",
+      "breakpoints": true
     }
   ]
 }

@@ -1,10 +1,12 @@
 import { ExportButtons } from '@/components/ExportButtons';
 import { useState } from 'react';
+import Decimal from 'decimal.js';
 import { useNavigate, useParams } from 'react-router';
 import { ArrowLeft, Ban, Calculator, ChevronDown, ChevronRight, FileText, Plus, RefreshCw, Save, Send, Trash2 } from 'lucide-react';
 import type { PayrollLine, PayrollRun } from '@sanhuu/shared';
 import {
   useCancelPayrollRun,
+  useAverageWage,
   useCreatePayrollRun,
   useCurrentCompany,
   useDeletePayrollRun,
@@ -22,7 +24,7 @@ import { useToast } from '@/components/toast-context';
 import { Button, Card, ConfirmDialog, EmptyState, ErrorAlert, Field, InfoAlert, Input, LinkButton, Modal, PageHeader, PageLoader, Select } from '@/components/ui';
 import { currentYear, formatDateTime, MONTH_NAMES } from '@/lib/dates';
 import { canWriteInvoicing } from '@/lib/permissions';
-import { isLineDirty, lineToDraft, parseLineDraft, payrollPeriodLabel, type LineDraft } from '@/lib/payroll';
+import { averageHint, hasVacation, isLineDirty, lineToDraft, parseLineDraft, payrollPeriodLabel, previewVacationPay, validateLineDays, type LineDraft } from '@/lib/payroll';
 import { errorMessage } from '@/api/errors';
 
 /* ---------------- Жагсаалт ---------------- */
@@ -163,12 +165,76 @@ export function PayrollRunsPage() {
 const cell = 'px-2 py-1.5 text-right';
 const num = 'h-7 w-24 rounded border border-slate-300 px-1.5 text-right text-xs tabular-nums';
 
+/** Амралтын олговор: хоосон биш үед дундаж цалин + олговор (ноорогт серверээс дундажийг татна) */
+function VacationInfo({ run, line, d, editable, onToggle, open }: { run: PayrollRun; line: PayrollLine; d: LineDraft; editable: boolean; onToggle: () => void; open: boolean }) {
+  const { data, isLoading } = useAverageWage(line.employeeId, run.year, run.month, editable);
+  const daily = editable ? data?.dailyAverage : line.averageDailyWage;
+  const pay = editable ? (daily ? previewVacationPay(daily, d.vacationDays) : null) : line.vacationPay;
+  return (
+    <div className="mt-0.5 text-[11px] leading-tight text-slate-500">
+      {isLoading && editable ? <span>тооцоолж байна…</span> : (
+        <>
+          {pay !== null && <div className="font-medium text-slate-700"><Amount value={pay} />₮</div>}
+          {daily && <div>{averageHint(daily)}</div>}
+        </>
+      )}
+      {editable && (
+        <button type="button" aria-expanded={open} className="text-blue-600 hover:underline" onClick={onToggle}>
+          {open ? 'Задаргааг хаах' : 'Задаргаа'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function VacationBreakdown({ line, run }: { line: PayrollLine; run: PayrollRun }) {
+  const { data, isLoading, error } = useAverageWage(line.employeeId, run.year, run.month);
+  if (isLoading) return <p className="text-xs text-slate-500">Дундаж цалинг тооцоолж байна…</p>;
+  if (error || !data) return <ErrorAlert error={error ?? 'Дундаж цалин олдсонгүй'} />;
+  return (
+    <div className="text-xs">
+      <p className="mb-1 font-semibold text-slate-700">Ээлжийн амралтын дундаж цалин — {line.employeeName}</p>
+      {data.isFallback ? (
+        <p className="text-amber-700">Өмнөх батлагдсан цалингийн түүх байхгүй тул үндсэн цалинг ажлын өдөрт хувааж ({averageHint(data.dailyAverage)}) тооцов.</p>
+      ) : (
+        <table className="text-xs">
+          <thead>
+            <tr className="text-slate-500">
+              <th className="pr-6 text-left font-medium">Сар</th>
+              <th className="pr-6 text-right font-medium">Цалин (амралтгүй)</th>
+              <th className="text-right font-medium">Ажилласан өдөр</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.months.map((m) => (
+              <tr key={`${m.year}-${m.month}`}>
+                <td className="pr-6">{payrollPeriodLabel(m.year, m.month)}</td>
+                <td className="pr-6 text-right"><Amount value={m.wage} /></td>
+                <td className="text-right tabular-nums">{m.workedDays}</td>
+              </tr>
+            ))}
+          </tbody>
+          <tfoot>
+            <tr className="border-t border-slate-300 font-semibold">
+              <td className="pr-6">Нийт ({data.months.length} сар)</td>
+              <td className="pr-6 text-right"><Amount value={data.totalWage} /></td>
+              <td className="text-right tabular-nums">{data.totalDays}</td>
+            </tr>
+          </tfoot>
+        </table>
+      )}
+      <p className="mt-1 text-slate-600">{averageHint(data.dailyAverage)}</p>
+    </div>
+  );
+}
+
 function LineRow({ run, line, editable }: { run: PayrollRun; line: PayrollLine; editable: boolean }) {
   const update = useUpdatePayrollLine();
   const toast = useToast();
   const [d, setD] = useState<LineDraft>(() => lineToDraft(line));
   const [localError, setLocalError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const [vacOpen, setVacOpen] = useState(false);
   const dirty = editable && isLineDirty(d, line);
   const set = (patch: Partial<LineDraft>) => {
     setD((x) => ({ ...x, ...patch }));
@@ -177,7 +243,7 @@ function LineRow({ run, line, editable }: { run: PayrollRun; line: PayrollLine; 
   };
 
   const save = async () => {
-    const r = parseLineDraft(d, line.note);
+    const r = parseLineDraft(d, line.note, run.scheduledDays);
     if (!r.ok) {
       setLocalError(r.message);
       return;
@@ -201,7 +267,9 @@ function LineRow({ run, line, editable }: { run: PayrollRun; line: PayrollLine; 
       </td>
     );
 
-  const err = localError ?? (update.error ? errorMessage(update.error) : null);
+  const daysErr = editable ? validateLineDays(d.workedDays, d.vacationDays, run.scheduledDays) : null;
+  const showVacation = editable ? hasVacation(d.vacationDays) : hasVacation(line.vacationDays);
+  const err = localError ?? daysErr ?? (update.error ? errorMessage(update.error) : null);
 
   return (
     <>
@@ -225,6 +293,14 @@ function LineRow({ run, line, editable }: { run: PayrollRun; line: PayrollLine; 
         {money('overtime', 'Илүү цаг')}
         {money('bonus', 'Бонус')}
         {money('otherAdditions', 'Бусад нэмэгдэл')}
+        <td className={editable ? 'px-1 py-1 text-right align-top' : cell}>
+          {editable ? (
+            <Input aria-label="Ээлжийн амралт (өдөр)" inputMode="decimal" placeholder="0" className="ml-auto h-7 w-16 px-1.5 text-right text-xs" invalid={!!daysErr} value={d.vacationDays} onChange={(e) => set({ vacationDays: e.target.value.replace(/[^\d.]/g, '') })} />
+          ) : (
+            showVacation && <span className="tabular-nums">{line.vacationDays} өдөр</span>
+          )}
+          {showVacation && <VacationInfo run={run} line={line} d={d} editable={editable} open={vacOpen} onToggle={() => setVacOpen((v) => !v)} />}
+        </td>
         <td className={`${cell} font-medium`}><Amount value={line.gross} /></td>
         <td className={cell}><Amount value={line.employeeNdsh} /></td>
         <td className={cell}><Amount value={line.pitBeforeCredit} /></td>
@@ -249,14 +325,21 @@ function LineRow({ run, line, editable }: { run: PayrollRun; line: PayrollLine; 
       </tr>
       {open && (
         <tr className="bg-slate-50/70">
-          <td colSpan={18} className="px-6 py-2">
+          <td colSpan={19} className="px-6 py-2">
             <NdshBreakdownTable breakdown={line.ndshBreakdown} accidentRate={line.accidentRate} employeeTotal={line.employeeNdsh} employerTotal={line.employerNdsh} />
+          </td>
+        </tr>
+      )}
+      {vacOpen && showVacation && (
+        <tr className="bg-slate-50/70">
+          <td colSpan={19} className="px-6 py-2">
+            <VacationBreakdown run={run} line={line} />
           </td>
         </tr>
       )}
       {err && (
         <tr>
-          <td colSpan={18} className="px-2 pb-1 text-xs text-red-600" role="alert">
+          <td colSpan={19} className="px-2 pb-1 text-xs text-red-600" role="alert">
             {line.employeeName}: {err}
           </td>
         </tr>
@@ -315,6 +398,7 @@ export function PayrollRunDetailPage() {
   };
 
   const t = run.totals;
+  const vacationTotal = run.lines.reduce((a, l) => a.plus(l.vacationPay), new Decimal(0)).toFixed(2);
   return (
     <div>
       <PageHeader
@@ -345,6 +429,9 @@ export function PayrollRunDetailPage() {
                   { header: 'Илүү цаг', key: 'overtime', type: 'money' as const },
                   { header: 'Бонус', key: 'bonus', type: 'money' as const },
                   { header: 'Бусад нэмэгдэл', key: 'oadd', type: 'money' as const },
+                  { header: 'Амралтын өдөр', key: 'vdays', type: 'quantity' as const },
+                  { header: 'Дундаж өдрийн цалин', key: 'vavg', type: 'money' as const },
+                  { header: 'Ээлжийн амралтын олговор', key: 'vpay', type: 'money' as const },
                   { header: 'Нийт олговор', key: 'gross', type: 'money' as const },
                   { header: 'НДШ (ажилтан)', key: 'ens', type: 'money' as const },
                   { header: 'ХХОАТ (өмнө)', key: 'pitb', type: 'money' as const },
@@ -358,11 +445,11 @@ export function PayrollRunDetailPage() {
                 rows: run.lines.map((l) => ({
                   values: {
                     code: l.employeeCode, name: l.employeeName, ins: l.insuredTypeCode, days: l.workedDays, base: l.baseSalary, earned: l.earned,
-                    overtime: l.overtime, bonus: l.bonus, oadd: l.otherAdditions, gross: l.gross, ens: l.employeeNdsh, pitb: l.pitBeforeCredit,
+                    overtime: l.overtime, bonus: l.bonus, oadd: l.otherAdditions, vdays: l.vacationDays, vavg: l.averageDailyWage, vpay: l.vacationPay, gross: l.gross, ens: l.employeeNdsh, pitb: l.pitBeforeCredit,
                     cred: l.pitCredit, pit: l.pit, adv: l.advance, oded: l.otherDeductions, net: l.net, rns: l.employerNdsh,
                   },
                 })),
-                totals: [{ code: 'Нийт', gross: t.gross, ens: t.employeeNdsh, pit: t.pit, adv: t.advance, oded: t.otherDeductions, net: t.net, rns: t.employerNdsh }],
+                totals: [{ code: 'Нийт', vpay: vacationTotal, gross: t.gross, ens: t.employeeNdsh, pit: t.pit, adv: t.advance, oded: t.otherDeductions, net: t.net, rns: t.employerNdsh }],
               })}
             />
             {canEdit && draft && (
@@ -388,7 +475,7 @@ export function PayrollRunDetailPage() {
       />
       <UnverifiedBanner parameters={run.parameters} className="mb-3" />
       <ErrorAlert className="mb-3" error={refresh.error} />
-      {draft && canEdit && <InfoAlert className="mb-3">Ажилласан өдөр, илүү цаг, бонус, нэмэгдэл, урьдчилгаа, суутгалыг мөр бүрт засаад «Хадгалах» дарна — тооцоо дахин бодогдоно.</InfoAlert>}
+      {draft && canEdit && <InfoAlert className="mb-3">Ажилласан өдөр, ээлжийн амралт, илүү цаг, бонус, нэмэгдэл, урьдчилгаа, суутгалыг мөр бүрт засаад «Хадгалах» дарна — тооцоо дахин бодогдоно.</InfoAlert>}
 
       <Card className="mb-4">
         <div className="overflow-x-auto">
@@ -402,6 +489,7 @@ export function PayrollRunDetailPage() {
               <th className="px-2 py-2 text-right">Илүү цаг</th>
               <th className="px-2 py-2 text-right">Бонус</th>
               <th className="px-2 py-2 text-right">Бусад нэмэгдэл</th>
+              <th className="px-2 py-2 text-right">Ээлжийн амралт (өдөр)</th>
               <th className="px-2 py-2 text-right">Нийт олговор</th>
               <th className="px-2 py-2 text-right">НДШ (ажилтан)</th>
               <th className="px-2 py-2 text-right">ХХОАТ (өмнө)</th>
@@ -419,7 +507,7 @@ export function PayrollRunDetailPage() {
               ))}
               {run.lines.length === 0 && (
                 <tr>
-                  <td colSpan={18} className="px-3 py-8 text-center text-slate-500">
+                  <td colSpan={19} className="px-3 py-8 text-center text-slate-500">
                     Энэ сард тооцоолох ажилтан алга. Ажилтан нэмээд «Шинэчлэх» дарна уу.
                   </td>
                 </tr>
@@ -428,6 +516,7 @@ export function PayrollRunDetailPage() {
             <tfoot>
               <tr className="border-t-2 border-slate-300 bg-slate-50 font-semibold">
                 <td className="px-2 py-2" colSpan={8}>Нийт</td>
+                <td className={cell}><Amount value={vacationTotal} blankZero /></td>
                 <td className={cell}><Amount value={t.gross} /></td>
                 <td className={cell}><Amount value={t.employeeNdsh} /></td>
                 <td colSpan={2} />

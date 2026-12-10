@@ -119,6 +119,7 @@ export function parseEmployeeDraft(d: EmployeeDraft): EmployeeParseResult {
 /** Цалингийн мөрийн засах талбарууд (string) */
 export type LineDraft = {
   workedDays: string;
+  vacationDays: string;
   overtime: string;
   bonus: string;
   otherAdditions: string;
@@ -126,12 +127,15 @@ export type LineDraft = {
   otherDeductions: string;
 };
 
-export const LINE_DRAFT_KEYS: (keyof LineDraft)[] = ['workedDays', 'overtime', 'bonus', 'otherAdditions', 'advance', 'otherDeductions'];
+export const LINE_DRAFT_KEYS: (keyof LineDraft)[] = ['workedDays', 'vacationDays', 'overtime', 'bonus', 'otherAdditions', 'advance', 'otherDeductions'];
+
+const safeDec = (v: string): Decimal => (/^\d+(\.\d+)?$/.test(v.trim()) ? new Decimal(v.trim()) : new Decimal(0));
 
 const zeroBlank = (v: string): string => (new Decimal(v || 0).isZero() ? '' : v);
 
 export const lineToDraft = (l: PayrollLine): LineDraft => ({
   workedDays: l.workedDays,
+  vacationDays: zeroBlank(l.vacationDays),
   overtime: zeroBlank(l.overtime),
   bonus: zeroBlank(l.bonus),
   otherAdditions: zeroBlank(l.otherAdditions),
@@ -143,6 +147,7 @@ export const lineToDraft = (l: PayrollLine): LineDraft => ({
 export function toLineInput(d: LineDraft, note: string | null): PayrollLineInput {
   return {
     workedDays: d.workedDays.trim(),
+    vacationDays: d.vacationDays.trim() || '0',
     overtime: parseMoneyInput(d.overtime).toFixed(2),
     bonus: parseMoneyInput(d.bonus).toFixed(2),
     otherAdditions: parseMoneyInput(d.otherAdditions).toFixed(2),
@@ -152,7 +157,30 @@ export function toLineInput(d: LineDraft, note: string | null): PayrollLineInput
   };
 }
 
-export function parseLineDraft(d: LineDraft, note: string | null): { ok: true; data: PayrollLineInput } | { ok: false; message: string } {
+/** Ажилласан + амралтын өдөр <= сарын ажлын өдөр; зөрчилтэй бол Монгол алдааны мессеж, үгүй бол null */
+export function validateLineDays(workedDays: string, vacationDays: string, scheduledDays: number): string | null {
+  const w = safeDec(workedDays);
+  const v = safeDec(vacationDays);
+  if (w.plus(v).gt(scheduledDays)) return `Ажилласан (${w}) + амралтын (${v}) өдөр ажлын өдрөөс (${scheduledDays}) хэтэрч болохгүй`;
+  return null;
+}
+
+export const hasVacation = (vacationDays: string): boolean => {
+  return safeDec(vacationDays).gt(0);
+};
+
+/** Дундаж цалингийн мөрийн тайлбар: "дундаж: 52,000.00₮/өдөр" */
+export const averageHint = (dailyAverage: string): string => `дундаж: ${new Decimal(dailyAverage).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',')}₮/өдөр`;
+
+/** Урьдчилсан олговор = round2(дундаж × амралтын өдөр), ROUND_HALF_UP */
+export const previewVacationPay = (dailyAverage: string, vacationDays: string): string =>
+  new Decimal(dailyAverage).times(safeDec(vacationDays)).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
+
+export function parseLineDraft(d: LineDraft, note: string | null, scheduledDays?: number): { ok: true; data: PayrollLineInput } | { ok: false; message: string } {
+  if (scheduledDays !== undefined) {
+    const m = validateLineDays(d.workedDays, d.vacationDays, scheduledDays);
+    if (m) return { ok: false, message: m };
+  }
   const r = PayrollLineInput.safeParse(toLineInput(d, note));
   return r.success ? { ok: true, data: r.data } : { ok: false, message: r.error.issues[0]?.message ?? 'Буруу утга' };
 }
@@ -160,7 +188,7 @@ export function parseLineDraft(d: LineDraft, note: string | null): { ok: true; d
 /** Серверээс ирсэн мөртэй харьцуулж өөрчлөгдсөн эсэх */
 export function isLineDirty(d: LineDraft, l: PayrollLine): boolean {
   const base = lineToDraft(l);
-  return LINE_DRAFT_KEYS.some((k) => (k === 'workedDays' ? d[k].trim() !== base[k] : !parseMoneyInput(d[k]).eq(parseMoneyInput(base[k]))));
+  return LINE_DRAFT_KEYS.some((k) => (k === 'workedDays' ? d[k].trim() !== base[k] : k === 'vacationDays' ? !safeDec(d[k]).eq(safeDec(base[k])) : !parseMoneyInput(d[k]).eq(parseMoneyInput(base[k]))));
 }
 
 export const payrollPeriodLabel = (year: number, month: number): string => `${year}-${String(month).padStart(2, '0')}`;

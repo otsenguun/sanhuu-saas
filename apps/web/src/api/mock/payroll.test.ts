@@ -1,3 +1,4 @@
+import Decimal from 'decimal.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createMockApi } from './mock-api';
 import { DEMO_USER } from './seed';
@@ -44,12 +45,12 @@ describe('mock payroll API', () => {
 
     const line = run.lines.find((l) => l.baseSalary === '1200000.00')!;
     expect(line.gross).toBe('1200000.00');
-    const edited = await api.updatePayrollLine(run.id, line.id, { workedDays: '21', overtime: '0.00', bonus: '300000.00', otherAdditions: '0.00', advance: '100000.00', otherDeductions: '0.00', note: null });
+    const edited = await api.updatePayrollLine(run.id, line.id, { workedDays: '21', vacationDays: '0', overtime: '0.00', bonus: '300000.00', otherAdditions: '0.00', advance: '100000.00', otherDeductions: '0.00', note: null });
     const l2 = edited.lines.find((l) => l.id === line.id)!;
     expect(l2.gross).toBe('1500000.00');
     expect(l2.employeeNdsh).toBe('172500.00');
     expect(l2.net).toBe(new Decimalish(l2).net);
-    await expectApiError(api.updatePayrollLine(run.id, line.id, { workedDays: '21', overtime: '0.00', bonus: '0.00', otherAdditions: '0.00', advance: '99999999.00', otherDeductions: '0.00', note: null }), 400);
+    await expectApiError(api.updatePayrollLine(run.id, line.id, { workedDays: '21', vacationDays: '0', overtime: '0.00', bonus: '0.00', otherAdditions: '0.00', advance: '99999999.00', otherDeductions: '0.00', note: null }), 400);
 
     const posted = await api.postPayrollRun(run.id);
     expect(posted.status).toBe('posted');
@@ -61,7 +62,7 @@ describe('mock payroll API', () => {
     expect(dr).toBeCloseTo(cr, 2);
     expect(dr).toBeCloseTo(Number(posted.totals.gross) + Number(posted.totals.employerNdsh), 2);
 
-    await expectApiError(api.updatePayrollLine(run.id, line.id, { workedDays: '21', overtime: '0.00', bonus: '0.00', otherAdditions: '0.00', advance: '0.00', otherDeductions: '0.00', note: null }), 409);
+    await expectApiError(api.updatePayrollLine(run.id, line.id, { workedDays: '21', vacationDays: '0', overtime: '0.00', bonus: '0.00', otherAdditions: '0.00', advance: '0.00', otherDeductions: '0.00', note: null }), 409);
     await expectApiError(api.deletePayrollRun(run.id), 409);
     await expectApiError(api.postPayrollRun(run.id), 409);
 
@@ -94,6 +95,38 @@ describe('mock payroll API', () => {
     expect(l.employerNdsh).toBe('156000.00');
     await api.deletePayrollRun(run.id);
     await expectApiError(api.getPayrollRun(run.id), 404);
+  });
+  it('vacation pay: fallback average, posted history average, limit check', async () => {
+    const dec = (v: Decimal.Value) => new Decimal(v).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
+    const input = (workedDays: string, vacationDays: string) => ({ workedDays, vacationDays, overtime: '0.00', bonus: '0.00', otherAdditions: '0.00', advance: '0.00', otherDeductions: '0.00', note: null });
+    const run = await api.createPayrollRun({ year: 2026, month: 11 });
+    const line = run.lines.find((l) => l.baseSalary === '1200000.00')!;
+    const emp = line.employeeId;
+
+    const fb = await api.getAverageWage(emp, 2026, 9);
+    expect(fb.isFallback).toBe(true);
+    expect(fb.months).toHaveLength(0);
+    expect(fb.dailyAverage).toBe(dec(new Decimal(1200000).div(22)));
+
+    const hist = await api.getAverageWage(emp, 2026, 11);
+    expect(hist.isFallback).toBe(false);
+    expect(hist.months).toHaveLength(1);
+    expect(hist.months[0]).toMatchObject({ year: 2026, month: 10, wage: '1200000.00' });
+    expect(hist.dailyAverage).toBe(dec(new Decimal(1200000).div(hist.totalDays)));
+
+    await expectApiError(api.updatePayrollLine(run.id, line.id, input(String(run.scheduledDays), '1')), 400);
+    const wd = run.scheduledDays - 3;
+    const edited = await api.updatePayrollLine(run.id, line.id, input(String(wd), '3'));
+    const l = edited.lines.find((x) => x.id === line.id)!;
+    expect(l.averageDailyWage).toBe(hist.dailyAverage);
+    expect(l.vacationPay).toBe(dec(new Decimal(hist.dailyAverage).times(3)));
+    expect(new Decimal(l.gross).minus(l.earned).toFixed(2)).toBe(l.vacationPay);
+    await api.postPayrollRun(run.id);
+
+    const next = await api.getAverageWage(emp, 2026, 12);
+    expect(next.months.map((m) => m.month)).toEqual([11, 10]);
+    expect(next.months[0]).toMatchObject({ wage: l.earned, workedDays: String(wd) });
+    expect(next.totalWage).toBe(new Decimal(l.earned).plus('1200000.00').toFixed(2));
   });
 });
 

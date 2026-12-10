@@ -191,6 +191,7 @@ import type {
   FixedAssetSettings,
   FixedAssetSettingsInput,
   AnnualPayrollReport,
+  AverageWage,
   CreatePayrollRunInput,
   Employee,
   EmployeeInput,
@@ -536,6 +537,7 @@ export interface ApiClient {
   postPayrollRun(id: string): Promise<PayrollRun>;
   cancelPayrollRun(id: string): Promise<PayrollRun>;
   getPayslip(runId: string, employeeId: string): Promise<Payslip>;
+  getAverageWage(employeeId: string, year: number, month: number): Promise<AverageWage>;
   getAnnualPayrollReport(year: number): Promise<AnnualPayrollReport>;
   listInsuredTypes(date?: string): Promise<InsuredType[]>;
   listOrgUnits(query?: { kind?: OrgUnitKind; includeInactive?: boolean }): Promise<OrgUnit[]>;

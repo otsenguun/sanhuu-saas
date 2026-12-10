@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyEmployeeDraft, employeeToDraft, isLineDirty, lineToDraft, parseEmployeeDraft, parseLineDraft, toEmployeeInput, toLineInput } from './payroll';
+import { emptyEmployeeDraft, employeeToDraft, isLineDirty, lineToDraft, parseEmployeeDraft, parseLineDraft, toEmployeeInput, toLineInput, validateLineDays, hasVacation, averageHint, previewVacationPay } from './payroll';
 
 const valid = () => ({ ...emptyEmployeeDraft('2026-12-01'), code: 'А-9', lastName: 'Бат', firstName: 'Болд', registrationNumber: 'уй85010112', baseSalary: '1,200,000.5' });
 
@@ -34,7 +34,7 @@ describe('employee form mapping', () => {
 });
 
 describe('line draft mapping', () => {
-  const line = { workedDays: '22', overtime: '0.00', bonus: '50000.00', otherAdditions: '0.00', advance: '100000.00', otherDeductions: '0.00' } as Parameters<typeof lineToDraft>[0];
+  const line = { workedDays: '22', vacationDays: '0.00', overtime: '0.00', bonus: '50000.00', otherAdditions: '0.00', advance: '100000.00', otherDeductions: '0.00' } as Parameters<typeof lineToDraft>[0];
 
   it('blanks zeros and maps back to contract input', () => {
     const d = lineToDraft(line);
@@ -49,5 +49,37 @@ describe('line draft mapping', () => {
     expect(isLineDirty({ ...d, advance: '1' }, line)).toBe(true);
     expect(parseLineDraft({ ...d, workedDays: 'abc' }, null).ok).toBe(false);
     expect(parseLineDraft({ ...d, workedDays: '21.5' }, null).ok).toBe(true);
+  });
+});
+
+describe('vacation helpers', () => {
+  it('validates worked + vacation <= scheduled', () => {
+    expect(validateLineDays('15', '6', 21)).toBeNull();
+    expect(validateLineDays('16', '6', 21)).toMatch(/хэтэрч болохгүй/);
+    expect(validateLineDays('21', '', 21)).toBeNull();
+    expect(validateLineDays('20.5', '0.75', 21)).not.toBeNull();
+  });
+  it('parseLineDraft enforces the day limit and sends vacationDays', () => {
+    const d = { workedDays: '18', vacationDays: '4', overtime: '', bonus: '', otherAdditions: '', advance: '', otherDeductions: '' };
+    expect(parseLineDraft(d, null, 21).ok).toBe(false);
+    const ok = parseLineDraft({ ...d, vacationDays: '3' }, null, 21);
+    expect(ok.ok && ok.data.vacationDays).toBe('3');
+    expect(toLineInput({ ...d, vacationDays: '' }, null).vacationDays).toBe('0');
+  });
+  it('display helpers', () => {
+    expect(hasVacation('')).toBe(false);
+    expect(hasVacation('.')).toBe(false);
+    expect(hasVacation('0.00')).toBe(false);
+    expect(hasVacation('2')).toBe(true);
+    expect(averageHint('52380.95')).toBe('дундаж: 52,380.95₮/өдөр');
+    expect(previewVacationPay('52380.95', '3')).toBe('157142.85');
+    expect(previewVacationPay('0.125', '1')).toBe('0.13');
+  });
+  it('vacationDays edit marks the line dirty', () => {
+    const line = { workedDays: '22', vacationDays: '0.00', overtime: '0.00', bonus: '0.00', otherAdditions: '0.00', advance: '0.00', otherDeductions: '0.00' } as Parameters<typeof lineToDraft>[0];
+    const d = lineToDraft(line);
+    expect(d.vacationDays).toBe('');
+    expect(isLineDirty({ ...d, vacationDays: '2' }, line)).toBe(true);
+    expect(isLineDirty({ ...d, vacationDays: '0' }, line)).toBe(false);
   });
 });

@@ -42,6 +42,21 @@ import { SettingsAccount } from './invoicing';
  * Тайлан
  *   GET /api/payroll/reports/annual?year -> AnnualPayrollReport (ажилтан бүрийн жилийн нийлбэр — ХХОАТ-ын жилийн тайланд)
  *
+ * Ээлжийн амралтын олговор (Iteration 18; ДҮРЭМ ТААМАГЛАЛ — Хөдөлмөрийн тухай хууль / дундаж цалин тооцох журмаар
+ *   нягтлан баталгаажуулна)
+ *   GET /api/payroll/employees/:id/average-wage?year&month -> AverageWage
+ *       Тухайн сарын ӨМНӨХ хамгийн сүүлийн VACATION_AVERAGE_MONTHS (12) БАТЛАГДСАН (posted) run дахь тухайн ажилтны мөрүүд:
+ *       totalWage = Σ (gross − vacationPay), totalDays = Σ workedDays (амралтын өдөр ажилласан өдөрт орохгүй тул
+ *       амралтын мөнгийг дунджид оруулахгүй). dailyAverage = round2(totalWage / totalDays).
+ *       Түүхгүй (totalDays = 0) бол fallback: dailyAverage = round2(baseSalary / тухайн сарын scheduledDays) — тухайн
+ *       сарын run байвал түүний scheduledDays, үгүй бол Да-Ба өдрийн тоо; isFallback=true.
+ *   Цалингийн мөрөнд vacationDays (ажлын өдөр) оруулахад серверт:
+ *       averageDailyWage = (дээрх дүрмээр, run-ийн сараар) ; vacationPay = round2(averageDailyWage × vacationDays)
+ *       vacationDays = 0 бол averageDailyWage = '0.00', vacationPay = '0.00'.
+ *       workedDays + vacationDays <= scheduledDays байх (үгүй бол 400).
+ *   refresh: vacationDays-ийг хадгалж averageDailyWage/vacationPay-г дахин тооцно. Батлагдсан run-д snapshot хэвээр.
+ *   Журнал: vacationPay нь gross-д орох тул Дт 7301-д багтана (тусдаа данс/нөөц байхгүй).
+ *
  * Даатгуулагчийн төрөл (глобал, огноотой; эх сурвалж: НДЕГ «Ажил олгогчийн НДШ төлөлтийн тайланд бүртгэх
  *   даатгуулагчийн төрлийн код», 2025-10-13 баримт). Одоогоор цалин хөлс (ЦХТАО)-өөс тооцдог кодууд seed-лэгдэнэ.
  *   GET /api/payroll/insured-types?date -> InsuredType[] (тухайн огноонд хүчинтэй, код бүрт сүүлийн мөр)
@@ -53,7 +68,7 @@ import { SettingsAccount } from './invoicing';
  *
  * Тооцоо (мөр бүрт; бүх дүн round2 ROUND_HALF_UP):
  *   earned  = round2(baseSalary × workedDays / scheduledDays)
- *   gross   = earned + overtime + bonus + otherAdditions
+ *   gross   = earned + overtime + bonus + otherAdditions + vacationPay
  *   ndshBase = ndshInsured ? min(gross, minimumWage × ndshCeilingMultiplier) : 0
  *   НДШ-ийг ажилтны ДААТГУУЛАГЧИЙН ТӨРЛИЙН КОДООР (InsuredType, сарын эцэст хүчинтэй) бүрэлдэхүүн тус бүрт:
  *     component ∈ {pension, benefit, unemployment, health}: employer_c = round2(ndshBase × rate.employer / 100),
@@ -276,6 +291,8 @@ const nonNeg = moneyString.refine((v) => Number(v) >= 0, 'Дүн сөрөг ба
 
 export const PayrollLineInput = z.object({
   workedDays: z.string().regex(/^\d{1,2}(\.\d{1,2})?$/, 'Ажилласан өдөр буруу'),
+  /** Энэ сард олгох ээлжийн амралтын ажлын өдөр (0 = амралтгүй) */
+  vacationDays: z.string().regex(/^\d{1,2}(\.\d{1,2})?$/, 'Амралтын өдөр буруу').default('0'),
   overtime: nonNeg.default('0.00'),
   bonus: nonNeg.default('0.00'),
   otherAdditions: nonNeg.default('0.00'),
@@ -298,6 +315,10 @@ export const PayrollLine = z.object({
   overtime: moneyString,
   bonus: moneyString,
   otherAdditions: moneyString,
+  /** Ээлжийн амралт: өдөр, хэрэглэсэн өдрийн дундаж цалин (snapshot), олговор */
+  vacationDays: z.string(),
+  averageDailyWage: moneyString,
+  vacationPay: moneyString,
   gross: moneyString,
   ndshBase: moneyString,
   /** Тооцоонд хэрэглэсэн даатгуулагчийн төрлийн код ба ҮОМШӨ-ийн хувь (snapshot) */
@@ -385,3 +406,37 @@ export const AnnualPayrollReport = z.object({
   }),
 });
 export type AnnualPayrollReport = z.infer<typeof AnnualPayrollReport>;
+
+// ───────────── Ээлжийн амралт (Iteration 18) ─────────────
+
+/** Дундаж цалинд хэрэглэх өмнөх батлагдсан сарын тоо (ТААМАГЛАЛ — журмаар баталгаажуулна) */
+export const VACATION_AVERAGE_MONTHS = 12;
+
+export const AverageWageQuery = z.object({
+  year: z.coerce.number().int().min(2000).max(2100),
+  month: z.coerce.number().int().min(1).max(12),
+});
+export type AverageWageQuery = z.infer<typeof AverageWageQuery>;
+
+export const AverageWageMonth = z.object({
+  year: z.number().int(),
+  month: z.number().int(),
+  /** gross − vacationPay */
+  wage: moneyString,
+  workedDays: z.string(),
+});
+export type AverageWageMonth = z.infer<typeof AverageWageMonth>;
+
+export const AverageWage = z.object({
+  employeeId: uuid,
+  year: z.number().int(),
+  month: z.number().int(),
+  /** Хэрэглэсэн сарууд (шинэ нь эхэндээ, хамгийн ихдээ VACATION_AVERAGE_MONTHS) */
+  months: z.array(AverageWageMonth),
+  totalWage: moneyString,
+  totalDays: z.string(),
+  dailyAverage: moneyString,
+  /** Түүхгүй тул үндсэн цалин / ажлын өдрөөр тооцсон */
+  isFallback: z.boolean(),
+});
+export type AverageWage = z.infer<typeof AverageWage>;

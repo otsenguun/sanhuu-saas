@@ -101,6 +101,8 @@ export type LineCalcInput = {
   overtime: Decimal.Value;
   bonus: Decimal.Value;
   otherAdditions: Decimal.Value;
+  /** Ээлжийн амралтын олговор (gross-д орно) */
+  vacationPay?: Decimal.Value;
   advance: Decimal.Value;
   otherDeductions: Decimal.Value;
   ndshInsured: boolean;
@@ -150,7 +152,7 @@ const COMPONENTS: NdshComponent[] = ['pension', 'benefit', 'unemployment', 'heal
 /** net сөрөг байж болно — дуудагч (400) шалгана. accidentRate = ажилтны override ?? компанийн анхдагч (дуудагч шийднэ) */
 export function calcLine(params: PayrollParameters, type: InsuredType, accidentRate: string, i: LineCalcInput): LineCalc {
   const earned = round2(D(i.baseSalary).times(i.workedDays).div(i.scheduledDays));
-  const gross = earned.plus(i.overtime).plus(i.bonus).plus(i.otherAdditions);
+  const gross = earned.plus(i.overtime).plus(i.bonus).plus(i.otherAdditions).plus(i.vacationPay ?? 0);
   const ceiling = D(params.minimumWage).times(params.ndshCeilingMultiplier);
   const ndshBase = i.ndshInsured ? Decimal.min(gross, ceiling) : D(0);
   const f = (d: Decimal): string => d.toFixed(2);

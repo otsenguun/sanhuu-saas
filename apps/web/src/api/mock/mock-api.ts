@@ -198,12 +198,14 @@ import {
   CreatePayrollRunInput,
   EmployeeInput,
   PayrollLineInput,
+  VACATION_AVERAGE_MONTHS,
   PayrollSettingsInput,
   OrgUnitInput,
   type InsuredType,
   type OrgUnit,
   type OrgUnitKind,
   type AnnualPayrollReport,
+  type AverageWage,
   type AnnualPayrollRow,
   type Employee,
   type Payslip,
@@ -3461,14 +3463,41 @@ const prSummary = (r: PrRun): PayrollRunSummary => ({
 
 const prFull = (r: PrRun): PayrollRun => ({ ...prSummary(r), parameters: r.parameters, insuredTypes: r.insuredTypes, lines: r.lines });
 
-type PrInputs = Pick<PayrollLine, 'overtime' | 'bonus' | 'otherAdditions' | 'advance' | 'otherDeductions' | 'note' | 'workedDays'>;
+type PrInputs = Pick<PayrollLine, 'overtime' | 'bonus' | 'otherAdditions' | 'advance' | 'otherDeductions' | 'note' | 'workedDays' | 'vacationDays'>;
 
-const PR_ZERO = { overtime: '0.00', bonus: '0.00', otherAdditions: '0.00', advance: '0.00', otherDeductions: '0.00', note: null };
+const PR_ZERO = { vacationDays: '0', overtime: '0.00', bonus: '0.00', otherAdditions: '0.00', advance: '0.00', otherDeductions: '0.00', note: null };
 
-function prBuildLine(run: PrRun, e: PrEmp, inp: PrInputs, id: string): PayrollLine {
+/** Ажилтны ээлжийн амралтын дундаж өдрийн цалин: өмнөх батлагдсан ≤12 сарын Σ(gross − vacationPay) / Σ workedDays */
+function prAverageWageIn(c: MockCompany, employeeId: string, year: number, month: number): AverageWage {
+  const e = findPrEmp(c, employeeId);
+  const key = year * 12 + month;
+  const months = prState(c)
+    .runs.filter((r) => r.status === 'posted' && r.year * 12 + r.month < key)
+    .sort((a, b) => b.year * 12 + b.month - (a.year * 12 + a.month))
+    .flatMap((r) => {
+      const l = r.lines.find((x) => x.employeeId === employeeId);
+      return l ? [{ year: r.year, month: r.month, wage: new Decimal(l.gross).minus(l.vacationPay).toFixed(2), workedDays: l.workedDays }] : [];
+    })
+    .slice(0, VACATION_AVERAGE_MONTHS);
+  const totalWage = months.reduce((s, m) => s.plus(m.wage), new Decimal(0));
+  const totalDays = months.reduce((s, m) => s.plus(m.workedDays), new Decimal(0));
+  const base = { employeeId, year, month, months, totalWage: totalWage.toFixed(2), totalDays: totalDays.toString() };
+  if (totalDays.gt(0)) return { ...base, dailyAverage: totalWage.div(totalDays).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2), isFallback: false };
+  const run = prState(c).runs.find((r) => r.year === year && r.month === month && r.status !== 'cancelled');
+  const scheduled = run?.scheduledDays ?? weekdaysInMonth(year, month);
+  return { ...base, dailyAverage: new Decimal(e.baseSalary).div(scheduled).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2), isFallback: true };
+}
+
+function prBuildLine(c: MockCompany, run: PrRun, e: PrEmp, inp: PrInputs, id: string): PayrollLine {
   const type = run.insuredTypes.find((t) => t.code === e.insuredTypeCode);
   if (!type) fail(400, `${prNameOf(e)}: "${e.insuredTypeCode}" даатгуулагчийн төрлийн код олдсонгүй`);
+  const vacationDays = new Decimal(inp.vacationDays);
+  const daysSum = new Decimal(inp.workedDays).plus(vacationDays);
+  if (daysSum.gt(run.scheduledDays)) fail(400, `${prNameOf(e)}: ажилласан + амралтын өдөр (${daysSum}) ажлын өдрөөс (${run.scheduledDays}) хэтэрсэн байна`);
+  const averageDailyWage = vacationDays.isZero() ? new Decimal(0) : new Decimal(prAverageWageIn(c, e.id, run.year, run.month).dailyAverage);
+  const vacationPay = averageDailyWage.times(vacationDays).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
   const calc = calcLine(run.parameters, type, e.accidentRate ?? run.defaultAccidentRate, {
+    vacationPay,
     baseSalary: e.baseSalary,
     workedDays: inp.workedDays,
     scheduledDays: run.scheduledDays,
@@ -3490,6 +3519,9 @@ function prBuildLine(run: PrRun, e: PrEmp, inp: PrInputs, id: string): PayrollLi
     position: e.position,
     baseSalary: e.baseSalary,
     workedDays: inp.workedDays,
+    vacationDays: vacationDays.toString(),
+    averageDailyWage: averageDailyWage.toFixed(2),
+    vacationPay: vacationPay.toFixed(2),
     overtime: inp.overtime,
     bonus: inp.bonus,
     otherAdditions: inp.otherAdditions,
@@ -3531,7 +3563,7 @@ function createPrRunIn(c: MockCompany, input: CreatePayrollRunInput): PrRun {
   run.lines = st.employees
     .filter((e) => prEligible(e, d.year, d.month))
     .sort((a, b) => a.code.localeCompare(b.code))
-    .map((e) => prBuildLine(run, e, prDefaultInputs(run, e), uid()));
+    .map((e) => prBuildLine(c, run, e, prDefaultInputs(run, e), uid()));
   st.runs.push(run);
   return run;
 }
@@ -3554,7 +3586,7 @@ function updatePrLineIn(c: MockCompany, runId: string, lineId: string, input: Pa
   const idx = run.lines.findIndex((l) => l.id === lineId);
   if (idx < 0) fail(404, 'Мөр олдсонгүй');
   const old = run.lines[idx];
-  run.lines[idx] = prBuildLine(run, findPrEmp(c, old.employeeId), d, old.id);
+  run.lines[idx] = prBuildLine(c, run, findPrEmp(c, old.employeeId), d, old.id);
   return run;
 }
 
@@ -3569,7 +3601,7 @@ function refreshPrRunIn(c: MockCompany, runId: string): PrRun {
     .sort((a, b) => a.code.localeCompare(b.code))
     .map((e) => {
       const o = old.get(e.id);
-      return prBuildLine(run, e, o ?? prDefaultInputs(run, e), o?.id ?? uid());
+      return prBuildLine(c, run, e, o ?? prDefaultInputs(run, e), o?.id ?? uid());
     });
   return run;
 }
@@ -5565,6 +5597,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     postPayrollRun: (id) => run(() => prFull(postPrRunIn(writer(WRITERS), id)), true),
     cancelPayrollRun: (id) => run(() => prFull(cancelPrRunIn(writer(WRITERS), id)), true),
     getPayslip: (id, employeeId) => run(() => prPayslipIn(tenant().company, id, employeeId), true),
+    getAverageWage: (employeeId, year, month) => run(() => prAverageWageIn(tenant().company, employeeId, year, month), true),
     getAnnualPayrollReport: (year) => run(() => prAnnualIn(tenant().company, year), true),
 
     /* Inventory (Бараа материал) */

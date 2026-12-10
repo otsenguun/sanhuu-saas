@@ -2,7 +2,9 @@ import type { InsuredType } from '@sanhuu/shared';
 import { INSURED_TYPE_SEEDS, INSURED_TYPES_EFFECTIVE_FROM } from '../parameters/insured-types.seed';
 import { STATUTORY_PARAMETER_SEEDS } from '../parameters/parameters.seed';
 import {
+  calcAverageWage,
   calcLine,
+  daysWithinSchedule,
   calcNdsh,
   creditForGross,
   defaultWorkedDays,
@@ -34,6 +36,8 @@ const base = {
   overtime: '0.00',
   bonus: '0.00',
   otherAdditions: '0.00',
+  vacationDays: '0',
+  averageDailyWage: '0.00',
   advance: '0.00',
   otherDeductions: '0.00',
   ndshInsured: true,
@@ -86,6 +90,8 @@ describe('payroll-calc', () => {
   it('full line, standard', () => {
     expect(calcLine(base, P, T01001, '0.5')).toEqual({
       earned: '1000000.00',
+      averageDailyWage: '0.00',
+      vacationPay: '0.00',
       gross: '1000000.00',
       ndshBase: '1000000.00',
       employeeNdsh: '115000.00',
@@ -208,6 +214,61 @@ describe('payroll-calc', () => {
       const l = calcLine({ ...base, baseSalary: '1500000.00' }, P, T('22011'), '0.5');
       expect(l.employeeNdsh).toBe('12000.00');
       expect(l.employerNdsh).toBe('22500.00');
+    });
+  });
+  describe('vacation pay', () => {
+    const h = (year: number, month: number, gross: string, vacationPay: string, workedDays: string) => ({ year, month, gross, vacationPay, workedDays });
+
+    it('fallback: no history -> baseSalary / scheduledDays', () => {
+      const r = calcAverageWage([], '1000000.00', 22, 12);
+      expect(r).toMatchObject({ isFallback: true, dailyAverage: '45454.55', totalWage: '0.00', totalDays: '0', months: [] });
+    });
+
+    it('fallback when history has zero worked days', () => {
+      const r = calcAverageWage([h(2026, 1, '0.00', '0.00', '0')], '1000000.00', 20, 12);
+      expect(r.isFallback).toBe(true);
+      expect(r.dailyAverage).toBe('50000.00');
+    });
+
+    it('history average excludes earlier vacationPay from wage', () => {
+      const r = calcAverageWage([h(2026, 1, '1000000.00', '0.00', '22'), h(2026, 2, '1300000.00', '300000.00', '17')], '9999999.00', 22, 12);
+      expect(r.isFallback).toBe(false);
+      expect(r.totalWage).toBe('2000000.00');
+      expect(r.totalDays).toBe('39');
+      expect(r.dailyAverage).toBe('51282.05');
+      expect(r.months.map((m) => m.month)).toEqual([2, 1]);
+      expect(r.months[0].wage).toBe('1000000.00');
+    });
+
+    it('uses only the latest 12 months', () => {
+      const rows = Array.from({ length: 14 }, (_, i) => h(2025 + Math.floor(i / 12), (i % 12) + 1, i < 2 ? '9000000.00' : '1000000.00', '0.00', '20'));
+      const r = calcAverageWage(rows, '1.00', 20, 12);
+      expect(r.months).toHaveLength(12);
+      expect(r.totalWage).toBe('12000000.00');
+      expect(r.dailyAverage).toBe('50000.00');
+    });
+
+    it('days check: worked + vacation <= scheduled', () => {
+      expect(daysWithinSchedule('17', '5', 22)).toBe(true);
+      expect(daysWithinSchedule('17.5', '5', 22)).toBe(false);
+      expect(daysWithinSchedule('0', '23', 22)).toBe(false);
+    });
+
+    it('vacationPay = round2(avg x days) HALF_UP, included in gross and NDSh/PIT base', () => {
+      const l = calcLine({ ...base, workedDays: '17', vacationDays: '5', averageDailyWage: '45454.55' }, P, T01001, '0.5');
+      expect(l.earned).toBe('772727.27');
+      expect(l.vacationPay).toBe('227272.75');
+      expect(l.gross).toBe('1000000.02');
+      expect(l.ndshBase).toBe('1000000.02');
+      const r = calcLine({ ...base, workedDays: '22', vacationDays: '0.5', averageDailyWage: '0.05' }, P, T01001, '0.5');
+      expect(r.vacationPay).toBe('0.03');
+    });
+
+    it('vacationDays = 0 ignores averageDailyWage', () => {
+      const l = calcLine({ ...base, averageDailyWage: '50000.00' }, P, T01001, '0.5');
+      expect(l.vacationPay).toBe('0.00');
+      expect(l.averageDailyWage).toBe('0.00');
+      expect(l.gross).toBe('1000000.00');
     });
   });
 });

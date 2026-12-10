@@ -248,4 +248,96 @@ describe('Payroll runs', () => {
     await B.del(`/payroll/runs/${r.id}`).expect(204);
     await B.post('/payroll/runs', { year: 2026, month: 2 }).expect(400);
   });
+  it('vacation pay: average over 2 posted months, gross/NDSh/PIT, journal balance, endpoint, 400 on excess days', async () => {
+    const cid = await createCompany(ctx, { startYear: 2026, fiscalYearStartMonth: 1, name: 'Амралт ХХК' });
+    const V = client(ctx, cid);
+    const empId = randomUUID();
+    await ctx.db.withTenant(cid, (tx) =>
+      tx.execute(
+        sql`insert into payroll.employees (id, company_id, code, last_name, first_name, registration_number, hire_date, base_salary)
+            values (${empId}, ${cid}, 'V1', 'Овог', 'Амралт', 'ВВ00000001', '2020-01-01', '1000000.00')`,
+      ),
+    );
+    const avgUrl = (m: number) => `/payroll/employees/${empId}/average-wage?year=2026&month=${m}`;
+
+    // no history -> fallback baseSalary / scheduledDays (Jan 2026 = 22 weekdays; Feb = 20)
+    const fb = (await V.get(avgUrl(1)).expect(200)).body;
+    expect(fb).toMatchObject({ employeeId: empId, year: 2026, month: 1, months: [], totalWage: '0.00', totalDays: '0', dailyAverage: '45454.55', isFallback: true });
+    expect((await V.get(avgUrl(2)).expect(200)).body.dailyAverage).toBe('50000.00');
+    await client(ctx, cid, 'viewer').get(avgUrl(1)).expect(200);
+    await V.get(`/payroll/employees/${randomUUID()}/average-wage?year=2026&month=1`).expect(404);
+    await V.get(`/payroll/employees/${empId}/average-wage?year=2026&month=13`).expect(400);
+
+    // draft runs are not history
+    const jan = (await V.post('/payroll/runs', { year: 2026, month: 1 }).expect(201)).body;
+    expect((await V.get(avgUrl(2)).expect(200)).body.isFallback).toBe(true);
+    await V.post(`/payroll/runs/${jan.id}/post`).expect(200);
+    const feb = (await V.post('/payroll/runs', { year: 2026, month: 2 }).expect(201)).body;
+    expect(feb.scheduledDays).toBe(20);
+    await V.post(`/payroll/runs/${feb.id}/post`).expect(200);
+
+    const mar = (await V.post('/payroll/runs', { year: 2026, month: 3 }).expect(201)).body;
+    expect(mar.scheduledDays).toBe(22);
+    const l0 = mar.lines[0];
+    expect([l0.vacationDays, l0.averageDailyWage, l0.vacationPay, l0.gross]).toEqual(['0', '0.00', '0.00', '1000000.00']);
+
+    // days check: 18 + 5 > 22
+    const over = await V.put(`/payroll/runs/${mar.id}/lines/${l0.id}`, lineBody({ workedDays: '18', vacationDays: '5' })).expect(400);
+    expect(JSON.stringify(over.body)).toContain('амралтын өдөр');
+    await V.put(`/payroll/runs/${mar.id}/lines/${l0.id}`, lineBody({ workedDays: '17', vacationDays: '23' })).expect(400);
+
+    const run = (await V.put(`/payroll/runs/${mar.id}/lines/${l0.id}`, lineBody({ workedDays: '17', vacationDays: '5' })).expect(200)).body;
+    const l = run.lines[0];
+    // avg = (1,000,000 + 1,000,000) / (22 + 20) = 47619.05 ; vacationPay = 47619.05 x 5 ; earned = 1M x 17/22
+    expect([l.vacationDays, l.averageDailyWage, l.vacationPay, l.earned, l.gross]).toEqual(['5', '47619.05', '238095.25', '772727.27', '1010822.52']);
+    expect([l.ndshBase, l.employeeNdsh, l.employerNdsh, l.pitBeforeCredit, l.pitCredit, l.pit, l.net]).toEqual([
+      '1010822.52', '116244.59', '126352.81', '89457.79', '16000.00', '73457.79', '821120.14',
+    ]);
+    expect(run.totals.gross).toBe('1010822.52');
+
+    // refresh keeps vacationDays and recomputes
+    const rf = (await V.post(`/payroll/runs/${mar.id}/refresh`).expect(200)).body;
+    expect([rf.lines[0].vacationDays, rf.lines[0].vacationPay, rf.lines[0].gross]).toEqual(['5', '238095.25', '1010822.52']);
+
+    // endpoint reuses the same averaging
+    const aw = (await V.get(avgUrl(3)).expect(200)).body;
+    expect(aw).toMatchObject({ totalWage: '2000000.00', totalDays: '42', dailyAverage: '47619.05', isFallback: false });
+    expect(aw.months).toEqual([
+      { year: 2026, month: 2, wage: '1000000.00', workedDays: '20.00' },
+      { year: 2026, month: 1, wage: '1000000.00', workedDays: '22.00' },
+    ]);
+
+    // post: vacationPay is inside Dr 7301; entry balances
+    const posted = (await V.post(`/payroll/runs/${mar.id}/post`).expect(200)).body;
+    const rows = (
+      await ctx.db.withTenant(cid, (tx) =>
+        tx.execute(
+          sql`select a.code, l.debit::text as debit, l.credit::text as credit from ledger.journal_lines l join ledger.accounts a on a.id = l.account_id where l.entry_id = ${posted.journalEntryId} order by a.code`,
+        ),
+      )
+    ).rows as { code: string; debit: string; credit: string }[];
+    expect(rows).toEqual([
+      { code: '3201', debit: '0.00', credit: '821120.14' },
+      { code: '3202', debit: '0.00', credit: '242597.40' },
+      { code: '3303', debit: '0.00', credit: '73457.79' },
+      { code: '7301', debit: '1010822.52', credit: '0.00' },
+      { code: '7302', debit: '126352.81', credit: '0.00' },
+    ]);
+    const dr = rows.reduce((a, r) => a + Math.round(Number(r.debit) * 100), 0);
+    const cr = rows.reduce((a, r) => a + Math.round(Number(r.credit) * 100), 0);
+    expect(dr).toBe(cr);
+
+    // payslip and annual report carry the vacation pay
+    const ps = (await V.get(`/payroll/runs/${mar.id}/payslips/${empId}`).expect(200)).body;
+    expect([ps.line.vacationDays, ps.line.averageDailyWage, ps.line.vacationPay]).toEqual(['5', '47619.05', '238095.25']);
+    const annual = (await V.get('/payroll/reports/annual?year=2026').expect(200)).body;
+    expect(annual.rows[0].gross).toBe('3010822.52');
+    expect(annual.totals.gross).toBe('3010822.52');
+
+    // April average excludes March vacationPay: wage Mar = 772727.27 over 17 days; cancelled Feb is ignored
+    await V.post(`/payroll/runs/${feb.id}/cancel`).expect(200);
+    const apr = (await V.get(avgUrl(4)).expect(200)).body;
+    expect(apr.months.map((m: { month: number }) => m.month)).toEqual([3, 1]);
+    expect(apr).toMatchObject({ totalWage: '1772727.27', totalDays: '39', dailyAverage: '45454.55', isFallback: false });
+  });
 });

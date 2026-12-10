@@ -1,28 +1,33 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import type {
-  CreatePayrollRunInput,
-  InsuredType,
-  NdshBreakdown,
-  PayrollLine,
-  PayrollLineInput,
-  PayrollParameters,
-  PayrollRun,
-  PayrollRunSummary,
-  Payslip,
+import {
+  type AverageWage,
+  type CreatePayrollRunInput,
+  type InsuredType,
+  type NdshBreakdown,
+  type PayrollLine,
+  type PayrollLineInput,
+  type PayrollParameters,
+  type PayrollRun,
+  type PayrollRunSummary,
+  type Payslip,
+  VACATION_AVERAGE_MONTHS,
 } from '@sanhuu/shared';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, lt, or, sql } from 'drizzle-orm';
 import { DbService, type Tx } from '../../../db/db.service';
 import { companies, employees, fiscalPeriods, payrollLines, payrollRuns } from '../../../db/schema';
 import { JournalService, type LedgerLineInput } from '../../ledger/journal/journal.service';
 import {
+  calcAverageWage,
   calcLine,
   d,
+  daysWithinSchedule,
   defaultWorkedDays,
   fmt,
   isEligibleInMonth,
   monthEnd,
   sumTotals,
   weekdaysInMonth,
+  type AverageWageCalc,
 } from '../domain/payroll-calc';
 import { InsuredTypesService } from '../parameters/insured-types.service';
 import { PayrollParametersService } from '../parameters/parameters.service';
@@ -54,6 +59,9 @@ const toLine = (l: LineRow): PayrollLine => ({
   overtime: l.overtime,
   bonus: l.bonus,
   otherAdditions: l.otherAdditions,
+  vacationDays: l.vacationDays,
+  averageDailyWage: l.averageDailyWage ?? '0.00',
+  vacationPay: l.vacationPay ?? '0.00',
   gross: l.gross,
   ndshBase: l.ndshBase,
   insuredTypeCode: l.insuredTypeCode,
@@ -190,9 +198,11 @@ export class PayrollRunsService {
           continue;
         }
         const accidentRate = this.accidentOf(e, ctx);
+        const vac = await this.vacationInputs(tx, run, e.id, empName(e), e.baseSalary, old.workedDays, old.vacationDays);
         const calc = this.compute(run, parameters, types.get(e.insuredTypeCode)!, accidentRate, {
           baseSalary: e.baseSalary,
           workedDays: old.workedDays,
+          ...vac,
           overtime: old.overtime,
           bonus: old.bonus,
           otherAdditions: old.otherAdditions,
@@ -233,11 +243,13 @@ export class PayrollRunsService {
       if (d(input.workedDays).gt(run.scheduledDays)) {
         throw new BadRequestException(`${line.employeeName}: ажилласан өдөр ${run.scheduledDays}-аас хэтэрч болохгүй`);
       }
+      const vac = await this.vacationInputs(tx, run, line.employeeId, line.employeeName, line.baseSalary, input.workedDays, input.vacationDays);
       const type = (run.insuredTypes as InsuredType[]).find((t) => t.code === line.insuredTypeCode);
       if (!type) throw new BadRequestException(`${line.employeeName}: даатгуулагчийн төрлийн код (${line.insuredTypeCode}) олдсонгүй — тооцоог шинэчилнэ үү`);
       const calc = this.compute(run, run.parameters as PayrollParameters, type, rateStr(line.accidentRate), {
         baseSalary: line.baseSalary,
         workedDays: input.workedDays,
+        ...vac,
         overtime: input.overtime,
         bonus: input.bonus,
         otherAdditions: input.otherAdditions,
@@ -251,6 +263,7 @@ export class PayrollRunsService {
         .update(payrollLines)
         .set({
           workedDays: input.workedDays,
+          vacationDays: input.vacationDays,
           overtime: input.overtime,
           bonus: input.bonus,
           otherAdditions: input.otherAdditions,
@@ -364,6 +377,75 @@ export class PayrollRunsService {
     return calcLine({ ...i, scheduledDays: run.scheduledDays }, p, type, accidentRate);
   }
 
+  /** workedDays + vacationDays шалгаж, vacationDays > 0 үед run-ийн сарын дундаж өдрийн цалинг гаргана */
+  private async vacationInputs(
+    tx: Tx,
+    run: RunRow,
+    employeeId: string,
+    name: string,
+    baseSalary: string,
+    workedDays: string,
+    vacationDays: string,
+  ): Promise<{ vacationDays: string; averageDailyWage: string }> {
+    if (!daysWithinSchedule(workedDays, vacationDays, run.scheduledDays)) {
+      throw new BadRequestException(`${name}: ажилласан өдөр + амралтын өдөр ${run.scheduledDays}-аас хэтэрч болохгүй`);
+    }
+    if (!d(vacationDays).gt(0)) return { vacationDays, averageDailyWage: '0.00' };
+    const avg = await this.averageFor(tx, run.companyId, employeeId, run.year, run.month, baseSalary, run.scheduledDays);
+    return { vacationDays, averageDailyWage: avg.dailyAverage };
+  }
+
+  /** Тухайн сарын ӨМНӨХ батлагдсан сүүлийн VACATION_AVERAGE_MONTHS run-ийн мөрөөс дундаж (cancelled/draft оруулахгүй) */
+  private async averageFor(
+    tx: Tx,
+    companyId: string,
+    employeeId: string,
+    year: number,
+    month: number,
+    baseSalary: string,
+    fallbackDays: number,
+  ): Promise<AverageWageCalc> {
+    const rows = await tx
+      .select({
+        year: payrollRuns.year,
+        month: payrollRuns.month,
+        gross: payrollLines.gross,
+        vacationPay: payrollLines.vacationPay,
+        workedDays: payrollLines.workedDays,
+      })
+      .from(payrollLines)
+      .innerJoin(payrollRuns, and(eq(payrollRuns.companyId, payrollLines.companyId), eq(payrollRuns.id, payrollLines.runId)))
+      .where(
+        and(
+          eq(payrollLines.companyId, companyId),
+          eq(payrollLines.employeeId, employeeId),
+          eq(payrollRuns.status, 'posted'),
+          or(lt(payrollRuns.year, year), and(eq(payrollRuns.year, year), lt(payrollRuns.month, month))),
+        ),
+      )
+      .orderBy(desc(payrollRuns.year), desc(payrollRuns.month))
+      .limit(VACATION_AVERAGE_MONTHS);
+    return calcAverageWage(
+      rows.map((r) => ({ ...r, vacationPay: r.vacationPay ?? '0' })),
+      baseSalary,
+      fallbackDays,
+      VACATION_AVERAGE_MONTHS,
+    );
+  }
+
+  async averageWage(companyId: string, employeeId: string, year: number, month: number): Promise<AverageWage> {
+    return this.dbs.withTenant(companyId, async (tx) => {
+      const [e] = await tx.select().from(employees).where(and(eq(employees.companyId, companyId), eq(employees.id, employeeId)));
+      if (!e) throw new NotFoundException('Ажилтан олдсонгүй');
+      const [run] = await tx
+        .select({ scheduledDays: payrollRuns.scheduledDays })
+        .from(payrollRuns)
+        .where(and(eq(payrollRuns.companyId, companyId), eq(payrollRuns.year, year), eq(payrollRuns.month, month), inArray(payrollRuns.status, ['draft', 'posted'])));
+      const avg = await this.averageFor(tx, companyId, employeeId, year, month, e.baseSalary, run?.scheduledDays ?? weekdaysInMonth(year, month));
+      return { employeeId, year, month, ...avg };
+    });
+  }
+
   private async assertPeriodOpen(tx: Tx, companyId: string, year: number, month: number): Promise<void> {
     const [fp] = await tx
       .select({ status: fiscalPeriods.status })
@@ -399,6 +481,8 @@ export class PayrollRunsService {
     const { net, ...calc } = this.compute(run, ctx.parameters, ctx.types.get(e.insuredTypeCode)!, accidentRate, {
       baseSalary: e.baseSalary,
       workedDays,
+      vacationDays: '0',
+      averageDailyWage: '0.00',
       overtime: '0.00',
       bonus: '0.00',
       otherAdditions: '0.00',

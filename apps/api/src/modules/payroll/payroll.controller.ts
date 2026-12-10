@@ -2,6 +2,8 @@ import { RequiresModule } from '../../common/requires-module';
 import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Query } from '@nestjs/common';
 import {
   type AnnualPayrollReport,
+  type AverageWage,
+  AverageWageQuery,
   type Employee,
   type InsuredType,
   type OrgUnit,
@@ -23,6 +25,7 @@ import { InsuredTypesService } from './parameters/insured-types.service';
 import { PayrollParametersService } from './parameters/parameters.service';
 import { PAYROLL_SETTINGS_ROLES, PAYROLL_WRITE_ROLES } from './payroll.constants';
 import { PayrollAnnualService } from './reports/annual.service';
+import { PayrollRunsService } from './runs/payroll-runs.service';
 import { PayrollSettingsService } from './settings/payroll-settings.service';
 
 const ParametersQuery = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Огноо буруу (YYYY-MM-DD)').optional() });
@@ -45,6 +48,7 @@ export class PayrollController {
     private readonly annual: PayrollAnnualService,
     private readonly insuredTypes: InsuredTypesService,
     private readonly orgUnits: OrgUnitsService,
+    private readonly runs: PayrollRunsService,
   ) {}
 
   @Get('parameters')
@@ -113,6 +117,16 @@ export class PayrollController {
   @TenantScoped()
   getEmployee(@CurrentCompany() c: CompanyContext, @Param('id', ParseUUIDPipe) id: string): Promise<Employee> {
     return this.employees.get(c.id, id);
+  }
+
+  @Get('employees/:id/average-wage')
+  @TenantScoped()
+  averageWage(
+    @CurrentCompany() c: CompanyContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query(new ZodPipe(AverageWageQuery)) q: AverageWageQuery,
+  ): Promise<AverageWage> {
+    return this.runs.averageWage(c.id, id, q.year, q.month);
   }
 
   @Put('employees/:id')

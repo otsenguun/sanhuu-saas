@@ -103,6 +103,9 @@ export interface CalcInput {
   overtime: string;
   bonus: string;
   otherAdditions: string;
+  /** Ээлжийн амралтын ажлын өдөр ба хэрэглэх дундаж өдрийн цалин (дуудагч averageWage-аас гаргана) */
+  vacationDays: string;
+  averageDailyWage: string;
   advance: string;
   otherDeductions: string;
   ndshInsured: boolean;
@@ -111,6 +114,8 @@ export interface CalcInput {
 
 export interface CalcResult {
   earned: string;
+  averageDailyWage: string;
+  vacationPay: string;
   gross: string;
   ndshBase: string;
   employeeNdsh: string;
@@ -146,7 +151,10 @@ export function calcNdsh(ndshBase: Decimal.Value, type: NdshType, accidentRate: 
 
 export function calcLine(i: CalcInput, p: CalcParams, type: NdshType, accidentRate: string): CalcResult {
   const earned = round2(d(i.baseSalary).mul(i.workedDays).div(i.scheduledDays));
-  const gross = round2(earned.plus(i.overtime).plus(i.bonus).plus(i.otherAdditions));
+  const vDays = d(i.vacationDays);
+  const averageDailyWage = vDays.gt(0) ? round2(i.averageDailyWage) : d(0);
+  const vacationPay = round2(averageDailyWage.mul(vDays));
+  const gross = round2(earned.plus(i.overtime).plus(i.bonus).plus(i.otherAdditions).plus(vacationPay));
   const ceiling = d(p.minimumWage).mul(p.ndshCeilingMultiplier);
   const ndshBase = i.ndshInsured ? Decimal.min(gross, ceiling) : d(0);
   const ndsh = calcNdsh(ndshBase, type, accidentRate);
@@ -159,6 +167,8 @@ export function calcLine(i: CalcInput, p: CalcParams, type: NdshType, accidentRa
   const net = gross.minus(employeeNdsh).minus(pit).minus(i.advance).minus(i.otherDeductions);
   return {
     earned: fmt(earned),
+    averageDailyWage: fmt(averageDailyWage),
+    vacationPay: fmt(vacationPay),
     gross: fmt(gross),
     ndshBase: fmt(ndshBase),
     employeeNdsh: fmt(employeeNdsh),
@@ -169,6 +179,42 @@ export function calcLine(i: CalcInput, p: CalcParams, type: NdshType, accidentRa
     pit: fmt(pit),
     net: fmt(net),
   };
+}
+
+/** workedDays + vacationDays <= scheduledDays эсэх */
+export const daysWithinSchedule = (workedDays: string, vacationDays: string, scheduledDays: number): boolean =>
+  d(workedDays).plus(vacationDays).lte(scheduledDays);
+
+/** Өмнөх батлагдсан run дахь ажилтны нэг мөр (дундаж цалинд) */
+export interface WageHistoryRow {
+  year: number;
+  month: number;
+  gross: string;
+  vacationPay: string;
+  workedDays: string;
+}
+
+export interface AverageWageCalc {
+  months: { year: number; month: number; wage: string; workedDays: string }[];
+  totalWage: string;
+  totalDays: string;
+  dailyAverage: string;
+  isFallback: boolean;
+}
+
+/**
+ * Дундаж өдрийн цалин. history = өмнөх БАТЛАГДСАН run-уудын мөр (дуудагч шүүнэ); энд шинэ нь эхэндээ эрэмбэлж
+ * хамгийн сүүлийн `limit`-ийг авна. totalWage = Σ(gross − vacationPay), totalDays = Σ workedDays.
+ * totalDays = 0 бол baseSalary / scheduledDays (fallback).
+ */
+export function calcAverageWage(history: WageHistoryRow[], baseSalary: string, fallbackScheduledDays: number, limit: number): AverageWageCalc {
+  const used = [...history].sort((a, b) => b.year - a.year || b.month - a.month).slice(0, limit);
+  const months = used.map((h) => ({ year: h.year, month: h.month, wage: fmt(d(h.gross).minus(h.vacationPay)), workedDays: h.workedDays }));
+  const totalWage = months.reduce((s, m) => s.plus(m.wage), d(0));
+  const totalDays = months.reduce((s, m) => s.plus(m.workedDays), d(0));
+  const isFallback = !totalDays.gt(0);
+  const dailyAverage = isFallback ? round2(d(baseSalary).div(fallbackScheduledDays)) : round2(totalWage.div(totalDays));
+  return { months, totalWage: fmt(totalWage), totalDays: totalDays.toString(), dailyAverage: fmt(dailyAverage), isFallback };
 }
 
 export interface TotalsInput {

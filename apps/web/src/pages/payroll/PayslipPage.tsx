@@ -1,6 +1,6 @@
 import { ArrowLeft, Printer } from 'lucide-react';
 import { useParams } from 'react-router';
-import { PayrollRunStatusLabel } from '@sanhuu/shared';
+import { formatMoney, PayrollRunStatusLabel } from '@sanhuu/shared';
 import { usePayslip } from '@/api/hooks';
 import { Amount } from '@/components/ledger';
 import { Button, ErrorAlert, LinkButton, PageLoader } from '@/components/ui';
@@ -58,6 +58,7 @@ export function PayslipPage() {
               {row('Илүү цаг', l.overtime, { blankZero: true })}
               {row('Бонус', l.bonus, { blankZero: true })}
               {row('Бусад нэмэгдэл', l.otherAdditions, { blankZero: true })}
+              {Number(l.vacationPay) > 0 && row(`Ээлжийн амралтын олговор (${l.vacationDays} өдөр × ${formatMoney(l.averageDailyWage)})`, l.vacationPay)}
               {row('Нийт олговор', l.gross, { strong: true })}
             </tbody>
           </table>

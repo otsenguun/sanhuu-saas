@@ -1427,6 +1427,11 @@ export function usePayslip(runId: string | undefined, employeeId: string | undef
   return useQuery({ queryKey: pr(cid, 'payslip', runId, employeeId), queryFn: () => api.getPayslip(runId!, employeeId!), enabled: enabled && !!runId && !!employeeId });
 }
 
+export function useAverageWage(employeeId: string, year: number, month: number, enabledExtra = true) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: pr(cid, 'average-wage', employeeId, year, month), queryFn: () => api.getAverageWage(employeeId, year, month), enabled: enabled && enabledExtra });
+}
+
 export function useAnnualPayroll(year: number) {
   const { cid, enabled } = useTenant();
   return useQuery({ queryKey: pr(cid, 'annual', year), queryFn: () => api.getAnnualPayrollReport(year), enabled, placeholderData: keepPreviousData });

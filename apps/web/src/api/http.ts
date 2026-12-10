@@ -360,6 +360,7 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
     postPayrollRun: (id) => request('POST', `/payroll/runs/${enc(id)}/post`, tenant),
     cancelPayrollRun: (id) => request('POST', `/payroll/runs/${enc(id)}/cancel`, tenant),
     getPayslip: (id, employeeId) => request('GET', `/payroll/runs/${enc(id)}/payslips/${enc(employeeId)}`, tenant),
+    getAverageWage: (employeeId, year, month) => request('GET', `/payroll/employees/${enc(employeeId)}/average-wage`, { ...tenant, query: { year, month } }),
     listInsuredTypes: (date) => request('GET', '/payroll/insured-types', { ...tenant, query: { date } }),
     listOrgUnits: (q) => request('GET', '/payroll/org-units', { ...tenant, query: { kind: q?.kind, includeInactive: q?.includeInactive === undefined ? undefined : String(q.includeInactive) } }),
     createOrgUnit: (input) => request('POST', '/payroll/org-units', { ...tenant, body: input }),

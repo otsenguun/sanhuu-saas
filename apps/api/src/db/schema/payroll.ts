@@ -240,6 +240,10 @@ export const payrollLines = payroll.table(
     overtime: money('overtime').notNull().default('0'),
     bonus: money('bonus').notNull().default('0'),
     otherAdditions: money('other_additions').notNull().default('0'),
+    /** Ээлжийн амралт (Iteration 18): өдөр, дундаж өдрийн цалин (snapshot), олговор */
+    vacationDays: numeric('vacation_days').notNull().default('0'),
+    averageDailyWage: numeric('average_daily_wage', { precision: 18, scale: 2 }).default('0'),
+    vacationPay: numeric('vacation_pay', { precision: 18, scale: 2 }).default('0'),
     gross: money('gross').notNull(),
     ndshBase: money('ndsh_base').notNull(),
     insuredTypeCode: text('insured_type_code').notNull().default('01001'),
