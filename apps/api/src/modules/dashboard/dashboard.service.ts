@@ -1,8 +1,8 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
-import type { DashboardData } from '@sanhuu/shared';
+import type { CompanyOverviewMetrics, DashboardData, DashboardTasks } from '@sanhuu/shared';
 import Decimal from 'decimal.js';
 import { sql } from 'drizzle-orm';
-import { DbService } from '../../db/db.service';
+import { DbService, type Tx } from '../../db/db.service';
 import { ArapService } from '../arap/arap.service';
 import { EntitlementService } from '../billing/entitlement.service';
 import { itemsCte } from '../arap/arap.queries';
@@ -29,27 +29,10 @@ export class DashboardService {
       const c = await tx.execute<{ m: number }>(sql`select fiscal_year_start_month as m from platform.companies where id = ${companyId}`);
       const w = periodWindows(date, Number(c.rows[0]?.m ?? 1));
       const months = trendMonths(date);
-      const { year, month } = ym(date);
       const trendFrom = `${months[0]}-01`;
       const lowFrom = [w.ytd.from, w.prevMonth.from, trendFrom].sort()[0];
 
-      // Орлого/зардал: сар бүрээр (хаалт, нээлтийн бичилтгүй), нэг хүсэлт
-      const pl = await tx.execute<{ ym: string; type: string; net: string }>(sql`
-        select to_char(je.date, 'YYYY-MM') as ym, a.type::text as type,
-               sum(case when a.type = 'revenue' then jl.credit - jl.debit else jl.debit - jl.credit end) as net
-          from ledger.journal_lines jl
-          join ledger.journal_entries je on je.company_id = jl.company_id and je.id = jl.entry_id
-          join ledger.accounts a on a.company_id = jl.company_id and a.id = jl.account_id
-         where jl.company_id = ${companyId} and je.status in ('posted', 'reversed') and je.source not in ('closing', 'opening')
-           and a.type in ('revenue', 'expense') and je.date >= ${lowFrom}::date and je.date <= ${date}::date
-         group by 1, 2`);
-      const plMap = new Map<string, { revenue: Decimal; expense: Decimal }>();
-      for (const r of pl.rows) {
-        const e = plMap.get(r.ym) ?? { revenue: new Decimal(0), expense: new Decimal(0) };
-        if (r.type === 'revenue') e.revenue = e.revenue.plus(r.net);
-        else e.expense = e.expense.plus(r.net);
-        plMap.set(r.ym, e);
-      }
+      const plMap = await this.plByMonth(tx, companyId, lowFrom, date);
       const sumRange = (from: string, to: string) => {
         let revenue = new Decimal(0);
         let expense = new Decimal(0);
@@ -87,15 +70,7 @@ export class DashboardService {
         };
       });
 
-      const cashRes = await tx.execute<{ id: string; name: string; kind: 'cash' | 'bank'; balance: string }>(sql`
-        select cba.id, cba.name, cba.kind::text as kind,
-               coalesce((select sum(jl.debit - jl.credit) from ledger.journal_lines jl
-                          join ledger.journal_entries je on je.company_id = jl.company_id and je.id = jl.entry_id
-                         where jl.company_id = cba.company_id and jl.account_id = cba.account_id
-                           and je.status in ('posted', 'reversed') and je.date <= ${date}::date), 0) as balance
-          from treasury.cash_bank_accounts cba
-         where cba.company_id = ${companyId} and cba.is_active
-         order by cba.kind, cba.name`);
+      const cashRes = await this.cashAccounts(tx, companyId, date);
       const cashTotal = cashRes.rows.reduce((s, r) => s.plus(r.balance), new Decimal(0));
 
       const top = await tx.execute<{ partner_id: string; name: string; revenue: string }>(sql`
@@ -115,32 +90,7 @@ export class DashboardService {
         if (Number(inv.rows[0].n) > 0) inventoryValue = money(inv.rows[0].v);
       }
 
-      const t = await tx.execute<Record<string, string>>(sql`
-        select
-          (select count(*) from ledger.journal_entries where company_id = ${companyId} and status = 'draft') as dje,
-          (select count(*) from invoicing.invoices where company_id = ${companyId} and status = 'draft') as dinv,
-          (select count(*) from treasury.cash_documents where company_id = ${companyId} and status = 'draft') as dcd,
-          (select count(*) from treasury.bank_statement_lines where company_id = ${companyId} and status = 'new') as bl,
-          (select count(*) from ledger.fiscal_periods where company_id = ${companyId} and status = 'open'
-              and end_date < ${monthStart(year, month)}::date) as op`);
-      const od = await tx.execute<{ n: string }>(sql`
-        with ${itemsCte(companyId, date)}
-        select count(distinct inv_id) as n from items where overdue and inv_id is not null`);
-      const rec = await tx.execute<{ frequency: string; day_of_month: number; start_date: string; end_date: string | null; last_generated_date: string | null }>(sql`
-        select frequency, day_of_month, start_date::text, end_date::text, last_generated_date::text
-          from ledger.recurring_entries where company_id = ${companyId} and is_active`);
-      const dueRecurringEntries = rec.rows.reduce(
-        (n, r) =>
-          n +
-          occurrences(
-            { frequency: r.frequency as 'monthly' | 'quarterly' | 'yearly', dayOfMonth: Number(r.day_of_month), startDate: r.start_date, endDate: r.end_date },
-            r.last_generated_date,
-            date,
-            600,
-          ).length,
-        0,
-      );
-      const tr = t.rows[0];
+      const tasks = await this.tasksIn(tx, companyId, date);
 
       return {
         date,
@@ -154,16 +104,101 @@ export class DashboardService {
         trend,
         topCustomers: top.rows.map((r) => ({ partnerId: r.partner_id, name: r.name, revenue: money(r.revenue) })),
         inventoryValue,
-        tasks: {
-          draftJournalEntries: Number(tr.dje),
-          draftInvoices: Number(tr.dinv),
-          draftCashDocuments: Number(tr.dcd),
-          newBankLines: Number(tr.bl),
-          overdueInvoices: Number(od.rows[0].n),
-          openPastPeriods: Number(tr.op),
-          dueRecurringEntries,
-        },
+        tasks,
       };
     });
+  }
+
+  /**
+   * Нэг компанийн үзүүлэлтүүд (cash, авлага/өглөг, сарын ашиг, ажлууд) — ТУХАЙН компанийн нээлттэй tenant transaction дотор.
+   * trend, topCustomers-ийг тооцохгүй. Тодорхойлолт нь get()-тэй ижил (нэг л хэрэгжилт). lastClosedPeriod-ийг дуудагч нэмнэ.
+   */
+  async metricsIn(tx: Tx, companyId: string, date: string): Promise<Omit<CompanyOverviewMetrics, 'lastClosedPeriod'>> {
+    const { year, month } = ym(date);
+    const summary = await this.arap.summaryIn(tx, companyId, date);
+    const cash = await this.cashAccounts(tx, companyId, date);
+    const cashTotal = cash.rows.reduce((s, r) => s.plus(r.balance), new Decimal(0));
+    const pl = await this.plByMonth(tx, companyId, monthStart(year, month), date);
+    const m = pl.get(date.slice(0, 7));
+    const profit = (m?.revenue ?? new Decimal(0)).minus(m?.expense ?? new Decimal(0));
+    return {
+      cash: money(cashTotal),
+      receivable: { outstanding: summary.receivable.outstanding, overdue: summary.receivable.overdue },
+      payable: { outstanding: summary.payable.outstanding, overdue: summary.payable.overdue },
+      monthProfit: money(profit),
+      tasks: await this.tasksIn(tx, companyId, date),
+    };
+  }
+
+  /** Орлого/зардал: сар бүрээр (хаалт, нээлтийн бичилтгүй), нэг хүсэлт. from..to хооронд. */
+  private async plByMonth(tx: Tx, companyId: string, from: string, to: string) {
+    const pl = await tx.execute<{ ym: string; type: string; net: string }>(sql`
+      select to_char(je.date, 'YYYY-MM') as ym, a.type::text as type,
+             sum(case when a.type = 'revenue' then jl.credit - jl.debit else jl.debit - jl.credit end) as net
+        from ledger.journal_lines jl
+        join ledger.journal_entries je on je.company_id = jl.company_id and je.id = jl.entry_id
+        join ledger.accounts a on a.company_id = jl.company_id and a.id = jl.account_id
+       where jl.company_id = ${companyId} and je.status in ('posted', 'reversed') and je.source not in ('closing', 'opening')
+         and a.type in ('revenue', 'expense') and je.date >= ${from}::date and je.date <= ${to}::date
+       group by 1, 2`);
+    const plMap = new Map<string, { revenue: Decimal; expense: Decimal }>();
+    for (const r of pl.rows) {
+      const e = plMap.get(r.ym) ?? { revenue: new Decimal(0), expense: new Decimal(0) };
+      if (r.type === 'revenue') e.revenue = e.revenue.plus(r.net);
+      else e.expense = e.expense.plus(r.net);
+      plMap.set(r.ym, e);
+    }
+    return plMap;
+  }
+
+  private cashAccounts(tx: Tx, companyId: string, date: string) {
+    return tx.execute<{ id: string; name: string; kind: 'cash' | 'bank'; balance: string }>(sql`
+      select cba.id, cba.name, cba.kind::text as kind,
+             coalesce((select sum(jl.debit - jl.credit) from ledger.journal_lines jl
+                        join ledger.journal_entries je on je.company_id = jl.company_id and je.id = jl.entry_id
+                       where jl.company_id = cba.company_id and jl.account_id = cba.account_id
+                         and je.status in ('posted', 'reversed') and je.date <= ${date}::date), 0) as balance
+        from treasury.cash_bank_accounts cba
+       where cba.company_id = ${companyId} and cba.is_active
+       order by cba.kind, cba.name`);
+  }
+
+  private async tasksIn(tx: Tx, companyId: string, date: string): Promise<DashboardTasks> {
+    const { year, month } = ym(date);
+    const t = await tx.execute<Record<string, string>>(sql`
+      select
+        (select count(*) from ledger.journal_entries where company_id = ${companyId} and status = 'draft') as dje,
+        (select count(*) from invoicing.invoices where company_id = ${companyId} and status = 'draft') as dinv,
+        (select count(*) from treasury.cash_documents where company_id = ${companyId} and status = 'draft') as dcd,
+        (select count(*) from treasury.bank_statement_lines where company_id = ${companyId} and status = 'new') as bl,
+        (select count(*) from ledger.fiscal_periods where company_id = ${companyId} and status = 'open'
+            and end_date < ${monthStart(year, month)}::date) as op`);
+    const od = await tx.execute<{ n: string }>(sql`
+      with ${itemsCte(companyId, date)}
+      select count(distinct inv_id) as n from items where overdue and inv_id is not null`);
+    const rec = await tx.execute<{ frequency: string; day_of_month: number; start_date: string; end_date: string | null; last_generated_date: string | null }>(sql`
+      select frequency, day_of_month, start_date::text, end_date::text, last_generated_date::text
+        from ledger.recurring_entries where company_id = ${companyId} and is_active`);
+    const dueRecurringEntries = rec.rows.reduce(
+      (n, r) =>
+        n +
+        occurrences(
+          { frequency: r.frequency as 'monthly' | 'quarterly' | 'yearly', dayOfMonth: Number(r.day_of_month), startDate: r.start_date, endDate: r.end_date },
+          r.last_generated_date,
+          date,
+          600,
+        ).length,
+      0,
+    );
+    const tr = t.rows[0];
+    return {
+      draftJournalEntries: Number(tr.dje),
+      draftInvoices: Number(tr.dinv),
+      draftCashDocuments: Number(tr.dcd),
+      newBankLines: Number(tr.bl),
+      overdueInvoices: Number(od.rows[0].n),
+      openPastPeriods: Number(tr.op),
+      dueRecurringEntries,
+    };
   }
 }

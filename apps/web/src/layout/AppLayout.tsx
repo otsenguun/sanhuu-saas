@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate, useNavigation } from 'react-router';
-import { Building, Check, Lock, ChevronsUpDown, LogOut, Plus, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { Building, Check, LayoutList, Lock, ChevronsUpDown, LogOut, Plus, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { CompanyRoleLabel } from '@sanhuu/shared';
 import { useCompanies, useCurrentCompany, useMe } from '@/api/hooks';
 import { isMockApi } from '@/api';
@@ -188,6 +188,15 @@ function CompanySwitcher() {
             </button>
           ))}
           <div className="my-1 border-t border-slate-100" />
+          <Link
+            to="/companies"
+            role="menuitem"
+            onClick={() => setOpen(false)}
+            className="flex items-center gap-2 px-3 py-2 text-sm text-blue-700 hover:bg-slate-50"
+          >
+            <LayoutList className="size-4" />
+            Бүх компанийн самбар
+          </Link>
           <Link
             to="/companies"
             role="menuitem"

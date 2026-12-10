@@ -148,6 +148,17 @@ export function useCompanies() {
   });
 }
 
+/** Бүх компанийн самбар (X-Company-Id шаардахгүй) */
+export function useCompaniesOverview(date: string) {
+  const { status, user } = useSession();
+  return useQuery({
+    queryKey: [...qk.companies(user?.id), 'overview', date] as const,
+    queryFn: () => api.getCompaniesOverview(date),
+    enabled: status === 'authenticated',
+    placeholderData: keepPreviousData,
+  });
+}
+
 /** Сонгосон компани (гишүүн биш эсвэл олдохгүй бол null) */
 export function useCurrentCompany(): { company: CompanySummary | null; isLoading: boolean } {
   const { companyId } = useSession();

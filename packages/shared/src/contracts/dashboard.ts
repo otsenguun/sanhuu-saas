@@ -34,6 +34,18 @@ export const DashboardTrendPoint = z.object({
 });
 export type DashboardTrendPoint = z.infer<typeof DashboardTrendPoint>;
 
+export const DashboardTasks = z.object({
+  draftJournalEntries: z.number().int(),
+  draftInvoices: z.number().int(),
+  draftCashDocuments: z.number().int(),
+  newBankLines: z.number().int(),
+  overdueInvoices: z.number().int(),
+  openPastPeriods: z.number().int(),
+  /** Iteration 19: dashboard-ийн огноо хүртэл үүсээгүй давтагдах бичилтийн давталтын тоо */
+  dueRecurringEntries: z.number().int(),
+});
+export type DashboardTasks = z.infer<typeof DashboardTasks>;
+
 export const DashboardData = z.object({
   date: isoDate,
   cash: z.object({
@@ -46,16 +58,7 @@ export const DashboardData = z.object({
   trend: z.array(DashboardTrendPoint),
   topCustomers: z.array(z.object({ partnerId: uuid, name: z.string(), revenue: moneyString })),
   inventoryValue: moneyString.nullable(),
-  tasks: z.object({
-    draftJournalEntries: z.number().int(),
-    draftInvoices: z.number().int(),
-    draftCashDocuments: z.number().int(),
-    newBankLines: z.number().int(),
-    overdueInvoices: z.number().int(),
-    openPastPeriods: z.number().int(),
-    /** Iteration 19: dashboard-ийн огноо хүртэл үүсээгүй давтагдах бичилтийн давталтын тоо */
-    dueRecurringEntries: z.number().int(),
-  }),
+  tasks: DashboardTasks,
 });
 export type DashboardData = z.infer<typeof DashboardData>;
 

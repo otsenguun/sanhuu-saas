@@ -14,7 +14,7 @@ import type {
 } from '@sanhuu/shared';
 import Decimal from 'decimal.js';
 import { type SQL, sql } from 'drizzle-orm';
-import { DbService } from '../../db/db.service';
+import { DbService, type Tx } from '../../db/db.service';
 import { agingBucket, daysPastDue, today } from './arap.domain';
 import { itemsCte, queryItems, selectSettlements, whereAll } from './arap.queries';
 import { SettlementService } from './settlement.service';
@@ -150,7 +150,12 @@ export class ArapService {
   summary(companyId: string, dateInput?: string): Promise<ArapSummary> {
     const date = dateInput ?? today();
     if (!isoDateOk(date)) throw new BadRequestException(`Огноо буруу байна: ${date}`);
-    return this.dbs.withTenant(companyId, async (tx) => {
+    return this.dbs.withTenant(companyId, (tx) => this.summaryIn(tx, companyId, date));
+  }
+
+  /** Нэгтгэл — аль хэдийн нээгдсэн tenant transaction дотор (dashboard, нягтлан оффисын самбар). date баталгаажсан байх. */
+  async summaryIn(tx: Tx, companyId: string, date: string): Promise<ArapSummary> {
+    {
       const r = await tx.execute<{
         side: PartnerLedger;
         partner_id: string;
@@ -226,6 +231,6 @@ export class ArapService {
         payable: build('payable'),
         unassignedLines: Number(unassigned.rows[0].n),
       };
-    });
+    }
   }
 }

@@ -4,5 +4,5 @@ import { DashboardController } from './dashboard.controller';
 import { DashboardService } from './dashboard.service';
 
 /** Эзэмшигч: dashboard агент. Удирдлагын хянах самбар — зөвхөн унших. */
-@Module({ imports: [ArapModule], controllers: [DashboardController], providers: [DashboardService] })
+@Module({ imports: [ArapModule], controllers: [DashboardController], providers: [DashboardService], exports: [DashboardService] })
 export class DashboardModule {}

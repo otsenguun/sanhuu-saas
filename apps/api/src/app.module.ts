@@ -15,6 +15,7 @@ import { FixedAssetsModule } from './modules/fixed-assets/fixed-assets.module';
 import { PayrollModule } from './modules/payroll/payroll.module';
 import { ArapModule } from './modules/arap/arap.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { PracticeModule } from './modules/dashboard/practice.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { DataImportModule } from './modules/data-import/data-import.module';
 
@@ -31,7 +32,10 @@ class HealthController {
     ConfigModule.forRoot({ isGlobal: true }),
     EventEmitterModule.forRoot(),
     DbModule,
+    // PracticeModule PlatformModule-аас ӨМНӨ: GET /companies/overview нь platform-ын GET /companies/:id-д баригдахгүй (route бүртгэлийн дараалал)
+    PracticeModule,
     PlatformModule,
+    DashboardModule,
     LedgerModule,
     PartnersModule,
     TreasuryModule,
@@ -43,7 +47,6 @@ class HealthController {
     FixedAssetsModule,
     PayrollModule,
     ArapModule,
-    DashboardModule,
     DataImportModule,
     AdminModule,
   ],

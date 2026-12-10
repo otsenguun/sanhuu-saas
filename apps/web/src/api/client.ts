@@ -31,6 +31,7 @@ export type BankLineListQuery = Omit<BankStatementLineQuery, 'page' | 'pageSize'
 import type {
   ArapSummary,
   DashboardData,
+  CompaniesOverview,
   CashFlowReport,
   EquityChangesReport,
   PeriodCloseChecklist,
@@ -454,6 +455,8 @@ export interface ApiClient {
   // Авлага / өглөг (arap)
   getArapSummary(date?: string): Promise<ArapSummary>;
   getDashboard(date?: string): Promise<DashboardData>;
+  /** Нягтлан оффисын самбар: Bearer л шаардана (X-Company-Id үгүй) */
+  getCompaniesOverview(date?: string): Promise<CompaniesOverview>;
   listOpenItems(query: Partial<OpenItemQuery> & { side: PartnerLedger }): Promise<OpenItemPage>;
   getOpenItem(lineId: string): Promise<OpenItemDetail>;
   listSettlementCandidates(lineId: string): Promise<OpenItem[]>;

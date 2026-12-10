@@ -305,6 +305,8 @@ export function createHttpApi(baseUrl = '/api'): ApiClient {
     createAllocation: (input) => request('POST', '/invoicing/allocations', { ...tenant, body: input }),
     deleteAllocation: (id) => request('DELETE', `/invoicing/allocations/${enc(id)}`, tenant),
     listUnallocatedPayments: (q) => request('GET', '/invoicing/unallocated-payments', { ...tenant, query: q }),
+    // tenant: false — X-Company-Id илгээхгүй (хэрэглэгчийн бүх компанийг хамарна)
+    getCompaniesOverview: (date) => request('GET', '/companies/overview', { query: date ? { date } : undefined }),
     getDashboard: (date) => request('GET', '/dashboard', { ...tenant, query: date ? { date } : undefined }),
     getArapSummary: (date) => request('GET', '/arap/summary', { ...tenant, query: date ? { date } : undefined }),
     listOpenItems: (q) => request('GET', '/arap/items', { ...tenant, query: q }),

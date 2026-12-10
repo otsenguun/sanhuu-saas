@@ -124,6 +124,7 @@ import {
   type TransactionTemplate,
   type UserDto,
   UpsertExchangeRatesInput,
+  PRACTICE_MAX_COMPANIES,
   type CloseCheckItem,
   type ExchangeRate,
 } from '@sanhuu/shared';
@@ -4372,6 +4373,30 @@ function importDataIn(c: MockCompany, kind: DataImportKind, body: { rows: unknow
   return { ...result, created: d.length };
 }
 
+/** Нэг компанийн самбар (getDashboard болон бүх компанийн самбар хуваалцана) */
+function dashboardFor(c: MockCompany, d: string) {
+  const st = invState(c);
+  const inv = c.inventory;
+  const items = arapItemsIn(c, d);
+  const invValue = inv && inv.items.length > 0 ? inv.movements.filter((m) => m.date <= d).reduce((s, m) => s.plus(m.amount), new Decimal(0)).toFixed(2) : null;
+  return buildDashboard({
+    date: d,
+    fiscalYearStartMonth: c.fiscalYearStartMonth,
+    accounts: c.accounts,
+    cashAccounts: c.cashAccounts,
+    entries: c.entries.map((e) => ({ ...e, date: ledgerDate(e) })),
+    invoices: st.invoices.map((v) => ({ kind: v.kind, status: v.status, date: v.date, partnerId: v.partnerId, net: v.lines.reduce((s, l) => s.plus(l.net), new Decimal(0)).toFixed(2) })),
+    partners: c.partners,
+    draftCashDocs: c.cashDocs.filter((x) => x.status === 'draft').length,
+    newBankLines: bankStateOf(c).lines.filter((l) => l.status === 'new').length,
+    periods: c.periods,
+    openItems: items,
+    arap: buildSummary(items, d, arapUnassigned(c)),
+    inventoryValue: invValue,
+    dueRecurringEntries: dueRecurringIn(c, d).length,
+  });
+}
+
 export function createMockApi(options: MockApiOptions = {}): ApiClient {
   const [minMs, maxMs] = options.latency ?? [120, 380];
   const persist = options.persist ?? true;
@@ -5579,27 +5604,44 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     getDashboard: (date) =>
       run(() => {
         const { company: c } = tenant();
+        return dashboardFor(c, date ?? toIso(clock()));
+      }),
+
+    getCompaniesOverview: (date) =>
+      run(() => {
+        const user = currentUser();
         const d = date ?? toIso(clock());
-        const st = invState(c);
-        const inv = c.inventory;
-        const items = arapItemsIn(c, d);
-        const invValue = inv && inv.items.length > 0 ? inv.movements.filter((m) => m.date <= d).reduce((s, m) => s.plus(m.amount), new Decimal(0)).toFixed(2) : null;
-        return buildDashboard({
-          date: d,
-          fiscalYearStartMonth: c.fiscalYearStartMonth,
-          accounts: c.accounts,
-          cashAccounts: c.cashAccounts,
-          entries: c.entries.map((e) => ({ ...e, date: ledgerDate(e) })),
-          invoices: st.invoices.map((v) => ({ kind: v.kind, status: v.status, date: v.date, partnerId: v.partnerId, net: v.lines.reduce((s, l) => s.plus(l.net), new Decimal(0)).toFixed(2) })),
-          partners: c.partners,
-          draftCashDocs: c.cashDocs.filter((x) => x.status === 'draft').length,
-          newBankLines: bankStateOf(c).lines.filter((l) => l.status === 'new').length,
-          periods: c.periods,
-          openItems: items,
-          arap: buildSummary(items, d, arapUnassigned(c)),
-          inventoryValue: invValue,
-          dueRecurringEntries: dueRecurringIn(c, d).length,
-        });
+        const now = clock();
+        const rows = db.companies
+          .filter((c) => c.members.some((m) => m.userId === user.id))
+          .sort((a, b) => a.name.localeCompare(b.name, 'mn'))
+          .slice(0, PRACTICE_MAX_COMPANIES)
+          .map((c) => {
+            const info = refreshSubscription(c, now);
+            const subscription = info.subscription
+              ? { status: info.subscription.status, planName: info.subscription.plan.name, daysLeft: info.daysLeft }
+              : null;
+            try {
+              const dash = dashboardFor(c, d);
+              const closed = c.periods.filter((p) => p.status === 'closed').sort((a, b) => b.endDate.localeCompare(a.endDate))[0];
+              return {
+                company: summaryFor(c, user.id),
+                subscription,
+                metrics: {
+                  cash: dash.cash.total,
+                  receivable: dash.receivable,
+                  payable: dash.payable,
+                  monthProfit: dash.pnl.month.profit,
+                  tasks: dash.tasks,
+                  lastClosedPeriod: closed ? { year: closed.year, month: closed.month } : null,
+                },
+                error: null,
+              };
+            } catch (e) {
+              return { company: summaryFor(c, user.id), subscription, metrics: null, error: e instanceof Error ? e.message : 'Тооцоолоход алдаа гарлаа' };
+            }
+          });
+        return { date: d, rows, truncated: db.companies.filter((c) => c.members.some((m) => m.userId === user.id)).length > PRACTICE_MAX_COMPANIES };
       }),
 
     /* Авлага / өглөг */
