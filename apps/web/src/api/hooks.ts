@@ -71,6 +71,9 @@ import type {
   CreatePayrollRunInput,
   EmployeeInput,
   PayrollLineInput,
+  PayrollAdvanceInput,
+  PayrollAdvancesQuery,
+  CancelPayrollAdvanceInput,
   PayrollSettingsInput,
 } from '@sanhuu/shared';
 import { api } from './index';
@@ -1480,6 +1483,27 @@ export function usePostPayrollRun() {
 export function useCancelPayrollRun() {
   const invalidate = useInvalidateTenant();
   return useMutation({ mutationFn: (id: string) => api.cancelPayrollRun(id), onSuccess: invalidate });
+}
+
+export function usePayrollAdvances(query: PayrollAdvancesQuery) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: pr(cid, 'advances', 'list', query), queryFn: () => api.listPayrollAdvances(query), enabled, placeholderData: keepPreviousData });
+}
+
+export function usePayrollAdvance(id: string | undefined) {
+  const { cid, enabled } = useTenant();
+  return useQuery({ queryKey: pr(cid, 'advances', 'detail', id), queryFn: () => api.getPayrollAdvance(id!), enabled: enabled && !!id });
+}
+
+/** Амжилттай бол tenant-ын бүх query (ноорог run-ийн мөрүүд орно) дахин ачаална */
+export function useCreatePayrollAdvance() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: (input: PayrollAdvanceInput) => api.createPayrollAdvance(input), onSuccess: invalidate });
+}
+
+export function useCancelPayrollAdvance() {
+  const invalidate = useInvalidateTenant();
+  return useMutation({ mutationFn: ({ id, input }: { id: string; input?: CancelPayrollAdvanceInput }) => api.cancelPayrollAdvance(id, input), onSuccess: invalidate });
 }
 
 export function usePayslip(runId: string | undefined, employeeId: string | undefined) {

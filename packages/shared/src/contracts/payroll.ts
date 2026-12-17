@@ -34,7 +34,8 @@ import { SettingsAccount } from './invoicing';
  *   POST   /api/payroll/runs/:id/post -> PayrollRun
  *          Журнал (source='payroll'), огноо = сарын сүүлийн өдөр:
  *          Дт 7301 нийт олговор (gross); Дт 7302 ажил олгогчийн НДШ;
- *          Кт 3201 гарт олгох (net); Кт 3202 НДШ (ажилтан + ажил олгогч); Кт 3303 ХХОАТ; Кт 1701 урьдчилгаа + бусад суутгал.
+ *          Кт 3201 гарт олгох (net); Кт 3202 НДШ (ажилтан + ажил олгогч); Кт 3303 ХХОАТ;
+ *          Кт advanceAccount (3201) урьдчилгаа; Кт deductionAccount (1701) бусад суутгал. Ижил данс бол нэг мөр болгож нэгтгэнэ.
  *          Тэг мөрүүдийг алгасна. Үе хаалттай бол 409.
  *   POST   /api/payroll/runs/:id/cancel -> PayrollRun (posted → cancelled; журнал сторно, огноо = run-ийн огноо)
  *   GET    /api/payroll/runs/:id/payslips/:employeeId -> Payslip
@@ -182,8 +183,10 @@ export const PayrollSettings = z.object({
   salaryPayableAccount: SettingsAccount.nullable(),
   ndshPayableAccount: SettingsAccount.nullable(),
   pitPayableAccount: SettingsAccount.nullable(),
-  /** Урьдчилгаа, бусад суутгалын Кт данс */
+  /** Бусад суутгалын Кт данс */
   deductionAccount: SettingsAccount.nullable(),
+  /** Цалингийн урьдчилгааны данс: олголтод Дт, цалингийн бичилтэд Кт (анхдагч 3201) */
+  advanceAccount: SettingsAccount.nullable(),
   /** ҮОМШӨ-ийн ажил олгогчийн анхдагч хувь (0.5–2.5; анхдагч 0.5). Ажилтнаар дарж болно. */
   accidentRate: pct,
 });
@@ -196,6 +199,8 @@ export const PayrollSettingsInput = z.object({
   ndshPayableAccountId: uuid,
   pitPayableAccountId: uuid,
   deductionAccountId: uuid,
+  /** Өгөөгүй бол одоогийн утгаа хадгална */
+  advanceAccountId: uuid.optional(),
   accidentRate: accidentRate,
 });
 export type PayrollSettingsInput = z.infer<typeof PayrollSettingsInput>;
@@ -296,7 +301,7 @@ export const PayrollLineInput = z.object({
   overtime: nonNeg.default('0.00'),
   bonus: nonNeg.default('0.00'),
   otherAdditions: nonNeg.default('0.00'),
-  advance: nonNeg.default('0.00'),
+  // advance — Iteration 21-ээс гараар оруулахгүй: бүртгэгдсэн урьдчилгаанаас (PayrollAdvance) серверт тооцно
   otherDeductions: nonNeg.default('0.00'),
   note: z.string().trim().max(300).nullable().default(null),
 });
@@ -440,3 +445,100 @@ export const AverageWage = z.object({
   isFallback: z.boolean(),
 });
 export type AverageWage = z.infer<typeof AverageWage>;
+
+// ───────────── Цалингийн урьдчилгаа (Iteration 21) ─────────────
+/*
+ * Олголт бүр = нэг журнал, нэг буюу олон ажилтан. Бичих эрх: owner, chief_accountant, accountant. Унших: бүх гишүүн.
+ *   GET  /api/payroll/advances?year&month&employeeId -> PayrollAdvanceSummary[] (date буурахаар, дараа нь createdAt; max 500)
+ *   POST /api/payroll/advances  PayrollAdvanceInput -> PayrollAdvance (201, шууд posted)
+ *        Журнал (source='payroll', огноо = date, тайлбар = description ?? "{year} оны {month}-р сарын цалингийн урьдчилгаа"):
+ *          ажилтан бүрт Дт settings.advanceAccount (мөрийн тайлбар "{код} {овог} {нэр}"),
+ *          Кт cashBankAccount-ийн ЕД данс (нийт дүн).
+ *        Шалгалт: date <= (year, month)-ын сүүлийн өдөр (400); ажилтан олдохгүй / тухайн сард ажиллаагүй
+ *          (hireDate <= сарын эцэс, terminationDate хоосон эсвэл >= сарын эхэн) бол 400; ажилтан давхардвал 400;
+ *          cashBankAccount олдохгүй/идэвхгүй бол 400; касс бөгөөд date-ийн үлдэгдэл хасах болохоор бол 400;
+ *          settings.advanceAccount хоосон бол 409; тухайн сарын posted run байвал 409; date-ийн үе хаалттай бол 409.
+ *        Тухайн сарын draft run байвал тухайн ажилтнуудын мөрийг ДАХИН ТООЦНО (advance, net); net сөрөг болбол 400 (бүгд буцна).
+ *   GET  /api/payroll/advances/:id -> PayrollAdvance
+ *   POST /api/payroll/advances/:id/cancel  CancelPayrollAdvanceInput -> PayrollAdvance (posted → cancelled)
+ *        Журналыг сторно (огноо = date ?? олголтын огноо; үе хаалттай бол 409). Тухайн сарын posted run байвал 409.
+ *        Draft run-ийн мөрүүдийг дахин тооцно.
+ *
+ * Цалингийн мөр: advance = Σ (тухайн ажилтны, тухайн сарын posted олголтын мөрүүд). create / refresh / мөр засах бүрт
+ *   дахин уншина; батлагдсан run-д snapshot.
+ */
+
+export const PayrollAdvanceStatus = z.enum(['posted', 'cancelled']);
+export type PayrollAdvanceStatus = z.infer<typeof PayrollAdvanceStatus>;
+export const PayrollAdvanceStatusLabel: Record<PayrollAdvanceStatus, string> = {
+  posted: 'Олгосон',
+  cancelled: 'Цуцалсан',
+};
+
+const positiveMoney = moneyString.refine((v) => Number(v) > 0, 'Дүн 0-ээс их байна');
+
+export const PayrollAdvanceLineInput = z.object({
+  employeeId: uuid,
+  amount: positiveMoney,
+});
+export type PayrollAdvanceLineInput = z.infer<typeof PayrollAdvanceLineInput>;
+
+export const PayrollAdvanceInput = z
+  .object({
+    date: isoDate,
+    /** Аль сарын цалингаас суутгах */
+    year: z.number().int().min(2000).max(2100),
+    month: z.number().int().min(1).max(12),
+    /** Олгосон касс/харилцах (treasury CashBankAccount.id) */
+    cashBankAccountId: uuid,
+    description: z.string().trim().max(300).nullable().default(null),
+    lines: z.array(PayrollAdvanceLineInput).min(1, 'Ажилтан сонгоно уу').max(500),
+  })
+  .superRefine((v, ctx) => {
+    const seen = new Set<string>();
+    v.lines.forEach((l, i) => {
+      if (seen.has(l.employeeId)) ctx.addIssue({ code: 'custom', path: ['lines', i, 'employeeId'], message: 'Ажилтан давхардсан байна' });
+      seen.add(l.employeeId);
+    });
+  });
+export type PayrollAdvanceInput = z.infer<typeof PayrollAdvanceInput>;
+
+export const PayrollAdvancesQuery = z.object({
+  year: z.coerce.number().int().min(2000).max(2100).optional(),
+  month: z.coerce.number().int().min(1).max(12).optional(),
+  employeeId: uuid.optional(),
+});
+export type PayrollAdvancesQuery = z.infer<typeof PayrollAdvancesQuery>;
+
+export const CancelPayrollAdvanceInput = z.object({ date: isoDate.optional() });
+export type CancelPayrollAdvanceInput = z.infer<typeof CancelPayrollAdvanceInput>;
+
+export const PayrollAdvanceLine = z.object({
+  id: uuid,
+  employeeId: uuid,
+  employeeCode: z.string(),
+  employeeName: z.string(),
+  amount: moneyString,
+});
+export type PayrollAdvanceLine = z.infer<typeof PayrollAdvanceLine>;
+
+export const PayrollAdvanceSummary = z.object({
+  id: uuid,
+  date: isoDate,
+  year: z.number().int(),
+  month: z.number().int(),
+  status: PayrollAdvanceStatus,
+  cashBankAccount: z.object({ id: uuid, name: z.string(), kind: z.enum(['cash', 'bank']) }),
+  description: z.string().nullable(),
+  employeeCount: z.number().int(),
+  total: moneyString,
+  journalEntryId: uuid.nullable(),
+  reversalEntryId: uuid.nullable(),
+  createdAt: z.string(),
+});
+export type PayrollAdvanceSummary = z.infer<typeof PayrollAdvanceSummary>;
+
+export const PayrollAdvance = PayrollAdvanceSummary.extend({
+  lines: z.array(PayrollAdvanceLine),
+});
+export type PayrollAdvance = z.infer<typeof PayrollAdvance>;

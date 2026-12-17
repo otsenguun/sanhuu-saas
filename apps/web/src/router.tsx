@@ -318,6 +318,18 @@ export const router = createBrowserRouter([
                     lazy: () => import('@/pages/payroll/RunsPages').then((m) => ({ Component: m.PayrollRunsPage })),
                   },
                   {
+                    path: '/payroll/advances',
+                    lazy: () => import('@/pages/payroll/AdvancesPages').then((m) => ({ Component: m.PayrollAdvancesPage })),
+                  },
+                  {
+                    path: '/payroll/advances/new',
+                    lazy: () => import('@/pages/payroll/AdvancesPages').then((m) => ({ Component: m.PayrollAdvanceFormPage })),
+                  },
+                  {
+                    path: '/payroll/advances/:id',
+                    lazy: () => import('@/pages/payroll/AdvancesPages').then((m) => ({ Component: m.PayrollAdvanceDetailPage })),
+                  },
+                  {
                     path: '/payroll/runs/:id',
                     lazy: () => import('@/pages/payroll/RunsPages').then((m) => ({ Component: m.PayrollRunDetailPage })),
                   },

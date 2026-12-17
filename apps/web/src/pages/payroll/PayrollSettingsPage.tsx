@@ -9,7 +9,7 @@ import { Button, Card, ErrorAlert, Field, InfoAlert, Input, PageHeader, PageLoad
 import { isPostableAccount } from '@/lib/account-tree';
 import { canManageInvoicingSettings, canWriteInvoicing } from '@/lib/permissions';
 
-type Key = 'salaryExpenseAccountId' | 'employerNdshExpenseAccountId' | 'salaryPayableAccountId' | 'ndshPayableAccountId' | 'pitPayableAccountId' | 'deductionAccountId';
+type Key = 'salaryExpenseAccountId' | 'employerNdshExpenseAccountId' | 'salaryPayableAccountId' | 'ndshPayableAccountId' | 'pitPayableAccountId' | 'deductionAccountId' | 'advanceAccountId';
 
 const FIELDS: { key: Key; label: string; types: Account['type'][] }[] = [
   { key: 'salaryExpenseAccountId', label: 'Цалингийн зардал (Дт)', types: ['expense'] },
@@ -17,7 +17,8 @@ const FIELDS: { key: Key; label: string; types: Account['type'][] }[] = [
   { key: 'salaryPayableAccountId', label: 'Цалингийн өглөг — гарт олгох (Кт)', types: ['liability'] },
   { key: 'ndshPayableAccountId', label: 'НДШ-ийн өглөг (Кт)', types: ['liability'] },
   { key: 'pitPayableAccountId', label: 'ХХОАТ-ын өглөг (Кт)', types: ['liability'] },
-  { key: 'deductionAccountId', label: 'Урьдчилгаа, бусад суутгал (Кт)', types: ['asset', 'liability'] },
+  { key: 'deductionAccountId', label: 'Бусад суутгалын данс (Кт)', types: ['asset', 'liability'] },
+  { key: 'advanceAccountId', label: 'Урьдчилгааны данс', types: ['asset', 'liability'] },
 ];
 
 const settingsKeyOf: Record<Key, keyof PayrollSettings> = {
@@ -27,6 +28,7 @@ const settingsKeyOf: Record<Key, keyof PayrollSettings> = {
   ndshPayableAccountId: 'ndshPayableAccount',
   pitPayableAccountId: 'pitPayableAccount',
   deductionAccountId: 'deductionAccount',
+  advanceAccountId: 'advanceAccount',
 };
 
 function OrgUnitList({ kind, units, canEdit }: { kind: OrgUnitKind; units: OrgUnit[]; canEdit: boolean }) {
@@ -129,7 +131,7 @@ function SettingsForm({ settings, accounts, canEdit }: { settings: PayrollSettin
   const [rate, setRate] = useState(settings.accidentRate);
   const [showErrors, setShowErrors] = useState(false);
 
-  const parsed = PayrollSettingsInput.safeParse({ ...ids, accidentRate: rate.trim() });
+  const parsed = PayrollSettingsInput.safeParse({ ...ids, advanceAccountId: ids.advanceAccountId || undefined, accidentRate: rate.trim() });
   const rateError = showErrors && !parsed.success ? parsed.error.issues.find((i) => i.path[0] === 'accidentRate')?.message : undefined;
 
   const submit = async () => {
@@ -154,14 +156,14 @@ function SettingsForm({ settings, accounts, canEdit }: { settings: PayrollSettin
         }}
       >
         {FIELDS.map((f) => (
-          <Field key={f.key} label={f.label} htmlFor={`pr-${f.key}`} required error={showErrors && !ids[f.key] ? 'Данс сонгоно уу' : undefined}>
+          <Field key={f.key} label={f.label} htmlFor={`pr-${f.key}`} required={f.key !== 'advanceAccountId'} error={showErrors && !ids[f.key] && f.key !== 'advanceAccountId' ? 'Данс сонгоно уу' : undefined}>
             <AccountPicker
               id={`pr-${f.key}`}
               options={postable.filter((a) => f.types.includes(a.type))}
               allAccounts={accounts}
               value={ids[f.key]}
               disabled={!canEdit}
-              invalid={showErrors && !ids[f.key]}
+              invalid={showErrors && !ids[f.key] && f.key !== 'advanceAccountId'}
               onChange={(v) => setIds((x) => ({ ...x, [f.key]: v }))}
               className="h-9"
             />

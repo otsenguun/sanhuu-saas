@@ -49,7 +49,7 @@ describe('Payroll runs', () => {
     );
     return r.rows as { code: string; debit: string; credit: string }[];
   }
-  const lineBody = (over: Record<string, unknown>) => ({ workedDays: '22', overtime: '0.00', bonus: '0.00', otherAdditions: '0.00', advance: '0.00', otherDeductions: '0.00', note: null, ...over });
+  const lineBody = (over: Record<string, unknown>) => ({ workedDays: '22', overtime: '0.00', bonus: '0.00', otherAdditions: '0.00', otherDeductions: '0.00', note: null, ...over });
 
   let e1: string;
   let e2: string;
@@ -88,15 +88,15 @@ describe('Payroll runs', () => {
     expect(list[0].employeeCount).toBe(3);
   });
 
-  it('edit line: bonus/advance recalculated; net < 0 -> 400; worked days > scheduled -> 400', async () => {
+  it('edit line: bonus/otherDeductions recalculated; net < 0 -> 400; worked days > scheduled -> 400', async () => {
     const l = lines.find((x) => x.employeeCode === 'E1')!;
-    const r = (await A.put(`/payroll/runs/${runId}/lines/${l.id}`, lineBody({ bonus: '200000.00', advance: '50000.00', note: 'Шагнал' })).expect(200)).body;
+    const r = (await A.put(`/payroll/runs/${runId}/lines/${l.id}`, lineBody({ bonus: '200000.00', otherDeductions: '50000.00', note: 'Шагнал' })).expect(200)).body;
     const u = r.lines.find((x: Line) => x.employeeCode === 'E1');
     expect([u.gross, u.employeeNdsh, u.employerNdsh, u.pitCredit, u.pit, u.net]).toEqual([
       '1200000.00', '138000.00', '150000.00', '16000.00', '90200.00', '921800.00',
     ]);
     const e2l = lines.find((x) => x.employeeCode === 'E2')!;
-    const bad = await A.put(`/payroll/runs/${runId}/lines/${e2l.id}`, lineBody({ workedDays: '12', advance: '5000000.00' })).expect(400);
+    const bad = await A.put(`/payroll/runs/${runId}/lines/${e2l.id}`, lineBody({ workedDays: '12', otherDeductions: '5000000.00' })).expect(400);
     expect(JSON.stringify(bad.body)).toContain('Овог Нэр2');
     await A.put(`/payroll/runs/${runId}/lines/${e2l.id}`, lineBody({ workedDays: '23' })).expect(400);
     await A.put(`/payroll/runs/${runId}/lines/${e2l.id}`, lineBody({ workedDays: '12' })).expect(200);
@@ -111,7 +111,7 @@ describe('Payroll runs', () => {
     const r = (await A.post(`/payroll/runs/${runId}/refresh`).expect(200)).body;
     expect(r.lines.map((x: Line) => x.employeeCode)).toEqual(['E1', 'E2', 'E7']);
     const u = r.lines.find((x: Line) => x.employeeCode === 'E1');
-    // base 1.1M + bonus 200k = 1.3M gross; advance 50k kept
+    // base 1.1M + bonus 200k = 1.3M gross; otherDeductions 50k kept
     expect(u.gross).toBe('1300000.00');
     expect(r.lines.find((x: Line) => x.employeeCode === 'E7').employeeId).toBe(e7);
     // restore
@@ -133,7 +133,7 @@ describe('Payroll runs', () => {
 
     const r = (await A.post(`/payroll/runs/${runId}/post`).expect(200)).body;
     expect(r.status).toBe('posted');
-    expect(r.totals).toMatchObject({ gross: '1800000.00', employeeNdsh: '207000.00', employerNdsh: '225000.00', pit: '125300.00', advance: '50000.00', net: '1417700.00' });
+    expect(r.totals).toMatchObject({ gross: '1800000.00', employeeNdsh: '207000.00', employerNdsh: '225000.00', pit: '125300.00', otherDeductions: '50000.00', net: '1417700.00' });
     const jl = await entryLines(r.journalEntryId);
     expect(jl).toEqual([
       { code: '1701', debit: '0.00', credit: '50000.00' },

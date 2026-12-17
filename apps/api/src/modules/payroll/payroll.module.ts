@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { LedgerModule } from '../ledger/ledger.module';
 import { EmployeesService } from './employees/employees.service';
 import { PayrollController } from './payroll.controller';
+import { PayrollAdvancesController } from './advances/payroll-advances.controller';
+import { PayrollAdvancesService } from './advances/payroll-advances.service';
 import { PayrollAnnualService } from './reports/annual.service';
 import { PayrollRunsController } from './runs/payroll-runs.controller';
 import { PayrollRunsService } from './runs/payroll-runs.service';
@@ -23,6 +25,7 @@ import { PayrollSettingsService } from './settings/payroll-settings.service';
     PayrollController,
     // --- агент B ---
     PayrollRunsController,
+    PayrollAdvancesController,
   ],
   providers: [
     PayrollParametersService,
@@ -34,6 +37,7 @@ import { PayrollSettingsService } from './settings/payroll-settings.service';
     PayrollAnnualService,
     // --- агент B ---
     PayrollRunsService,
+    PayrollAdvancesService,
   ],
   exports: [EmployeesService, OrgUnitsService, InsuredTypesService],
 })

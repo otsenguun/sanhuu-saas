@@ -14,8 +14,9 @@ import {
 } from '@sanhuu/shared';
 import { and, asc, desc, eq, inArray, lt, or, sql } from 'drizzle-orm';
 import { DbService, type Tx } from '../../../db/db.service';
-import { companies, employees, fiscalPeriods, payrollLines, payrollRuns } from '../../../db/schema';
+import { companies, employees, fiscalPeriods, payrollAdvanceLines, payrollAdvances, payrollLines, payrollRuns } from '../../../db/schema';
 import { JournalService, type LedgerLineInput } from '../../ledger/journal/journal.service';
+import Decimal from 'decimal.js';
 import {
   calcAverageWage,
   calcLine,
@@ -164,8 +165,11 @@ export class PayrollRunsService {
         .values({ companyId, year, month, scheduledDays, parameters, insuredTypes: [...types.values()], createdBy: userId })
         .returning();
 
+      const adv = await this.advanceSums(tx, companyId, year, month);
       for (const e of emps) {
-        await tx.insert(payrollLines).values(this.newLine(run, e, ctx));
+        const line = this.newLine(run, e, ctx, adv.get(e.id) ?? '0.00');
+        this.assertNet(line.net!, empName(e));
+        await tx.insert(payrollLines).values(line);
       }
       return this.detail(tx, run);
     });
@@ -187,6 +191,7 @@ export class PayrollRunsService {
 
       const existing = await tx.select().from(payrollLines).where(and(eq(payrollLines.companyId, companyId), eq(payrollLines.runId, id)));
       const byEmp = new Map(existing.map((l) => [l.employeeId, l]));
+      const adv = await this.advanceSums(tx, companyId, run.year, run.month);
       const keep = new Set(emps.map((e) => e.id));
       const removed = existing.filter((l) => !keep.has(l.employeeId)).map((l) => l.id);
       if (removed.length) await tx.delete(payrollLines).where(inArray(payrollLines.id, removed));
@@ -194,7 +199,9 @@ export class PayrollRunsService {
       for (const e of emps) {
         const old = byEmp.get(e.id);
         if (!old) {
-          await tx.insert(payrollLines).values(this.newLine(run, e, ctx));
+          const line = this.newLine(run, e, ctx, adv.get(e.id) ?? '0.00');
+          this.assertNet(line.net!, empName(e));
+          await tx.insert(payrollLines).values(line);
           continue;
         }
         const accidentRate = this.accidentOf(e, ctx);
@@ -206,7 +213,7 @@ export class PayrollRunsService {
           overtime: old.overtime,
           bonus: old.bonus,
           otherAdditions: old.otherAdditions,
-          advance: old.advance,
+          advance: adv.get(e.id) ?? '0.00',
           otherDeductions: old.otherDeductions,
           ndshInsured: e.ndshInsured,
           pitCreditEligible: e.pitCreditEligible,
@@ -253,7 +260,7 @@ export class PayrollRunsService {
         overtime: input.overtime,
         bonus: input.bonus,
         otherAdditions: input.otherAdditions,
-        advance: input.advance,
+        advance: (await this.advanceSums(tx, companyId, run.year, run.month, [line.employeeId])).get(line.employeeId) ?? '0.00',
         otherDeductions: input.otherDeductions,
         ndshInsured: line.ndshInsured,
         pitCreditEligible: line.pitCreditEligible,
@@ -267,7 +274,6 @@ export class PayrollRunsService {
           overtime: input.overtime,
           bonus: input.bonus,
           otherAdditions: input.otherAdditions,
-          advance: input.advance,
           otherDeductions: input.otherDeductions,
           note: input.note,
           ...calc,
@@ -300,23 +306,29 @@ export class PayrollRunsService {
         ['ХХОАТ-ын өглөгийн данс', st.pitPayableAccountId],
         ['Суутгалын данс', st.deductionAccountId],
       ];
+      if (d(sumTotals(lines).advance).gt(0)) required.push(['Урьдчилгааны данс', st.advanceAccountId]);
       const missing = required.filter(([, v]) => !v).map(([n]) => n);
       if (missing.length) throw new BadRequestException(`Цалингийн тохиргоонд данс сонгогдоогүй байна: ${missing.join(', ')}`);
 
       const t = sumTotals(lines);
       const ndsh = d(t.employeeNdsh).plus(t.employerNdsh);
-      const ded = d(t.advance).plus(t.otherDeductions);
       const candidates: [string, string, string][] = [
         [st.salaryExpenseAccountId!, t.gross, '0'],
         [st.employerNdshExpenseAccountId!, t.employerNdsh, '0'],
         [st.salaryPayableAccountId!, '0', t.net],
         [st.ndshPayableAccountId!, '0', fmt(ndsh)],
         [st.pitPayableAccountId!, '0', t.pit],
-        [st.deductionAccountId!, '0', fmt(ded)],
+        [st.advanceAccountId ?? '', '0', t.advance],
+        [st.deductionAccountId!, '0', t.otherDeductions],
       ];
-      const jl: LedgerLineInput[] = candidates
-        .filter(([, dr, cr]) => d(dr).gt(0) || d(cr).gt(0))
-        .map(([accountId, dr, cr]) => ({ accountId, debit: fmt(dr), credit: fmt(cr) }));
+      // Ижил данс бол нэг мөр болгож нэгтгэнэ (дарааллыг хадгална)
+      const merged = new Map<string, { dr: Decimal; cr: Decimal }>();
+      for (const [accountId, dr, cr] of candidates) {
+        if (!d(dr).gt(0) && !d(cr).gt(0)) continue;
+        const m = merged.get(accountId) ?? { dr: d(0), cr: d(0) };
+        merged.set(accountId, { dr: m.dr.plus(dr), cr: m.cr.plus(cr) });
+      }
+      const jl: LedgerLineInput[] = [...merged.entries()].map(([accountId, m]) => ({ accountId, debit: fmt(m.dr), credit: fmt(m.cr) }));
 
       await this.assertPeriodOpen(tx, companyId, run.year, run.month);
       let journalEntryId: string | null = null;
@@ -374,7 +386,7 @@ export class PayrollRunsService {
     accidentRate: string,
     i: Omit<Parameters<typeof calcLine>[0], 'scheduledDays'>,
   ) {
-    return calcLine({ ...i, scheduledDays: run.scheduledDays }, p, type, accidentRate);
+    return { ...calcLine({ ...i, scheduledDays: run.scheduledDays }, p, type, accidentRate), advance: i.advance };
   }
 
   /** workedDays + vacationDays шалгаж, vacationDays > 0 үед run-ийн сарын дундаж өдрийн цалинг гаргана */
@@ -446,7 +458,63 @@ export class PayrollRunsService {
     });
   }
 
-  private async assertPeriodOpen(tx: Tx, companyId: string, year: number, month: number): Promise<void> {
+  /** Тухайн сарын posted олголтын мөрүүдийн ажилтан тус бүрийн нийлбэр */
+  async advanceSums(tx: Tx, companyId: string, year: number, month: number, employeeIds?: string[]): Promise<Map<string, string>> {
+    const rows = await tx
+      .select({ employeeId: payrollAdvanceLines.employeeId, total: sql<string>`sum(${payrollAdvanceLines.amount})` })
+      .from(payrollAdvanceLines)
+      .innerJoin(payrollAdvances, and(eq(payrollAdvances.companyId, payrollAdvanceLines.companyId), eq(payrollAdvances.id, payrollAdvanceLines.advanceId)))
+      .where(
+        and(
+          eq(payrollAdvanceLines.companyId, companyId),
+          eq(payrollAdvances.year, year),
+          eq(payrollAdvances.month, month),
+          eq(payrollAdvances.status, 'posted'),
+          employeeIds ? inArray(payrollAdvanceLines.employeeId, employeeIds) : undefined,
+        ),
+      )
+      .groupBy(payrollAdvanceLines.employeeId);
+    return new Map(rows.map((r) => [r.employeeId, fmt(r.total)]));
+  }
+
+  /**
+   * Олголт бүртгэх/цуцлахад: тухайн сарын DRAFT run-ийн заасан ажилтнуудын мөрийн advance, net-ийг дахин тооцно
+   * (caller-ийн transaction). net сөрөг бол 400. Draft run байхгүй бол юу ч хийхгүй.
+   */
+  async recalcAdvances(tx: Tx, companyId: string, year: number, month: number, employeeIds: string[]): Promise<void> {
+    const [run] = await tx
+      .select()
+      .from(payrollRuns)
+      .where(and(eq(payrollRuns.companyId, companyId), eq(payrollRuns.year, year), eq(payrollRuns.month, month), eq(payrollRuns.status, 'draft')))
+      .for('update');
+    if (!run || !employeeIds.length) return;
+    const sums = await this.advanceSums(tx, companyId, year, month, employeeIds);
+    const lines = await tx
+      .select()
+      .from(payrollLines)
+      .where(and(eq(payrollLines.companyId, companyId), eq(payrollLines.runId, run.id), inArray(payrollLines.employeeId, employeeIds)));
+    for (const line of lines) {
+      const type = (run.insuredTypes as InsuredType[]).find((t) => t.code === line.insuredTypeCode);
+      if (!type) throw new BadRequestException(`${line.employeeName}: даатгуулагчийн төрлийн код (${line.insuredTypeCode}) олдсонгүй — тооцоог шинэчилнэ үү`);
+      const calc = this.compute(run, run.parameters as PayrollParameters, type, rateStr(line.accidentRate), {
+        baseSalary: line.baseSalary,
+        workedDays: line.workedDays,
+        vacationDays: line.vacationDays,
+        averageDailyWage: line.averageDailyWage ?? '0.00',
+        overtime: line.overtime,
+        bonus: line.bonus,
+        otherAdditions: line.otherAdditions,
+        advance: sums.get(line.employeeId) ?? '0.00',
+        otherDeductions: line.otherDeductions,
+        ndshInsured: line.ndshInsured,
+        pitCreditEligible: line.pitCreditEligible,
+      });
+      this.assertNet(calc.net, line.employeeName);
+      await tx.update(payrollLines).set(calc).where(eq(payrollLines.id, line.id));
+    }
+  }
+
+  async assertPeriodOpen(tx: Tx, companyId: string, year: number, month: number): Promise<void> {
     const [fp] = await tx
       .select({ status: fiscalPeriods.status })
       .from(fiscalPeriods)
@@ -475,10 +543,10 @@ export class PayrollRunsService {
     return new Map([...used.entries()].sort(([a], [b]) => a.localeCompare(b)));
   }
 
-  private newLine(run: RunRow, e: EmployeeRow, ctx: Ctx): typeof payrollLines.$inferInsert {
+  private newLine(run: RunRow, e: EmployeeRow, ctx: Ctx, advance: string): typeof payrollLines.$inferInsert {
     const workedDays = defaultWorkedDays(run.year, run.month, run.scheduledDays, e.hireDate, e.terminationDate);
     const accidentRate = this.accidentOf(e, ctx);
-    const { net, ...calc } = this.compute(run, ctx.parameters, ctx.types.get(e.insuredTypeCode)!, accidentRate, {
+    const calc = this.compute(run, ctx.parameters, ctx.types.get(e.insuredTypeCode)!, accidentRate, {
       baseSalary: e.baseSalary,
       workedDays,
       vacationDays: '0',
@@ -486,7 +554,7 @@ export class PayrollRunsService {
       overtime: '0.00',
       bonus: '0.00',
       otherAdditions: '0.00',
-      advance: '0.00',
+      advance,
       otherDeductions: '0.00',
       ndshInsured: e.ndshInsured,
       pitCreditEligible: e.pitCreditEligible,
@@ -505,7 +573,6 @@ export class PayrollRunsService {
       insuredTypeCode: e.insuredTypeCode,
       accidentRate,
       workedDays,
-      net,
       ...calc,
     };
   }

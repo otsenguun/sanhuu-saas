@@ -1,5 +1,5 @@
 import Decimal from 'decimal.js';
-import { DEFAULT_INSURED_TYPE_CODE, EmployeeInput, PayrollLineInput, type Employee, type PayrollLine, type Residency } from '@sanhuu/shared';
+import { DEFAULT_INSURED_TYPE_CODE, EmployeeInput, PayrollAdvanceInput, PayrollLineInput, type Employee, type PayrollLine, type Residency } from '@sanhuu/shared';
 import { parseMoneyInput } from './money-input';
 
 /** Ажилтны маягтын төлөв (бүх талбар string) */
@@ -123,11 +123,10 @@ export type LineDraft = {
   overtime: string;
   bonus: string;
   otherAdditions: string;
-  advance: string;
   otherDeductions: string;
 };
 
-export const LINE_DRAFT_KEYS: (keyof LineDraft)[] = ['workedDays', 'vacationDays', 'overtime', 'bonus', 'otherAdditions', 'advance', 'otherDeductions'];
+export const LINE_DRAFT_KEYS: (keyof LineDraft)[] = ['workedDays', 'vacationDays', 'overtime', 'bonus', 'otherAdditions', 'otherDeductions'];
 
 const safeDec = (v: string): Decimal => (/^\d+(\.\d+)?$/.test(v.trim()) ? new Decimal(v.trim()) : new Decimal(0));
 
@@ -139,7 +138,6 @@ export const lineToDraft = (l: PayrollLine): LineDraft => ({
   overtime: zeroBlank(l.overtime),
   bonus: zeroBlank(l.bonus),
   otherAdditions: zeroBlank(l.otherAdditions),
-  advance: zeroBlank(l.advance),
   otherDeductions: zeroBlank(l.otherDeductions),
 });
 
@@ -151,7 +149,6 @@ export function toLineInput(d: LineDraft, note: string | null): PayrollLineInput
     overtime: parseMoneyInput(d.overtime).toFixed(2),
     bonus: parseMoneyInput(d.bonus).toFixed(2),
     otherAdditions: parseMoneyInput(d.otherAdditions).toFixed(2),
-    advance: parseMoneyInput(d.advance).toFixed(2),
     otherDeductions: parseMoneyInput(d.otherDeductions).toFixed(2),
     note,
   };
@@ -195,3 +192,62 @@ export const payrollPeriodLabel = (year: number, month: number): string => `${ye
 
 /** Хувь: "11.5" -> "11.5%" */
 export const pctLabel = (v: string | number): string => `${Number(v)}%`;
+
+/* ---------------- Цалингийн урьдчилгаа (Iteration 21) ---------------- */
+
+const pad2 = (n: number): string => String(n).padStart(2, '0');
+export const monthStartIso = (year: number, month: number): string => `${year}-${pad2(month)}-01`;
+export const monthEndIso = (year: number, month: number): string => `${year}-${pad2(month)}-${pad2(new Date(year, month, 0).getDate())}`;
+
+/** Тухайн сард ажиллах эрхтэй: hireDate ≤ сарын эцэс, terminationDate хоосон эсвэл ≥ сарын эхэн */
+export const isEmployeeEligible = (e: Pick<Employee, 'hireDate' | 'terminationDate'>, year: number, month: number): boolean =>
+  e.hireDate <= monthEndIso(year, month) && (!e.terminationDate || e.terminationDate >= monthStartIso(year, month));
+
+/** Үндсэн цалингийн pct хувь, бүхэл төгрөгт (ROUND_HALF_UP) */
+export const percentOfSalary = (baseSalary: string, pct: string | number): Decimal => {
+  const p = new Decimal(String(pct).trim() || 0);
+  return new Decimal(baseSalary).times(p).div(100).toDecimalPlaces(0, Decimal.ROUND_HALF_UP);
+};
+
+/** Сонгогдсон ажилтнуудын дүнг үндсэн цалингийн хувиар бөглөнө; сонгоогүйг хэвээр үлдээнэ */
+export function fillAmountsByPercent(
+  employees: Pick<Employee, 'id' | 'baseSalary'>[],
+  selected: Record<string, boolean>,
+  amounts: Record<string, string>,
+  pct: string | number,
+): Record<string, string> {
+  const next = { ...amounts };
+  for (const e of employees) if (selected[e.id]) next[e.id] = percentOfSalary(e.baseSalary, pct).toFixed(0);
+  return next;
+}
+
+/** Сонгосон мөрүүдийн нийлбэр (0-ээс их дүнтэйг л тооцно) */
+export const advanceTotal = (selected: Record<string, boolean>, amounts: Record<string, string>): Decimal =>
+  Object.keys(selected).reduce((s, id) => (selected[id] ? s.plus(parseMoneyInput(amounts[id])) : s), new Decimal(0));
+
+export type AdvanceDraft = {
+  date: string;
+  year: number;
+  month: number;
+  cashBankAccountId: string;
+  description: string;
+  selected: Record<string, boolean>;
+  amounts: Record<string, string>;
+};
+
+/** Маягтаас гэрээний оролт; зөрчилтэй бол Монгол алдаа */
+export function parseAdvanceDraft(d: AdvanceDraft): { ok: true; data: PayrollAdvanceInput } | { ok: false; message: string } {
+  const lines = Object.keys(d.selected)
+    .filter((id) => d.selected[id])
+    .map((employeeId) => ({ employeeId, amount: parseMoneyInput(d.amounts[employeeId]).toFixed(2) }));
+  if (lines.some((l) => new Decimal(l.amount).lte(0))) return { ok: false, message: 'Сонгосон ажилтан бүрт 0-ээс их дүн оруулна уу' };
+  const r = PayrollAdvanceInput.safeParse({
+    date: d.date,
+    year: d.year,
+    month: d.month,
+    cashBankAccountId: d.cashBankAccountId,
+    description: d.description.trim() || null,
+    lines,
+  });
+  return r.success ? { ok: true, data: r.data } : { ok: false, message: r.error.issues[0]?.message ?? 'Буруу утга' };
+}

@@ -13,6 +13,7 @@ export const DEFAULT_PAYROLL_ACCOUNT_CODES = {
   ndshPayableAccountId: '3202',
   pitPayableAccountId: '3303',
   deductionAccountId: '1701',
+  advanceAccountId: '3201',
 } as const;
 type Key = keyof typeof DEFAULT_PAYROLL_ACCOUNT_CODES;
 
@@ -39,11 +40,12 @@ export class PayrollSettingsService {
         { accountId: input.ndshPayableAccountId, label: 'НДШ-ийн өглөгийн данс', types: ['liability'] },
         { accountId: input.pitPayableAccountId, label: 'ХХОАТ-ын өглөгийн данс', types: ['liability'] },
         { accountId: input.deductionAccountId, label: 'Суутгалын данс', types: ['asset'] },
+        ...(input.advanceAccountId ? [{ accountId: input.advanceAccountId, label: 'Урьдчилгааны данс', types: ['liability' as const, 'asset' as const] }] : []),
       ]);
       await this.ensure(tx, companyId);
       const [row] = await tx
         .update(payrollSettings)
-        .set({ ...input, updatedAt: new Date() })
+        .set({ ...input, advanceAccountId: input.advanceAccountId ?? undefined, updatedAt: new Date() })
         .where(eq(payrollSettings.companyId, companyId))
         .returning();
       return this.toDto(tx, companyId, row);
@@ -58,6 +60,7 @@ export class PayrollSettingsService {
       row.ndshPayableAccountId,
       row.pitPayableAccountId,
       row.deductionAccountId,
+      row.advanceAccountId,
     ].filter((x): x is string => !!x);
     const accs = ids.length
       ? await tx
@@ -74,6 +77,7 @@ export class PayrollSettingsService {
       ndshPayableAccount: ref(row.ndshPayableAccountId),
       pitPayableAccount: ref(row.pitPayableAccountId),
       deductionAccount: ref(row.deductionAccountId),
+      advanceAccount: ref(row.advanceAccountId),
       accidentRate: String(Number(row.accidentRate)),
     };
   }

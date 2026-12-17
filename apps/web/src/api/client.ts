@@ -204,6 +204,11 @@ import type {
   EmployeeInput,
   EmployeeListQuery,
   PayrollLineInput,
+  PayrollAdvance,
+  PayrollAdvanceInput,
+  PayrollAdvanceSummary,
+  PayrollAdvancesQuery,
+  CancelPayrollAdvanceInput,
   PayrollParameters,
   PayrollRun,
   PayrollRunSummary,
@@ -549,6 +554,10 @@ export interface ApiClient {
   /** тухайн сард draft/posted байвал 409 */
   createPayrollRun(input: CreatePayrollRunInput): Promise<PayrollRun>;
   getPayrollRun(id: string): Promise<PayrollRun>;
+  listPayrollAdvances(q?: PayrollAdvancesQuery): Promise<PayrollAdvanceSummary[]>;
+  createPayrollAdvance(input: PayrollAdvanceInput): Promise<PayrollAdvance>;
+  getPayrollAdvance(id: string): Promise<PayrollAdvance>;
+  cancelPayrollAdvance(id: string, input?: CancelPayrollAdvanceInput): Promise<PayrollAdvance>;
   updatePayrollLine(runId: string, lineId: string, input: PayrollLineInput): Promise<PayrollRun>;
   refreshPayrollRun(id: string): Promise<PayrollRun>;
   deletePayrollRun(id: string): Promise<void>;

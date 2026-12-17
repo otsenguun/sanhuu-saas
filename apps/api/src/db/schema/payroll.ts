@@ -18,6 +18,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import { accounts, journalEntries } from './ledger';
 import { companies, users } from './platform';
+import { cashBankAccounts } from './treasury';
 
 /**
  * Payroll schema (цалин) — эзэмшигч: payroll агентууд (Iteration 9).
@@ -70,6 +71,8 @@ export const payrollSettings = payroll.table(
     ndshPayableAccountId: uuid('ndsh_payable_account_id'),
     pitPayableAccountId: uuid('pit_payable_account_id'),
     deductionAccountId: uuid('deduction_account_id'),
+    /** Цалингийн урьдчилгааны данс (олголтод Дт, цалингийн бичилтэд Кт) */
+    advanceAccountId: uuid('advance_account_id'),
     /** ҮОМШӨ-ийн ажил олгогчийн анхдагч хувь (0.5–2.5) */
     accidentRate: rate('accident_rate').notNull().default('0.5'),
     createdAt: createdAt(),
@@ -82,6 +85,7 @@ export const payrollSettings = payroll.table(
     accountFk('payroll_settings_ndsh_payable_fk', t.companyId, t.ndshPayableAccountId),
     accountFk('payroll_settings_pit_payable_fk', t.companyId, t.pitPayableAccountId),
     accountFk('payroll_settings_deduction_fk', t.companyId, t.deductionAccountId),
+    accountFk('payroll_settings_advance_fk', t.companyId, t.advanceAccountId),
   ],
 );
 
@@ -274,5 +278,64 @@ export const payrollLines = payroll.table(
       foreignColumns: [employees.companyId, employees.id],
     }),
     check('payroll_lines_net_chk', sql`net >= 0 and gross >= 0`),
+  ],
+);
+
+export const payrollAdvanceStatus = payroll.enum('advance_status', ['posted', 'cancelled']);
+
+/** Цалингийн урьдчилгаа олголт (Iteration 21): нэг журнал, олон ажилтан */
+export const payrollAdvances = payroll.table(
+  'advances',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: companyId(),
+    date: date('date', { mode: 'string' }).notNull(),
+    year: integer('year').notNull(),
+    month: integer('month').notNull(),
+    cashBankAccountId: uuid('cash_bank_account_id').notNull(),
+    description: text('description'),
+    status: payrollAdvanceStatus('status').notNull().default('posted'),
+    journalEntryId: uuid('journal_entry_id'),
+    reversalEntryId: uuid('reversal_entry_id'),
+    createdBy: uuid('created_by').references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    unique('payroll_advances_company_id_uq').on(t.companyId, t.id),
+    index('payroll_advances_company_month_idx').on(t.companyId, t.year, t.month),
+    check('payroll_advances_month_chk', sql`month between 1 and 12`),
+    foreignKey({
+      name: 'payroll_advances_cash_bank_fk',
+      columns: [t.companyId, t.cashBankAccountId],
+      foreignColumns: [cashBankAccounts.companyId, cashBankAccounts.id],
+    }),
+    entryFk('payroll_advances_entry_fk', t.companyId, t.journalEntryId),
+    entryFk('payroll_advances_reversal_fk', t.companyId, t.reversalEntryId),
+  ],
+);
+
+export const payrollAdvanceLines = payroll.table(
+  'advance_lines',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    companyId: companyId(),
+    advanceId: uuid('advance_id').notNull(),
+    employeeId: uuid('employee_id').notNull(),
+    amount: numeric('amount', { precision: 18, scale: 2 }).notNull(),
+  },
+  (t) => [
+    unique('payroll_advance_lines_advance_employee_uq').on(t.advanceId, t.employeeId),
+    index('payroll_advance_lines_company_employee_idx').on(t.companyId, t.employeeId),
+    foreignKey({
+      name: 'payroll_advance_lines_advance_fk',
+      columns: [t.companyId, t.advanceId],
+      foreignColumns: [payrollAdvances.companyId, payrollAdvances.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'payroll_advance_lines_employee_fk',
+      columns: [t.companyId, t.employeeId],
+      foreignColumns: [employees.companyId, employees.id],
+    }),
+    check('payroll_advance_lines_amount_chk', sql`amount > 0`),
   ],
 );

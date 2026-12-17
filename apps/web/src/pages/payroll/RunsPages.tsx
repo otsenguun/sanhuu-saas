@@ -1,7 +1,7 @@
 import { ExportButtons } from '@/components/ExportButtons';
 import { useState } from 'react';
 import Decimal from 'decimal.js';
-import { useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { ArrowLeft, Ban, Calculator, ChevronDown, ChevronRight, FileText, Plus, RefreshCw, Save, Send, Trash2 } from 'lucide-react';
 import type { PayrollLine, PayrollRun } from '@sanhuu/shared';
 import {
@@ -256,7 +256,7 @@ function LineRow({ run, line, editable }: { run: PayrollRun; line: PayrollLine; 
     }
   };
 
-  const money = (k: 'overtime' | 'bonus' | 'otherAdditions' | 'advance' | 'otherDeductions', label: string) =>
+  const money = (k: 'overtime' | 'bonus' | 'otherAdditions' | 'otherDeductions', label: string) =>
     editable ? (
       <td className="px-1 py-1">
         <MoneyInput aria-label={label} className={num} value={d[k]} onValueChange={(v) => set({ [k]: v })} placeholder="0" />
@@ -306,7 +306,18 @@ function LineRow({ run, line, editable }: { run: PayrollRun; line: PayrollLine; 
         <td className={cell}><Amount value={line.pitBeforeCredit} /></td>
         <td className={cell}><Amount value={line.pitCredit} blankZero /></td>
         <td className={cell}><Amount value={line.pit} /></td>
-        {money('advance', 'Урьдчилгаа')}
+        <td className={cell} data-testid="line-advance">
+          <Amount value={line.advance} blankZero />
+          {editable && (
+            <Link
+              className="block text-[10px] leading-tight text-blue-600 hover:underline"
+              title="Урьдчилгаа олголтоос автоматаар"
+              to={`/payroll/advances?year=${run.year}&month=${run.month}`}
+            >
+              олголтоос
+            </Link>
+          )}
+        </td>
         {money('otherDeductions', 'Бусад суутгал')}
         <td className={`${cell} font-semibold`}><Amount value={line.net} /></td>
         <td className={cell}><Amount value={line.employerNdsh} /></td>
@@ -475,7 +486,7 @@ export function PayrollRunDetailPage() {
       />
       <UnverifiedBanner parameters={run.parameters} className="mb-3" />
       <ErrorAlert className="mb-3" error={refresh.error} />
-      {draft && canEdit && <InfoAlert className="mb-3">Ажилласан өдөр, ээлжийн амралт, илүү цаг, бонус, нэмэгдэл, урьдчилгаа, суутгалыг мөр бүрт засаад «Хадгалах» дарна — тооцоо дахин бодогдоно.</InfoAlert>}
+      {draft && canEdit && <InfoAlert className="mb-3">Ажилласан өдөр, ээлжийн амралт, илүү цаг, бонус, нэмэгдэл, суутгалыг мөр бүрт засаад «Хадгалах» дарна — тооцоо дахин бодогдоно. Урьдчилгааг «Урьдчилгаа» хэсэгт олголтоор бүртгэнэ.</InfoAlert>}
 
       <Card className="mb-4">
         <div className="overflow-x-auto">

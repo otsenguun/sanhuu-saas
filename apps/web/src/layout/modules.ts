@@ -96,6 +96,7 @@ export const MODULE_GROUPS: ModuleGroup[] = [
         icon: Banknote,
         tabs: [
           { label: 'Цалингийн тооцоо', to: '/payroll/runs', keywords: ['payroll', 'salary', 'НДШ', 'ХХОАТ'] },
+          { label: 'Урьдчилгаа', to: '/payroll/advances', keywords: ['advance', 'урьдчилгаа', 'цалингийн урьдчилгаа'] },
           { label: 'Ажилтан', to: '/payroll/employees', keywords: ['employee', 'staff'] },
           { label: 'Жилийн тайлан', to: '/payroll/reports/annual' },
         ],

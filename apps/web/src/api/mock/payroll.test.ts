@@ -45,12 +45,12 @@ describe('mock payroll API', () => {
 
     const line = run.lines.find((l) => l.baseSalary === '1200000.00')!;
     expect(line.gross).toBe('1200000.00');
-    const edited = await api.updatePayrollLine(run.id, line.id, { workedDays: '21', vacationDays: '0', overtime: '0.00', bonus: '300000.00', otherAdditions: '0.00', advance: '100000.00', otherDeductions: '0.00', note: null });
+    const edited = await api.updatePayrollLine(run.id, line.id, { workedDays: '21', vacationDays: '0', overtime: '0.00', bonus: '300000.00', otherAdditions: '0.00', otherDeductions: '100000.00', note: null });
     const l2 = edited.lines.find((l) => l.id === line.id)!;
     expect(l2.gross).toBe('1500000.00');
     expect(l2.employeeNdsh).toBe('172500.00');
     expect(l2.net).toBe(new Decimalish(l2).net);
-    await expectApiError(api.updatePayrollLine(run.id, line.id, { workedDays: '21', vacationDays: '0', overtime: '0.00', bonus: '0.00', otherAdditions: '0.00', advance: '99999999.00', otherDeductions: '0.00', note: null }), 400);
+    await expectApiError(api.updatePayrollLine(run.id, line.id, { workedDays: '21', vacationDays: '0', overtime: '0.00', bonus: '0.00', otherAdditions: '0.00', otherDeductions: '99999999.00', note: null }), 400);
 
     const posted = await api.postPayrollRun(run.id);
     expect(posted.status).toBe('posted');
@@ -62,7 +62,7 @@ describe('mock payroll API', () => {
     expect(dr).toBeCloseTo(cr, 2);
     expect(dr).toBeCloseTo(Number(posted.totals.gross) + Number(posted.totals.employerNdsh), 2);
 
-    await expectApiError(api.updatePayrollLine(run.id, line.id, { workedDays: '21', vacationDays: '0', overtime: '0.00', bonus: '0.00', otherAdditions: '0.00', advance: '0.00', otherDeductions: '0.00', note: null }), 409);
+    await expectApiError(api.updatePayrollLine(run.id, line.id, { workedDays: '21', vacationDays: '0', overtime: '0.00', bonus: '0.00', otherAdditions: '0.00', otherDeductions: '0.00', note: null }), 409);
     await expectApiError(api.deletePayrollRun(run.id), 409);
     await expectApiError(api.postPayrollRun(run.id), 409);
 
@@ -78,6 +78,34 @@ describe('mock payroll API', () => {
     expect((await api.createPayrollRun({ year: 2026, month: 11 })).status).toBe('draft');
   });
 
+  it('salary advances: journal to advance account, draft run line read-only advance, cancel, errors', async () => {
+    const s = await api.getPayrollSettings();
+    expect(s.advanceAccount).not.toBeNull();
+    const cash = (await api.listCashBankAccounts()).find((a) => a.kind === 'bank' && a.isActive)!;
+    const emp = (await api.listEmployees({})).items.find((e) => e.baseSalary === '1200000.00')!;
+    const run = await api.createPayrollRun({ year: 2026, month: 11 });
+    const base = run.lines.find((l) => l.employeeId === emp.id)!;
+    expect(base.advance).toBe('0.00');
+
+    await expectApiError(api.createPayrollAdvance({ date: '2026-12-01', year: 2026, month: 11, cashBankAccountId: cash.id, description: null, lines: [{ employeeId: emp.id, amount: '1.00' }] }), 400);
+    const adv = await api.createPayrollAdvance({ date: '2026-11-15', year: 2026, month: 11, cashBankAccountId: cash.id, description: null, lines: [{ employeeId: emp.id, amount: '480000.00' }] });
+    expect(adv.status).toBe('posted');
+    expect(adv.total).toBe('480000.00');
+    const entry = await api.getJournalEntry(adv.journalEntryId!);
+    expect(entry.lines.find((l) => l.accountId === s.advanceAccount!.id)?.debit).toBe('480000.00');
+    expect(entry.lines.find((l) => l.accountId === cash.accountId)?.credit).toBe('480000.00');
+
+    const after = (await api.getPayrollRun(run.id)).lines.find((l) => l.employeeId === emp.id)!;
+    expect(after.advance).toBe('480000.00');
+    expect(Number(after.net)).toBeCloseTo(Number(base.net) - 480000, 2);
+    expect((await api.listPayrollAdvances({ year: 2026, month: 11 })).map((x) => x.id)).toContain(adv.id);
+
+    await api.cancelPayrollAdvance(adv.id, {});
+    expect((await api.getPayrollAdvance(adv.id)).status).toBe('cancelled');
+    expect((await api.getPayrollRun(run.id)).lines.find((l) => l.employeeId === emp.id)!.advance).toBe('0.00');
+    await expectApiError(api.cancelPayrollAdvance(adv.id, {}), 409);
+  });
+
   it('delete draft and accident rate default', async () => {
     const s = await api.getPayrollSettings();
     await api.updatePayrollSettings({
@@ -87,6 +115,7 @@ describe('mock payroll API', () => {
       ndshPayableAccountId: s.ndshPayableAccount!.id,
       pitPayableAccountId: s.pitPayableAccount!.id,
       deductionAccountId: s.deductionAccount!.id,
+      advanceAccountId: s.advanceAccount!.id,
       accidentRate: '1',
     });
     const run = await api.createPayrollRun({ year: 2026, month: 12, scheduledDays: 22 });
@@ -98,7 +127,7 @@ describe('mock payroll API', () => {
   });
   it('vacation pay: fallback average, posted history average, limit check', async () => {
     const dec = (v: Decimal.Value) => new Decimal(v).toDecimalPlaces(2, Decimal.ROUND_HALF_UP).toFixed(2);
-    const input = (workedDays: string, vacationDays: string) => ({ workedDays, vacationDays, overtime: '0.00', bonus: '0.00', otherAdditions: '0.00', advance: '0.00', otherDeductions: '0.00', note: null });
+    const input = (workedDays: string, vacationDays: string) => ({ workedDays, vacationDays, overtime: '0.00', bonus: '0.00', otherAdditions: '0.00', otherDeductions: '0.00', note: null });
     const run = await api.createPayrollRun({ year: 2026, month: 11 });
     const line = run.lines.find((l) => l.baseSalary === '1200000.00')!;
     const emp = line.employeeId;
